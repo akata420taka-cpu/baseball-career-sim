@@ -1,0 +1,2768 @@
+function getPlayerOvr(p = player) {
+  if (!p || !p.stats) return 50;
+  const keys = getStatKeys(Boolean(p.isPitcher));
+  return Math.round(keys.reduce((acc, k) => acc + (p.stats[k] || 0), 0) / keys.length);
+}
+
+// ============================================================================
+// リーグ階級別ランク・成績難易度・評価段階（R < 1A < 2A < 3A < CPBL < KBO < NPB < MLB）
+// ============================================================================
+const LEAGUE_TIER_CONFIG = {
+  R:    { tier: 1, label: "MLBマイナー(R)",   rankEvalMult: 0.35, batBabip: 1.18, batWalk: 1.32, batSo: 0.78, batHr: 0.78, pitLevelFactor: 0.72 },
+  "1A": { tier: 2, label: "MLBマイナー(1A)",  rankEvalMult: 0.48, batBabip: 1.11, batWalk: 1.24, batSo: 0.83, batHr: 0.88, pitLevelFactor: 0.80 },
+  "2A": { tier: 3, label: "MLBマイナー(2A)",  rankEvalMult: 0.65, batBabip: 1.00, batWalk: 1.06, batSo: 0.96, batHr: 0.92, pitLevelFactor: 0.89 },
+  "3A": { tier: 4, label: "MLBマイナー(3A)",  rankEvalMult: 0.78, batBabip: 1.09, batWalk: 1.16, batSo: 0.88, batHr: 1.18, pitLevelFactor: 1.02 },
+  CPBL: { tier: 5, label: "CPBL（台湾）",     rankEvalMult: 0.82, batBabip: 1.07, batWalk: 0.98, batSo: 0.88, batHr: 1.04, pitLevelFactor: 0.88 },
+  KBO:  { tier: 6, label: "KBO（韓国）",      rankEvalMult: 0.92, batBabip: 1.08, batWalk: 1.08, batSo: 0.90, batHr: 1.10, pitLevelFactor: 1.03 },
+  NPB:           { tier: 7, label: "NPB（日本）",          rankEvalMult: 1.00, batBabip: 1.00, batWalk: 1.00, batSo: 1.00, batHr: 1.00, pitLevelFactor: 1.00 },
+  MLB:           { tier: 8, label: "MLB（メジャー）",      rankEvalMult: 1.18, batBabip: 0.97, batWalk: 0.96, batSo: 1.14, batHr: 1.06, pitLevelFactor: 1.12 },
+  JP_INDIE_HIGH: { tier: 3, label: "日本独立L(上位)",      rankEvalMult: 0.55, batBabip: 1.15, batWalk: 1.25, batSo: 0.80, batHr: 1.14, pitLevelFactor: 0.78 },
+  JP_INDIE_MID:  { tier: 2, label: "日本独立L(中堅)",      rankEvalMult: 0.45, batBabip: 1.24, batWalk: 1.32, batSo: 0.75, batHr: 1.32, pitLevelFactor: 0.70 },
+  JP_INDIE_LOW:  { tier: 1, label: "日本独立L(下位・育成)", rankEvalMult: 0.32, batBabip: 1.36, batWalk: 1.44, batSo: 0.65, batHr: 1.75, pitLevelFactor: 0.56 }
+};
+
+function getLeagueTierProfile(leagueOrMinor = "NPB") {
+  if (leagueOrMinor === "JP_INDIE") {
+    const indProfT = (typeof getIndieTeamProfile === "function" && typeof player !== "undefined" && player)
+      ? getIndieTeamProfile(getTeamInfo(player.teamKey).name)
+      : { leagueLevel: "MID" };
+    const lvl = indProfT.leagueLevel || "MID";
+    return LEAGUE_TIER_CONFIG[`JP_INDIE_${lvl}`] || LEAGUE_TIER_CONFIG.JP_INDIE_MID;
+  }
+  return LEAGUE_TIER_CONFIG[leagueOrMinor] || LEAGUE_TIER_CONFIG.NPB;
+}
+
+// ============================================================================
+// 球界内選手ランク（SS / S / A / B / C / D）・FAランクモジュール
+// ============================================================================
+const PLAYER_RANK_META = {
+  SS: { tier: "SS", title: "球界の顔",   bg: "linear-gradient(135deg, #b7791f, #d69e2e)", solidBg: "#b7791f" },
+  S:  { tier: "S",  title: "絶対的主力", bg: "#7c3aed", solidBg: "#7c3aed" },
+  A:  { tier: "A",  title: "1軍主力",    bg: "#2563eb", solidBg: "#2563eb" },
+  B:  { tier: "B",  title: "レギュラー", bg: "#0d9488", solidBg: "#0d9488" },
+  C:  { tier: "C",  title: "控え・有望", bg: "#475569", solidBg: "#475569" },
+  D:  { tier: "D",  title: "2軍・育成",  bg: "#64748b", solidBg: "#64748b" }
+};
+
+function getRankTierFromScore(score) {
+  if (score >= 88) return "SS";
+  if (score >= 74) return "S";
+  if (score >= 58) return "A";
+  if (score >= 42) return "B";
+  if (score >= 25) return "C";
+  return "D";
+}
+
+function scoreSingleSeasonForRank(p, s1, titles = [], isMLBSeason = false, leagueTierKey = null) {
+  if (!p || !s1) return 0;
+  const isP = Boolean(p.isPitcher);
+  const titlesCount = Array.isArray(titles) ? titles.length : 0;
+  let pts = 0;
+
+  if (!isP) {
+    const g = s1.g || 0;
+    const pa = (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
+    const ops = parseFloat(calcRates(s1).ops) || 0;
+    const hr = s1.hr || 0;
+    const sb = s1.sb || 0;
+    if (pa >= 40) {
+      const regPA = isMLBSeason ? 502 : 443;
+      const playRatio = Math.min(1.15, pa / regPA);
+      const opsScore = Math.max(0, (ops - 0.560) * 65); // .750->12.3, .850->18.8, .950->25.3
+      pts = (8 * Math.min(1.0, g / 110)) + opsScore * Math.min(1.1, 0.35 + playRatio * 0.65);
+      if (hr >= 20) pts += Math.min(6, (hr - 15) * 0.25);
+      if (sb >= 20) pts += Math.min(3, (sb - 15) * 0.15);
+    } else if (g > 0) {
+      pts = g >= 35 ? Math.min(10, g * 0.08 + sb * 0.16) : Math.min(4, g * 0.15);
+    }
+  } else {
+    const ip = (s1.ipOuts || 0) / 3;
+    const g = s1.g || 0;
+    const pr = calcPitcherRates(s1);
+    const eraVal = parseFloat(pr.era);
+    const era = isNaN(eraVal) ? 5.50 : eraVal;
+    const isStarter = (s1.gs || 0) >= (g * 0.4) || (p.pitcherRole || "SP") === "SP";
+    if (isStarter && ip >= 15) {
+      const regIP = isMLBSeason ? 162 : 143;
+      const ipRatio = Math.min(1.15, ip / regIP);
+      const eraScore = Math.max(0, (4.60 - era) * 7.2); // 3.00->11.5, 2.20->17.3, 1.70->20.9
+      pts = (9 * Math.min(1.0, ipRatio)) + eraScore * Math.min(1.1, 0.35 + ipRatio * 0.65);
+      pts += Math.min(6, (s1.w || 0) * 0.35);
+    } else if (!isStarter && g >= 10) {
+      const lev = (s1.hld || 0) + (s1.sv || 0) * 1.15;
+      const gRatio = Math.min(1.1, g / 55);
+      const eraScore = Math.max(0, (4.30 - era) * 6.5);
+      pts = (8 * Math.min(1.0, gRatio)) + eraScore * Math.min(1.05, 0.35 + gRatio * 0.65);
+      pts += Math.min(7, lev * 0.22);
+    } else if (ip >= 3 || g >= 3) {
+      pts = Math.min(4, ip * 0.25 + g * 0.2);
+    }
+  }
+
+  pts += Math.min(10, titlesCount * 4.5);
+  const effTierKey = leagueTierKey || (isMLBSeason ? "MLB" : ((p && p.leagueMode) || "NPB"));
+  const tierEvalMult = getLeagueTierProfile(effTierKey).rankEvalMult;
+  return Math.max(0, Math.min(44, pts * tierEvalMult));
+}
+
+function computeRawPlayerRankScore(p = player, latestStats1 = null, latestTitles = null) {
+  if (!p || !p.stats) return 30;
+  const ovr = getPlayerOvr(p);
+  const isP = Boolean(p.isPitcher);
+  const hist = Array.isArray(p.history) ? p.history : [];
+
+  // 1. 直近1〜3年の1軍実績（最大40点）
+  let s0Pts = 0;
+  let s1Pts = 0;
+  let s2Pts = 0;
+  const hasCurSample = latestStats1
+    ? (isP ? ((latestStats1.ipOuts || 0) >= 30 || (latestStats1.g || 0) >= 10) : ((latestStats1.ab || 0) >= 40 || (latestStats1.g || 0) >= 20))
+    : false;
+
+  if (hasCurSample) {
+    s0Pts = scoreSingleSeasonForRank(p, latestStats1, latestTitles || [], p.leagueMode === "MLB", p.leagueMode || "NPB");
+    const prev1 = hist.length >= 1 ? hist[hist.length - 1] : null;
+    const prev2 = hist.length >= 2 ? hist[hist.length - 2] : null;
+    if (prev1) s1Pts = scoreSingleSeasonForRank(p, prev1.stats1, prev1.titles, prev1.leagueMode === "MLB" || (prev1.teamName || "").includes("MLB") || (prev1.stats1?.teamG || 143) >= 155, prev1.leagueMode || null);
+    if (prev2) s2Pts = scoreSingleSeasonForRank(p, prev2.stats1, prev2.titles, prev2.leagueMode === "MLB" || (prev2.teamName || "").includes("MLB") || (prev2.stats1?.teamG || 143) >= 155, prev2.leagueMode || null);
+  } else {
+    const prev1 = hist.length >= 1 ? hist[hist.length - 1] : null;
+    const prev2 = hist.length >= 2 ? hist[hist.length - 2] : null;
+    const prev3 = hist.length >= 3 ? hist[hist.length - 3] : null;
+    if (prev1) s0Pts = scoreSingleSeasonForRank(p, prev1.stats1, prev1.titles, prev1.leagueMode === "MLB" || (prev1.stats1?.teamG || 143) >= 155, prev1.leagueMode || null);
+    if (prev2) s1Pts = scoreSingleSeasonForRank(p, prev2.stats1, prev2.titles, prev2.leagueMode === "MLB" || (prev2.stats1?.teamG || 143) >= 155, prev2.leagueMode || null);
+    if (prev3) s2Pts = scoreSingleSeasonForRank(p, prev3.stats1, prev3.titles, prev3.leagueMode === "MLB" || (prev3.stats1?.teamG || 143) >= 155, prev3.leagueMode || null);
+  }
+
+  let recentPerfPts = s0Pts;
+  if (s1Pts > 0 && s2Pts > 0) recentPerfPts = s0Pts * 0.58 + s1Pts * 0.27 + s2Pts * 0.15;
+  else if (s1Pts > 0) recentPerfPts = s0Pts * 0.68 + s1Pts * 0.32;
+
+  // 2. 現在の能力 OVR（最大25点）
+  const abilityPts = Math.max(0, Math.min(25, ((ovr - 32) / 50) * 25));
+
+  // 3. 通算キャリア実績＆ドラフト格（最大36点：通算実績が晩年の格をしっかり支える）
+  const car1 = p.career1 || {};
+  let careerRawPts = 0;
+  if (!isP) {
+    careerRawPts += Math.min(14, ((car1.h || 0) / 1700) * 14);
+    careerRawPts += Math.min(9, ((car1.hr || 0) / 280) * 9);
+    careerRawPts += Math.min(5, ((car1.g || 0) / 1200) * 5);
+  } else {
+    const carIp = (car1.ipOuts || 0) / 3;
+    careerRawPts += Math.min(14, (carIp / 1500) * 14);
+    careerRawPts += Math.min(9, ((car1.w || 0) / 110 + ((car1.sv || 0) + (car1.hld || 0)) / 190) * 9);
+    careerRawPts += Math.min(5, ((car1.g || 0) / 420) * 5);
+  }
+  careerRawPts += Math.min(10, (p.totalTitles || 0) * 2.2 + (p.mlbTitlesCount || 0) * 2.6 + (p.japanChampions || 0) * 0.6 + (p.wsChampions || 0) * 0.8);
+  careerRawPts = Math.min(36, careerRawPts);
+
+  // 若手期（プロ1〜3年目）のドラフト順位別期待格（年数が進むにつれプロ実績勝負へ移行）
+  const proYr = p.proYear || 1;
+  const yearDecay = proYr <= 3 ? ((4 - proYr) / 3) : 0;
+  let draftExpectBonus = 0;
+  if (yearDecay > 0) {
+    if (p.isIkusei || p.draftRank === "IKUSEI") {
+      draftExpectBonus = -6;
+    } else if (p.leagueMode === "MLB" && !p.draftRank) {
+      draftExpectBonus = p.mlbContractType === "MAJOR_GUARANTEED" ? 18 : 12;
+    } else {
+      const rankNum = Number(p.draftRank) || 4;
+      const rankBonusTable = { 1: 16, 2: 11, 3: 6, 4: 2, 5: -2, 6: -5, 7: -8, 8: -10 };
+      draftExpectBonus = rankBonusTable[rankNum] ?? 0;
+    }
+  }
+  const careerPts = Math.max(0, Math.min(36, careerRawPts + draftExpectBonus * yearDecay));
+
+  // 4. 年俸・契約規模・スター人気（最大15点）
+  const salMan = p.salary || 400;
+  const salRatio = p.leagueMode === "MLB"
+    ? Math.min(1.0, Math.log10(Math.max(1000, salMan) / 1000) / Math.log10(300))
+    : Math.min(1.0, Math.log10(Math.max(400, salMan) / 400) / Math.log10(150));
+  const contractBonus = p.isMultiYearContract ? 2.0 : 0;
+  const fanPts = ((p.fanSupport || 50) / 100) * 5;
+  const statusPts = Math.min(15, salRatio * 8.5 + fanPts + contractBonus);
+
+  let total = Math.round(recentPerfPts + abilityPts + careerPts + statusPts);
+
+  // 5. 生涯功労フロア（通算実績を積んだ選手は晩年に衰えても一定の球界格を維持する）
+  if (!p.isIkusei) {
+    let careerFloor = 0;
+    const totalTitles = p.totalTitles || 0;
+    if (!isP) {
+      const h = car1.h || 0;
+      const hr = car1.hr || 0;
+      const g = car1.g || 0;
+      if (h >= 2500 || hr >= 450 || totalTitles >= 10) careerFloor = 88; // SSランク永久保証
+      else if (h >= 1800 || hr >= 320 || totalTitles >= 5) careerFloor = 74; // Sランク永久保証
+      else if (h >= 1100 || hr >= 160 || g >= 1300 || totalTitles >= 2) careerFloor = 60; // Aランク保証
+      else if (h >= 650 || hr >= 70 || g >= 800 || totalTitles >= 1) careerFloor = 46; // Bランク保証
+      else if (h >= 300 || hr >= 30 || g >= 400) careerFloor = 30; // Cランク保証
+    } else {
+      const ip = (car1.ipOuts || 0) / 3;
+      const w = car1.w || 0;
+      const svh = (car1.sv || 0) + (car1.hld || 0);
+      const g = car1.g || 0;
+      if (w >= 200 || svh >= 350 || ip >= 2700 || totalTitles >= 10) careerFloor = 88; // SSランク永久保証
+      else if (w >= 140 || svh >= 230 || ip >= 1900 || totalTitles >= 5) careerFloor = 74; // Sランク永久保証
+      else if (w >= 75 || svh >= 120 || ip >= 1050 || totalTitles >= 2) careerFloor = 60; // Aランク保証
+      else if (w >= 40 || svh >= 65 || ip >= 600 || g >= 240 || totalTitles >= 1) careerFloor = 46; // Bランク保証
+      else if (w >= 18 || svh >= 30 || ip >= 300 || g >= 110) careerFloor = 30; // Cランク保証
+    }
+    if (careerFloor > 0) {
+      total = Math.max(total, careerFloor);
+    }
+  }
+  // プロ1年目（入団初期値）のドラフト順位に応じた格の初期レンジ補正
+  if (proYr === 1 && hist.length === 0 && !hasCurSample) {
+    if (p.isIkusei || p.draftRank === "IKUSEI") {
+      total = Math.min(23, Math.max(10, total - 4));
+    } else if (p.draftRank === 1) {
+      total = Math.max(46, Math.min(68, total + 10));
+    } else if (p.draftRank === 2) {
+      total = Math.max(38, Math.min(56, total + 6));
+    } else if (p.draftRank === 3) {
+      total = Math.max(30, Math.min(48, total + 2));
+    } else if (p.draftRank === 4) {
+      total = Math.max(24, Math.min(41, total - 2));
+    } else if (p.draftRank >= 5 && p.draftRank <= 8) {
+      const lowPen = p.draftRank >= 8 ? 11 : (p.draftRank === 7 ? 9 : (p.draftRank === 6 ? 7 : 5));
+      total = Math.max(14, Math.min(34, total - lowPen));
+    }
+  }
+  if (p.isIkusei) {
+    total = Math.min(34, total);
+  }
+  return Math.max(5, Math.min(100, total));
+}
+
+function updatePlayerRank(p = player, options = {}) {
+  if (!p) return { score: 30, tier: "C", meta: PLAYER_RANK_META.C };
+  const rawScore = computeRawPlayerRankScore(p, options.latestStats1 || null, options.latestTitles || null);
+  const prevScore = typeof p.hiddenRankScore === "number" ? p.hiddenRankScore : null;
+
+  let nextScore = rawScore;
+  if (options.isOffseason && prevScore !== null && !p.isIkusei) {
+    // 格の慣性：オフ1回で最大12点までしか急落しない（実力以上の過去の栄光＝名選手の重み）
+    nextScore = Math.max(rawScore, prevScore - 12);
+  } else if (typeof options.minScoreFloor === "number" && !p.isIkusei) {
+    nextScore = Math.max(rawScore, options.minScoreFloor);
+  }
+  if (p.isIkusei) {
+    nextScore = Math.min(34, nextScore);
+  }
+  nextScore = Math.max(5, Math.min(100, Math.round(nextScore)));
+  const nextTier = getRankTierFromScore(nextScore);
+  p.hiddenRankScore = nextScore;
+  p.hiddenRankTier = nextTier;
+  return { score: nextScore, tier: nextTier, meta: PLAYER_RANK_META[nextTier] };
+}
+
+function getPlayerRankInfo(p = player) {
+  if (!p) return { score: 30, tier: "C", meta: PLAYER_RANK_META.C };
+  if (typeof p.hiddenRankScore !== "number" || !p.hiddenRankTier || !PLAYER_RANK_META[p.hiddenRankTier]) {
+    return updatePlayerRank(p);
+  }
+  return {
+    score: p.hiddenRankScore,
+    tier: p.hiddenRankTier,
+    meta: PLAYER_RANK_META[p.hiddenRankTier]
+  };
+}
+
+function getPlayerFARankInfo(p = player) {
+  const rankInfo = getPlayerRankInfo(p);
+  const sal = p ? (p.salary || 0) : 0;
+  const curCalYear = (p && p.calendarYear) ? p.calendarYear : 2026;
+  const nextAprilAge = (p ? (p.age || 25) : 25) + 1;
+  const isReFa = Boolean(p && p.hasUsedDomesticFA);
+
+  // 2026年10月30日発表改正：翌年4月1日時点で35歳以上はランク不問で補償なし
+  if (nextAprilAge >= 35) {
+    return {
+      faRank: "C",
+      hasCompensation: false,
+      compText: curCalYear >= 2027
+        ? "2027年新規定・35歳以上特例：補償なし（獲りやすい）"
+        : "2026年特例：35歳以上につき補償なし（獲りやすい）"
+    };
+  }
+
+  // 2027年オフ以降：人的補償を完全撤廃し、ドラフト指名権または金銭補償のみへ移行
+  if (curCalYear >= 2027) {
+    if (rankInfo.tier === "SS" || (rankInfo.score >= 82 && sal >= 18000) || sal >= 25000) {
+      return { faRank: "A", hasCompensation: true, compText: "2027年新規定：Aランク・人的補償なし（ドラフト2巡目指名権/金銭80〜130%）" };
+    }
+    if (rankInfo.tier === "S" || (rankInfo.tier === "A" && sal >= 9500) || sal >= 11000) {
+      return { faRank: "B", hasCompensation: true, compText: "2027年新規定：Bランク・人的補償なし（ドラフト3巡目指名権/金銭60〜100%）" };
+    }
+    if (rankInfo.tier === "A" || sal >= 8000) {
+      return { faRank: "B", hasCompensation: true, compText: "2027年新規定：8位帯・人的補償なし（金銭60%のみ）" };
+    }
+    return { faRank: "C", hasCompensation: false, compText: "2027年新規定：Cランク・補償なし（獲りやすい）" };
+  }
+
+  // 2026年オフ：A(1〜3位) / B(4〜10位) / C(11位以下)、再FA時は金銭割合半減
+  if (rankInfo.tier === "SS" || (rankInfo.score >= 82 && sal >= 18000) || sal >= 25000) {
+    return {
+      faRank: "A",
+      hasCompensation: true,
+      compText: isReFa ? "2026年規定：Aランク（人的28人外＋金銭半減）" : "2026年規定：Aランク（人的28人外＋50% or 金銭80%）"
+    };
+  }
+  if (rankInfo.tier === "S" || (rankInfo.tier === "A" && sal >= 9500) || sal >= 11000) {
+    return {
+      faRank: "B",
+      hasCompensation: true,
+      compText: isReFa ? "2026年規定：Bランク（人的28人外＋金銭半減）" : "2026年規定：Bランク（人的28人外＋40% or 金銭60%）"
+    };
+  }
+  return { faRank: "C", hasCompensation: false, compText: "2026年規定：Cランク・補償なし（獲りやすい）" };
+}
+
+function recordCareerHighlight(text, yearOverride = null, ageOverride = null) {
+  if (!player || !text) return;
+  if (!Array.isArray(player.careerTimeline)) player.careerTimeline = [];
+  const year = yearOverride ?? player.calendarYear ?? 2027;
+  const age = ageOverride ?? player.age ?? 18;
+  player.careerTimeline.push({ year, age, text });
+}
+
+// ============================================================================
+// 育成選手制度 アップデート版モジュール
+// ============================================================================
+function ensureIkuseiState(p = player) {
+  if (!p) return p;
+  if (typeof p.isIkusei !== "boolean") p.isIkusei = false;
+  if (typeof p.ikuseiYears !== "number") p.ikuseiYears = 0;
+  if (!p.ikuseiType) p.ikuseiType = p.isIkusei ? "DRAFT" : "NONE";
+  if (!p.uniformNumber) {
+    p.uniformNumber = p.isIkusei
+      ? Math.floor(Math.random() * 45) + 105
+      : Math.floor(Math.random() * 65) + 1;
+  }
+  if (typeof p.previousUniformNumber !== "number") {
+    p.previousUniformNumber = null;
+  }
+  if (typeof p.lowFirstTeamStreak !== "number") {
+    p.lowFirstTeamStreak = 0;
+  }
+  return p;
+}
+
+function calcProposedIkuseiDemotionSalary(p = player, route = "SLUMP_DEMOTE") {
+  const curSal = p.salary || 800;
+  if (route === "REHAB_RESIGN") {
+    // 育成枠への再契約となるため、高年俸ベテランでも上限5,000万円（減額制限・育成枠相応）に収める
+    const keepRate = curSal >= 8000 ? 0.45 : (curSal >= 3000 ? 0.65 : 0.85);
+    const raw = Math.round((curSal * keepRate) / 50) * 50;
+    return Math.min(5000, Math.max(420, raw));
+  }
+  if (route === "SLUMP_DEMOTE") {
+    const cutRate = curSal >= 1200 ? 0.60 : 0.72;
+    return Math.max(380, Math.min(650, Math.round((curSal * cutRate) / 50) * 50));
+  }
+  if (route === "RELEASE_RESIGN") {
+    return Math.min(500, Math.max(350, Math.round(curSal * 0.4)));
+  }
+  return 350;
+}
+
+function assignIkuseiContract(p = player, route = "DRAFT", grantBonus = true) {
+  ensureIkuseiState(p);
+  if (!p.isIkusei && p.uniformNumber < 100) {
+    p.previousUniformNumber = p.uniformNumber;
+  }
+  p.isIkusei = true;
+  p.ikuseiYears = 1;
+  p.totalIkuseiYears = (p.totalIkuseiYears || 0) + 1;
+  p.uniformNumber = Math.floor(Math.random() * 45) + 105;
+  p.contractYearsLeft = 0;
+  p.contractAnnualSalary = 0;
+  p.isMultiYearContract = false;
+
+  const teamName = getTeamInfo(p.teamKey).name;
+  const bgText = (amateur && amateur.backgroundHistory) || "高卒";
+  const isCollegeOrInd = bgText !== "高卒" && !bgText.startsWith("高卒");
+
+  if (route === "DRAFT") {
+    const entrySalary = isCollegeOrInd ? 300 : 270;
+    p.ikuseiType = "DRAFT";
+    p.salary = entrySalary;
+    if (grantBonus) {
+      p.funds = getFunds() + 300;
+      p.totalSalary = (p.totalSalary || 0) + 300;
+    }
+    p.managerTrust = 30;
+    return `育成ドラフトで${teamName}に入団（背番号${p.uniformNumber}・年俸${formatMoney(entrySalary)}円・支度金300万円）。まずは支配下登録（2桁背番号）を目指します！`;
+  } else if (route === "REHAB_RESIGN") {
+    p.ikuseiType = "REHAB";
+    const rehabSalary = calcProposedIkuseiDemotionSalary(p, "REHAB_RESIGN");
+    p.salary = rehabSalary;
+    p.managerTrust = Math.max(45, (p.managerTrust || 50) - 5);
+    return `長期離脱に伴う支配下枠調整のため一度自由契約となり、${teamName}と育成再契約（背番号${p.uniformNumber}・年俸${formatMoney(rehabSalary)}円）。完治後の支配下復帰を目指します。`;
+  } else if (route === "SLUMP_DEMOTE") {
+    p.ikuseiType = "DEMOTED";
+    const demoteSalary = calcProposedIkuseiDemotionSalary(p, "SLUMP_DEMOTE");
+    p.salary = demoteSalary;
+    p.managerTrust = Math.max(30, (p.managerTrust || 45) - 10);
+    return `一軍出場機会の減少と編成上の枠調整により、${teamName}と育成選手として再契約（背番号${p.uniformNumber}・年俸${formatMoney(demoteSalary)}円）。2軍での結果次第でいつでも2桁背番号への返り咲きを狙えます！`;
+  } else if (route === "RELEASE_RESIGN") {
+    p.ikuseiType = "LAST_CHANCE";
+    const lastChanceSalary = calcProposedIkuseiDemotionSalary(p, "RELEASE_RESIGN");
+    p.salary = lastChanceSalary;
+    p.managerTrust = 30;
+    return `${teamName}と育成選手として再契約（背番号${p.uniformNumber}・年俸${formatMoney(lastChanceSalary)}円）。来季7月31日の期限までに支配下復帰できなければ再び戦力外となる背水の陣です。`;
+  } else {
+    p.ikuseiType = "LAST_CHANCE";
+    p.salary = 350;
+    p.managerTrust = 35;
+    return `${teamName}と育成選手契約を締結（背番号${p.uniformNumber}・年俸350万円）。春のキャンプ・オープン戦から支配下昇格を狙います！`;
+  }
+}
+
+function checkSpecialistTrait(p = player) {
+  const s = p.stats || {};
+  if (!p.isPitcher) {
+    if ((s.speed || 0) >= 80) return "球界屈指の俊足（代走・守備スペシャリスト枠）";
+    if ((s.power || 0) >= 82) return "規格外の長打力（代打の切り札枠）";
+    if ((s.defense || 0) >= 82 && (s.arm || 0) >= 78) return "鉄壁の守備力（守備固め要員）";
+  } else {
+    const stuff = s.velocity || 0;
+    const breaking = s.breaking || 0;
+    if (stuff >= 80) return "155km/h超の剛速球（リリーフ一芸枠）";
+    if (breaking >= 82) return "一級品の決め球（ワンポイント・中継ぎ枠）";
+  }
+  return null;
+}
+
+/**
+ * 過去に1軍レギュラー・主力として活躍した実績（キャリア通算または直近2年の主力実績）があるかを判定する。
+ * 実績のある選手は単年の故障や一時的な不振で安易に育成落ちさせないための保護判定。
+ */
+function getEstablishedFirstTeamRegularLevel(p = player) {
+  if (!p) return 0; // 0: 実績なし, 1: 準主力・元レギュラー経験あり, 2: 長年の主力・不動のレギュラー
+  const rankInfo = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(p) : null;
+  if (rankInfo && (rankInfo.tier === "SS" || rankInfo.tier === "S")) {
+    return 2;
+  }
+  const isP = Boolean(p.isPitcher);
+  const car1 = p.career1 || {};
+  const hist = Array.isArray(p.history) ? p.history : [];
+  // wrapUpSeason内では末尾(hist.length - 1)が今季分のため、直近2年（1年前・2年前）を参照
+  const prevSeasons = hist.length >= 2 ? hist.slice(Math.max(0, hist.length - 3), hist.length - 1) : [];
+
+  let fullRegularSeasons = 0;
+  let semiRegularSeasons = 0;
+  prevSeasons.forEach(h => {
+    const s1 = h && h.stats1 ? h.stats1 : {};
+    if (isP) {
+      const ipOuts = s1.ipOuts || 0;
+      const g = s1.g || 0;
+      if (ipOuts >= 300 || g >= 42) fullRegularSeasons++;
+      else if (ipOuts >= 180 || g >= 28) semiRegularSeasons++;
+    } else {
+      const g = s1.g || 0;
+      const pa = (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
+      if (g >= 100 || pa >= 360) fullRegularSeasons++;
+      else if (g >= 70 || pa >= 220) semiRegularSeasons++;
+    }
+  });
+
+  if (isP) {
+    const totalIpOuts = car1.ipOuts || 0;
+    const totalG = car1.g || 0;
+    const totalW = car1.w || 0;
+    const totalSvHld = (car1.sv || 0) + (car1.hld || 0);
+    if (totalIpOuts >= 1200 || totalG >= 180 || totalW >= 35 || totalSvHld >= 60 || (p.totalTitles || 0) >= 1 || fullRegularSeasons >= 2) {
+      return 2;
+    }
+    if (totalIpOuts >= 600 || totalG >= 90 || totalW >= 15 || totalSvHld >= 25 || fullRegularSeasons >= 1 || semiRegularSeasons >= 2 || (p.salary || 0) >= 4500 || (rankInfo && rankInfo.tier === "A")) {
+      return 1;
+    }
+  } else {
+    const totalG = car1.g || 0;
+    const totalH = car1.h || 0;
+    const totalHR = car1.hr || 0;
+    if (totalG >= 450 || totalH >= 400 || totalHR >= 50 || (p.totalTitles || 0) >= 1 || fullRegularSeasons >= 2) {
+      return 2;
+    }
+    if (totalG >= 240 || totalH >= 200 || fullRegularSeasons >= 1 || semiRegularSeasons >= 2 || (p.salary || 0) >= 4500 || (rankInfo && rankInfo.tier === "A")) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+function getOverseasFaDays() {
+  if (!player) return 0;
+  return typeof player.overseasFaDays === "number" ? player.overseasFaDays : (player.faTotalDays || 0);
+}
+
+function addFirstTeamRegDay(daysToAdd = 1) {
+  if (!player) return;
+  if (player.leagueMode !== "NPB") return;
+  player._seasonFirstTeamGames = (player._seasonFirstTeamGames || 0) + 1;
+  // NPB公式戦143試合＋移動日・休養日（4試合帯同につき移動日1日分を加算 → 116試合帯同で上限145日到達）
+  const bonusRestDay = (player._seasonFirstTeamGames % 4 === 0) ? 1 : 0;
+  const totalAdd = daysToAdd + bonusRestDay;
+  for (let i = 0; i < totalAdd; i++) {
+    if (player.seasonRegDays < 145) {
+      player.seasonRegDays++;
+      player.faTotalDays++;
+      player.overseasFaDays = getOverseasFaDays() + 1;
+    }
+  }
+}
+
+/**
+ * トレード・現役ドラフト・移籍の直後や再度のトレード・現ドラ発生確率を大きく抑えるための倍率を返す。
+ */
+function getTradeOrActiveDraftRateMultiplier(isActiveDraft = false) {
+  if (!player) return 1.0;
+  const currentSeasonYear = player.calendarYear || 2027;
+  const lastMovedYear = typeof player.lastTeamMovedYear === "number" ? player.lastTeamMovedYear : -9999;
+  const yearsSinceMove = currentSeasonYear - lastMovedYear;
+  // 移籍したシーズン・その翌シーズン（新天地1〜2年目）はトレード・現役ドラフトに出さない
+  if (yearsSinceMove <= 1) return 0;
+
+  let mult = 1.0;
+  const proYr = player.proYear || 1;
+  if (!isActiveDraft) {
+    // プロ3年目までの若手期はトレード発生を大幅に抑える
+    if (proYr <= 2) mult *= 0.12;
+    else if (proYr === 3) mult *= 0.25;
+  } else if (proYr <= 3) {
+    // 現役ドラフトもプロ3年目終了時点では控えめにする
+    mult *= 0.40;
+  }
+  if (yearsSinceMove === 2) mult *= 0.30;
+  else if (yearsSinceMove === 3) mult *= 0.60;
+
+  const count = player.tradeOrActiveDraftCount || 0;
+  if (count >= 2) {
+    mult *= isActiveDraft ? 0.04 : 0.08;
+  } else if (count === 1) {
+    mult *= isActiveDraft ? 0.18 : 0.30;
+  }
+  return mult;
+}
+
+const MANAGER_STYLE_KEYS = ["BALANCED", "OFFENSE", "DEFENSE", "YOUTH", "VETERAN"];
+
+function rollManagerStyle(excludeStyle = null, teamKey = null) {
+  const effectiveKey = teamKey || (typeof player !== "undefined" && player ? player.teamKey : null);
+  const profile = (typeof getTeamIdentityProfile === "function" && effectiveKey && typeof teamsData !== "undefined" && teamsData[effectiveKey])
+    ? getTeamIdentityProfile(effectiveKey)
+    : null;
+  if (profile && Array.isArray(profile.stylePool) && profile.stylePool.length > 0 && Math.random() < 0.75) {
+    const preferred = excludeStyle ? profile.stylePool.filter(k => k !== excludeStyle) : profile.stylePool;
+    if (preferred.length > 0) {
+      return preferred[Math.floor(Math.random() * preferred.length)];
+    }
+  }
+  const pool = excludeStyle
+    ? MANAGER_STYLE_KEYS.filter(k => k !== excludeStyle)
+    : MANAGER_STYLE_KEYS;
+  return pool[Math.floor(Math.random() * pool.length)] || "BALANCED";
+}
+
+function getManagerStyleLabel(styleKey) {
+  const key = styleKey || (player && player.managerStyle) || "BALANCED";
+  if (typeof managerStyleData !== "undefined" && managerStyleData[key]) {
+    return managerStyleData[key].label;
+  }
+  const fallback = {
+    BALANCED: "⚖️ バランス型",
+    OFFENSE: "🔥 攻撃重視型",
+    DEFENSE: "🛡️ 守備機動型",
+    YOUTH: "🌱 若手育成型",
+    VETERAN: "👑 実績重視型"
+  };
+  return fallback[key] || "⚖️ バランス型";
+}
+
+function getManagerStyleAgeEvalBonus(p = player) {
+  if (!p) return 0;
+  const style = p.managerStyle || "BALANCED";
+  const age = p.age || 22;
+  if (style === "YOUTH") {
+    if (age <= 25) return 2.5;
+    if (age >= 32) return -2.0;
+  } else if (style === "VETERAN") {
+    const hasProvenTrack = (p.totalTitles || 0) > 0
+      || (p.mlbTitlesCount || 0) > 0
+      || (typeof getEstablishedFirstTeamRegularLevel === "function" && getEstablishedFirstTeamRegularLevel(p) >= 1);
+    if (age >= 28 && hasProvenTrack) return 2.5;
+    if (age <= 23) return -1.5;
+  }
+  return 0;
+}
+
+function recordPlayerTeamMove(isTradeOrActiveDraft = false, isOffseason = false) {
+  if (!player) return;
+  const seasonYear = (player.calendarYear || 2027) + (isOffseason ? 1 : 0);
+  player.lastTeamMovedYear = seasonYear;
+  player.mlbSameTeamYears = 0;
+  if (player.lastRecordedLeagueMode && player.lastRecordedLeagueMode !== player.leagueMode) {
+    player.leagueFirstYear = true;
+  }
+  player.lastRecordedLeagueMode = player.leagueMode;
+  player.managerStyle = rollManagerStyle(null, player.teamKey);
+  player.managerTenure = 1;
+  if (isTradeOrActiveDraft) {
+    player.tradeOrActiveDraftCount = (player.tradeOrActiveDraftCount || 0) + 1;
+  }
+}
+
+/**
+ * MLB各球団の「球団フェーズ（買い手／中立／売り手）」と「資金力（金満／中堅／スモール）」を返す。
+ */
+function getMlbTeamProfile(teamKey, p = player) {
+  const tm = (typeof mlbTeamsData !== "undefined" && mlbTeamsData[teamKey]) ? mlbTeamsData[teamKey] : {};
+  const marketTier = tm.marketTier || ((tm.teamStrength || 4) >= 5 ? "BIG" : ((tm.teamStrength || 4) <= 3 ? "SMALL" : "MID"));
+  let phase = (p && p.mlbTeamPhases && p.mlbTeamPhases[teamKey]) ? p.mlbTeamPhases[teamKey] : (tm.basePhase || ((tm.teamStrength || 4) >= 5 ? "BUYER" : ((tm.teamStrength || 4) <= 3 ? "SELLER" : "BALANCED")));
+  if (p && p.leagueMode === "MLB" && p.teamKey === teamKey && typeof p.lastTeamRank === "number" && !(p.mlbTeamPhases && p.mlbTeamPhases[teamKey])) {
+    if (p.lastTeamRank <= 2) phase = "BUYER";
+    else if (p.lastTeamRank >= 5 || (p.lastTeamRank >= 4 && marketTier === "SMALL")) phase = "SELLER";
+  }
+  const phaseMeta = {
+    BUYER:    { label: "買い手(優勝狙い)", short: "買い手", icon: "🔥", color: "#dc2626", bg: "#fef2f2" },
+    BALANCED: { label: "中立(PO争い)",   short: "PO争い", icon: "⚖️", color: "#2563eb", bg: "#eff6ff" },
+    SELLER:   { label: "売り手(再建期)",   short: "再建期", icon: "🛠️", color: "#0d9488", bg: "#f0fdfa" }
+  }[phase] || { label: "中立(PO争い)", short: "PO争い", icon: "⚖️", color: "#2563eb", bg: "#eff6ff" };
+  const marketMeta = {
+    BIG:   { label: "金満",     icon: "💰", color: "#b45309", bg: "#fffbeb" },
+    MID:   { label: "中堅",     icon: "🏢", color: "#475569", bg: "#f1f5f9" },
+    SMALL: { label: "スモール", icon: "📉", color: "#4f46e5", bg: "#eef2ff" }
+  }[marketTier] || { label: "中堅", icon: "🏢", color: "#475569", bg: "#f1f5f9" };
+  return {
+    teamKey,
+    phase,
+    marketTier,
+    phaseLabel: phaseMeta.label,
+    phaseShort: phaseMeta.short,
+    phaseIcon: phaseMeta.icon,
+    phaseColor: phaseMeta.color,
+    phaseBg: phaseMeta.bg,
+    marketLabel: marketMeta.label,
+    marketIcon: marketMeta.icon,
+    marketColor: marketMeta.color,
+    marketBg: marketMeta.bg
+  };
+}
+
+/**
+ * MLBシーズン順位結果をもとに翌年の各球団フェーズ（買い手/中立/売り手）を動的に更新する。
+ */
+function updateMlbTeamPhasesAfterSeason(standingsObj, p = player) {
+  if (!p || typeof mlbTeamsData === "undefined") return;
+  if (!p.mlbTeamPhases || typeof p.mlbTeamPhases !== "object") p.mlbTeamPhases = {};
+  const divRows = [];
+  if (standingsObj && standingsObj.divisions) {
+    if (Array.isArray(standingsObj.divisions)) {
+      standingsObj.divisions.forEach(d => {
+        if (Array.isArray(d && d.rows)) divRows.push(...d.rows);
+        else if (Array.isArray(d)) divRows.push(...d);
+      });
+    } else if (typeof standingsObj.divisions === "object") {
+      Object.values(standingsObj.divisions).forEach(arr => {
+        if (Array.isArray(arr)) divRows.push(...arr);
+      });
+    }
+  }
+  const rankMap = {};
+  divRows.forEach(r => {
+    if (r && r.teamKey) rankMap[r.teamKey] = { rank: r.rank || 3, pct: parseFloat(r.pct) || 0.500 };
+  });
+  Object.keys(mlbTeamsData).forEach(k => {
+    const tm = mlbTeamsData[k];
+    const mTier = tm.marketTier || "MID";
+    const curPhase = p.mlbTeamPhases[k] || tm.basePhase || "BALANCED";
+    const st = rankMap[k];
+    if (st) {
+      if (st.rank <= 2 || st.pct >= 0.545) {
+        p.mlbTeamPhases[k] = (mTier === "SMALL" && st.rank === 2 && Math.random() < 0.25) ? "BALANCED" : "BUYER";
+      } else if (st.rank >= 5 || st.pct < 0.440) {
+        p.mlbTeamPhases[k] = (mTier === "BIG" && Math.random() < 0.40) ? "BALANCED" : "SELLER";
+      } else if (st.rank === 4 && mTier === "SMALL" && Math.random() < 0.55) {
+        p.mlbTeamPhases[k] = "SELLER";
+      } else {
+        p.mlbTeamPhases[k] = (mTier === "BIG" && Math.random() < 0.35) ? "BUYER" : "BALANCED";
+      }
+    } else {
+      if (curPhase === "SELLER" && Math.random() < (mTier === "BIG" ? 0.45 : 0.22)) {
+        p.mlbTeamPhases[k] = "BALANCED";
+      } else if (curPhase === "BUYER" && Math.random() < (mTier === "SMALL" ? 0.28 : 0.12)) {
+        p.mlbTeamPhases[k] = "BALANCED";
+      }
+    }
+  });
+}
+
+function diffStatObjects(curStats, baseStats) {
+  const out = {};
+  const src = curStats || {};
+  const base = baseStats || {};
+  for (const k in src) {
+    if (typeof src[k] !== "number") continue;
+    const diff = src[k] - (typeof base[k] === "number" ? base[k] : 0);
+    if (k === "uzr") {
+      out[k] = Number(diff.toFixed(1));
+    } else {
+      out[k] = Math.max(0, diff);
+    }
+  }
+  return out;
+}
+
+function diffMinorByLevelMap(curMap, baseMap, isP = false) {
+  const levels = ["DSL", "R", "1A", "2A", "3A"];
+  const out = {};
+  levels.forEach(lvl => {
+    const curL = (curMap && curMap[lvl]) ? curMap[lvl] : createStatObject(isP);
+    const baseL = (baseMap && baseMap[lvl]) ? baseMap[lvl] : null;
+    out[lvl] = diffStatObjects(curL, baseL);
+  });
+  return out;
+}
+
+function buildMinorLevelLabelFromMap(levelMap) {
+  if (!levelMap || typeof levelMap !== "object") return "";
+  const levels = ["DSL", "R", "1A", "2A", "3A"];
+  const active = levels.filter(lvl => {
+    const st = levelMap[lvl];
+    return st && ((st.g || 0) > 0 || (st.ab || 0) > 0 || (st.ipOuts || 0) > 0);
+  });
+  return active.join("→");
+}
+
+function hasStintActivity(stint1, stint2) {
+  const s1 = stint1 || {};
+  const s2 = stint2 || {};
+  return (s1.g || 0) > 0 || (s1.ab || 0) > 0 || (s1.ipOuts || 0) > 0 || (s1.teamG || 0) > 0
+    || (s2.g || 0) > 0 || (s2.ab || 0) > 0 || (s2.ipOuts || 0) > 0 || (s2.teamG || 0) > 0;
+}
+
+const WAR_LEAGUE_CONSTANTS = {
+  NPB:  { lgG: 143, lgOPS: 0.665, lgERA: 3.05, fipC: 2.85, rpw: 9.3 },
+  MLB:  { lgG: 162, lgOPS: 0.715, lgERA: 4.10, fipC: 3.15, rpw: 10.0 },
+  KBO:  { lgG: 144, lgOPS: 0.765, lgERA: 4.75, fipC: 3.45, rpw: 10.8 },
+  CPBL: { lgG: 120, lgOPS: 0.735, lgERA: 4.20, fipC: 3.25, rpw: 10.0 }
+};
+
+const WAR_POS_ADJ = {
+  "捕手": 10.0, "C": 10.0,
+  "遊撃手": 6.0, "SS": 6.0,
+  "二塁手": 2.0, "2B": 2.0, "三塁手": 2.0, "3B": 2.0, "中堅手": 2.0, "CF": 2.0,
+  "外野手": -2.0,
+  "左翼手": -6.0, "LF": -6.0, "右翼手": -6.0, "RF": -6.0,
+  "一塁手": -10.0, "1B": -10.0,
+  "指名打者": -14.0, "DH": -14.0
+};
+
+function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
+  const c = WAR_LEAGUE_CONSTANTS[leagueMode];
+  if (!stats || !c) return null;
+  const pa = (stats.ab || 0) + (stats.bb || 0) + (stats.hbp || 0) + (stats.sf || 0);
+  if (pa <= 0) return null;
+
+  const rawOps = parseFloat(calcRates(stats).ops) || 0;
+  let adjOPS = rawOps;
+  const tInfo = p && p.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(p.teamKey) : null;
+  if (tInfo && typeof tInfo.pfHR === "number" && tInfo.pfHR > 0) {
+    adjOPS = rawOps / (1 + (tInfo.pfHR - 1) * 0.12);
+  }
+
+  const g = stats.g || 0;
+  const s = (p && (p.statsSnapshot || p.stats)) || {};
+  const sb = stats.sb || 0;
+  const speed = s.speed || 50;
+  const fielding = s.defense || s.fielding || 50;
+  const arm = s.arm || fielding;
+  const pos = (p && (p.posName || p.pos)) || "左翼手";
+  const isCatcherPos = pos === "捕手" || pos === "C";
+  // 打者の盗塁死は batterCs を使用（捕手守備の盗塁阻止 stats.cs と衝突しないように分離）
+  const cs = typeof stats.batterCs === "number" ? stats.batterCs : (isCatcherPos ? 0 : (stats.cs || 0));
+  const isDH = pos === "指名打者" || pos === "DH";
+
+  // 現実のwRAA・DELTA/FG基準に合わせた打撃・守備・代替水準係数
+  const batRuns = (adjOPS - c.lgOPS) * 0.235 * pa;
+  const bsrRuns = (sb * 0.18 - cs * 0.38) + ((speed - 50) / 10) * 0.6 * (g / c.lgG);
+  const statFld = (((fielding + arm) / 2) - 50) * 0.18 * (g / c.lgG);
+  const fldRuns = isDH ? 0 : (typeof stats.uzr === "number" ? (stats.uzr * 0.60 + statFld * 0.40) : statFld);
+  const posRuns = (WAR_POS_ADJ[pos] ?? 0) * (g / c.lgG);
+  const repRuns = 15.5 * (pa / 600);
+
+  const round1 = (v) => (Math.round(v * 10) / 10) || 0;
+  return {
+    total: round1((batRuns + bsrRuns + fldRuns + posRuns + repRuns) / c.rpw),
+    bat: round1(batRuns / c.rpw),
+    bsr: round1(bsrRuns / c.rpw),
+    fld: round1((fldRuns + posRuns) / c.rpw)
+  };
+}
+
+function calculateBatterWAR(stats, p = player, leagueMode = "NPB") {
+  const bd = calculateBatterWARBreakdown(stats, p, leagueMode);
+  return bd ? bd.total : null;
+}
+
+function calculatePitcherWAR(stats, p = player, leagueMode = "NPB") {
+  const c = WAR_LEAGUE_CONSTANTS[leagueMode];
+  if (!stats || !c) return null;
+  const ip = (stats.ipOuts || 0) / 3;
+  if (ip <= 0) return null;
+
+  const era = parseFloat(calcPitcherRates(stats).era);
+  if (isNaN(era)) return null;
+
+  const hr = stats.hr || 0;
+  const bb = (stats.bb || 0) + (stats.hbp || 0);
+  const so = stats.so || 0;
+  const hasFipInputs = stats.hr !== undefined && stats.bb !== undefined && stats.so !== undefined;
+  const fip = hasFipInputs ? ((13 * hr + 3 * bb - 2 * so) / ip + c.fipC) : era;
+  const hybridERA = era * 0.65 + fip * 0.35;
+
+  const g = stats.g || 0;
+  const gs = stats.gs || 0;
+  const gsRatio = g > 0 ? (gs / g) : 0;
+  const replERA = c.lgERA + (1.05 * gsRatio) + (0.65 * (1 - gsRatio));
+  const sv = stats.sv || 0;
+  const hld = stats.hld || 0;
+  const li = gsRatio >= 0.5 ? 1.00 : Math.min(1.30, 1.00 + (sv * 0.007) + (hld * 0.005));
+
+  return Math.round((((replERA - hybridERA) / 9) * ip * li / c.rpw) * 10) / 10;
+}
+
+function calculateHistoryRecordWAR(h, p = player) {
+  if (!h) return null;
+  const lg = h.leagueMode || "NPB";
+  if (!WAR_LEAGUE_CONSTANTS[lg]) return null;
+  const s1 = h.stats1 || {};
+  const ctxP = {
+    ...(p || {}),
+    posName: h.posName || (p && p.posName),
+    stats: h.statsSnapshot || (p && p.stats),
+    teamKey: h.teamKey || (p && p.teamKey)
+  };
+  const batWar = calculateBatterWAR(s1, ctxP, lg);
+  const pitWar = calculatePitcherWAR(s1, ctxP, lg);
+  if (batWar === null && pitWar === null) return null;
+  const total = Math.round(((batWar || 0) + (pitWar || 0)) * 10) / 10;
+  return { war: total, batWar, pitWar };
+}
+
+function getCareerWARSummary(p = player) {
+  const byLeague = { NPB: 0, MLB: 0, KBO: 0, CPBL: 0 };
+  const playedLeagues = new Set();
+  if (!p) return { total: 0, byLeague, activeLeagues: [] };
+
+  const hist = Array.isArray(p.history) ? p.history : [];
+  hist.forEach(h => {
+    if (!h) return;
+    const rawTeamName = String(h.teamName || "");
+    if (
+      rawTeamName === "尚武フェニックス(兵役)" ||
+      rawTeamName === "尚武(KBO兵役)" ||
+      rawTeamName === "兵役服務（現役兵）" ||
+      rawTeamName === "一般現役兵(実戦離脱)" ||
+      rawTeamName.includes("兵役") ||
+      rawTeamName.includes("尚武")
+    ) return;
+    const lg = h.leagueMode || "NPB";
+    if (!WAR_LEAGUE_CONSTANTS[lg]) return;
+    let w = typeof h.war === "number" && !isNaN(h.war) ? h.war : null;
+    if (w === null) {
+      const calc = calculateHistoryRecordWAR(h, p);
+      if (calc && typeof calc.war === "number") {
+        w = calc.war;
+        h.war = calc.war;
+        if (calc.batWar !== null) h.batWar = calc.batWar;
+        if (calc.pitWar !== null) h.pitWar = calc.pitWar;
+      }
+    }
+    if (w !== null) {
+      byLeague[lg] = Math.round((byLeague[lg] + w) * 10) / 10;
+      playedLeagues.add(lg);
+    }
+  });
+
+  if (!p._inOffseasonWrap && !p.isRetired && p.current1 && WAR_LEAGUE_CONSTANTS[p.leagueMode || "NPB"]) {
+    const curLg = p.leagueMode || "NPB";
+    const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, stats1: p.current1, posName: p.posName }, p);
+    if (curCalc && typeof curCalc.war === "number") {
+      byLeague[curLg] = Math.round((byLeague[curLg] + curCalc.war) * 10) / 10;
+      playedLeagues.add(curLg);
+    }
+  }
+
+  const total = Math.round((byLeague.NPB + byLeague.MLB + byLeague.KBO + byLeague.CPBL) * 10) / 10;
+  const activeLeagues = ["NPB", "MLB", "KBO", "CPBL"].filter(lg => playedLeagues.has(lg));
+  return { total, byLeague, activeLeagues };
+}
+
+function formatCareerWARText(summary) {
+  if (!summary) return "通算WAR: 0.0";
+  const totStr = summary.total.toFixed(1);
+  if (summary.activeLeagues.length >= 2) {
+    const parts = summary.activeLeagues.map(lg => `${lg} ${summary.byLeague[lg].toFixed(1)}`);
+    return `通算WAR: ${totStr}（${parts.join(" / ")}）`;
+  }
+  return `通算WAR: ${totStr}`;
+}
+
+/**
+ * 指定年（および対象リーグ）の全1軍スティントWARを合算して返す
+ */
+function getSeasonTotalWAR(p = player, calendarYear = null, targetLeague = null, currentStats1 = null) {
+  if (!p) return 0;
+  const yr = calendarYear ?? p.calendarYear ?? 2026;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  let sum = 0;
+  let foundHist = false;
+
+  hist.forEach(h => {
+    if (!h || h.year !== yr) return;
+    if (targetLeague && (h.leagueMode || "NPB") !== targetLeague) return;
+    let w = typeof h.war === "number" && !isNaN(h.war) ? h.war : null;
+    if (w === null) {
+      const calc = calculateHistoryRecordWAR(h, p);
+      if (calc && typeof calc.war === "number") {
+        w = calc.war;
+        h.war = calc.war;
+      }
+    }
+    if (w !== null) {
+      sum += w;
+      foundHist = true;
+    }
+  });
+
+  if (!foundHist && (currentStats1 || p.current1) && yr === p.calendarYear) {
+    const curLg = targetLeague || p.leagueMode || "NPB";
+    if (!targetLeague || curLg === (p.leagueMode || "NPB")) {
+      const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, posName: p.posName, stats1: currentStats1 || p.current1 }, p);
+      if (curCalc && typeof curCalc.war === "number") {
+        sum += curCalc.war;
+      }
+    }
+  }
+  return Math.round(sum * 10) / 10;
+}
+
+/**
+ * 直近3年加重WAR（調停・契約更改用）
+ */
+function getWeightedRecentWAR(p = player, leagueMode = null, currentStats1 = null, currentTitles = []) {
+  if (!p) return 0;
+  const lg = leagueMode || p.leagueMode || "NPB";
+  const curYr = p.calendarYear || 2026;
+  const hist = Array.isArray(p.history) ? p.history : [];
+
+  const seasonWars = [];
+  const w0 = getSeasonTotalWAR(p, curYr, lg, currentStats1);
+  const hasCurStats = Boolean((currentStats1 || p.current1) && (((currentStats1 || p.current1).g || 0) > 0 || ((currentStats1 || p.current1).ipOuts || 0) > 0));
+  const hasCurHist = hist.some(h => h && h.year === curYr && (h.leagueMode || "NPB") === lg);
+  if (hasCurStats || hasCurHist) {
+    seasonWars.push({ war: w0, titles: Array.isArray(currentTitles) ? currentTitles : [] });
+  }
+
+  const pastYears = [...new Set(hist.filter(h => h && h.year < curYr && (h.leagueMode || "NPB") === lg).map(h => h.year))].sort((a, b) => b - a);
+  pastYears.slice(0, 2).forEach(y => {
+    const wY = getSeasonTotalWAR(p, y, lg);
+    const tY = hist.filter(h => h && h.year === y && (h.leagueMode || "NPB") === lg).flatMap(h => Array.isArray(h.titles) ? h.titles : []);
+    seasonWars.push({ war: wY, titles: tY });
+  });
+
+  if (seasonWars.length === 0) return 0;
+
+  const bonusWars = seasonWars.map(item => {
+    const realTitles = item.titles.filter(t => t && !isMonthlyMvpTitleName(t.name));
+    const hasMajor = realTitles.some(t => isSeasonMajorAwardTitleName(t.name));
+    const tBonus = hasMajor ? 0.8 : (realTitles.length > 0 ? 0.4 : 0);
+    return item.war + tBonus;
+  });
+
+  let weighted = bonusWars[0];
+  if (bonusWars.length >= 3) {
+    weighted = bonusWars[0] * 0.60 + bonusWars[1] * 0.30 + bonusWars[2] * 0.10;
+  } else if (bonusWars.length === 2) {
+    weighted = bonusWars[0] * 0.68 + bonusWars[1] * 0.32;
+  }
+  return Math.round(weighted * 10) / 10;
+}
+
+/**
+ * MLB直近サンプル数（打席・投球回）と前年までの通算WARを取得する（昇格ゼロ・極少ガード用）
+ */
+function getMlbSampleAndPriorWar(p = player, currentStats1 = null) {
+  if (!p) {
+    return {
+      curG: 0, curPA: 0, curIpOuts: 0, curIP: 0,
+      hasZeroCurMlb: true, isZeroOrMinimalCurMlb: true,
+      hasPrevMlbGames: false, priorCareerMlbWar: 0, isFormerMlbMainstay: false
+    };
+  }
+  const curYr = p.calendarYear || 2026;
+  const hist = Array.isArray(p.history) ? p.history : [];
+
+  let curG = 0, curPA = 0, curIpOuts = 0;
+  let foundCurHist = false;
+  hist.forEach(h => {
+    if (!h || h.year !== curYr || (h.leagueMode || "NPB") !== "MLB") return;
+    const s1 = h.stats1 || {};
+    curG += s1.g || 0;
+    curPA += (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
+    curIpOuts += s1.ipOuts || 0;
+    foundCurHist = true;
+  });
+  if (!foundCurHist && (currentStats1 || (p.leagueMode === "MLB" && p.current1))) {
+    const s1 = currentStats1 || p.current1 || {};
+    curG += s1.g || 0;
+    curPA += (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
+    curIpOuts += s1.ipOuts || 0;
+  }
+
+  const pastMlbYears = [...new Set(
+    hist.filter(h => h && h.year < curYr && (h.leagueMode || "NPB") === "MLB").map(h => h.year)
+  )];
+  let hasPrevMlbGames = false;
+  let priorCareerMlbWar = 0;
+  pastMlbYears.forEach(yr => {
+    const recs = hist.filter(h => h && h.year === yr && (h.leagueMode || "NPB") === "MLB");
+    if (recs.some(h => (h.stats1?.g || 0) >= 1)) hasPrevMlbGames = true;
+    priorCareerMlbWar += getSeasonTotalWAR(p, yr, "MLB");
+  });
+  priorCareerMlbWar = Math.round(priorCareerMlbWar * 10) / 10;
+
+  const curIP = curIpOuts / 3;
+  const hasZeroCurMlb = curG === 0 && curPA === 0 && curIpOuts === 0;
+  const isZeroOrMinimalCurMlb = p.isPitcher ? (curIpOuts < 30) : (curPA < 30);
+  const isFormerMlbMainstay = hasPrevMlbGames && priorCareerMlbWar >= 2.5;
+
+  return {
+    curG, curPA, curIpOuts, curIP,
+    hasZeroCurMlb, isZeroOrMinimalCurMlb,
+    hasPrevMlbGames, priorCareerMlbWar, isFormerMlbMainstay
+  };
+}
+
+/**
+ * 3Aでの無双成績（野手OPS .900以上 / 投手ERA 2.50以下）＋高OVR判定
+ */
+function getMlb3ADominationInfo(p = player) {
+  if (!p) return { is3ADominatingHighOvr: false, ops3A: 0, era3A: 9.99 };
+  const ovr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : 50;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  const lastHist = hist.length > 0 ? hist[hist.length - 1] : null;
+  const s3Cur = p.current2ByLevel && p.current2ByLevel["3A"];
+  const s3Hist = lastHist && lastHist.stats2ByLevel && lastHist.stats2ByLevel["3A"];
+  const s3 = (s3Cur && ((s3Cur.ab || 0) >= 60 || (s3Cur.ipOuts || 0) >= 45))
+    ? s3Cur
+    : ((s3Hist && ((s3Hist.ab || 0) >= 60 || (s3Hist.ipOuts || 0) >= 45))
+      ? s3Hist
+      : ((p.current2 && ((p.current2.ab || 0) >= 60 || (p.current2.ipOuts || 0) >= 45))
+        ? p.current2
+        : (lastHist && lastHist.stats2 ? lastHist.stats2 : {})));
+
+  if (p.isPitcher) {
+    const ipOuts = s3.ipOuts || 0;
+    const eraVal = typeof calcPitcherRates === "function" ? parseFloat(calcPitcherRates(s3).era) : 9.99;
+    const dom = ipOuts >= 90 && !isNaN(eraVal) && eraVal <= 2.50;
+    return { is3ADominatingHighOvr: dom && ovr >= 63, ops3A: 0, era3A: isNaN(eraVal) ? 9.99 : eraVal };
+  }
+  const pa = (s3.ab || 0) + (s3.bb || 0) + (s3.hbp || 0) + (s3.sf || 0);
+  const opsVal = typeof calcRates === "function" ? (parseFloat(calcRates(s3).ops) || 0) : 0;
+  const dom = pa >= 100 && opsVal >= 0.900;
+  return { is3ADominatingHighOvr: dom && ovr >= 63, ops3A: opsVal, era3A: 9.99 };
+}
+
+/**
+ * MLB 1軍実績（通算／直近2年出場・WAR）集計およびNPB育成禁止ガード判定
+ */
+function getMlbPedigreeForNpb(p = player) {
+  if (!p) {
+    return {
+      mlbCareerG: 0, mlbCareerPA: 0, mlbCareerIpOuts: 0, mlbCareerIP: 0, mlbCareerWar: 0,
+      mlbRecent2G: 0, mlbRecent2PA: 0, mlbRecent2IpOuts: 0, mlbRecent2IP: 0, mlbRecent2War: 0,
+      hasMlbPedigree: false, isVeteranInjuryException: false, forbidNpbIkusei: false,
+      lastMlbStats1: null
+    };
+  }
+  const curYr = p.calendarYear || 2026;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  const mlbYearMap = {};
+
+  hist.forEach(h => {
+    if (!h || (h.leagueMode || "NPB") !== "MLB") return;
+    const yr = h.year || 0;
+    const s1 = h.stats1 || {};
+    if (!mlbYearMap[yr]) mlbYearMap[yr] = { g: 0, pa: 0, ipOuts: 0, war: 0, lastStats1: null };
+    mlbYearMap[yr].g += s1.g || 0;
+    mlbYearMap[yr].pa += (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
+    mlbYearMap[yr].ipOuts += s1.ipOuts || 0;
+    let w = typeof h.war === "number" && !isNaN(h.war) ? h.war : null;
+    if (w === null && typeof calculateHistoryRecordWAR === "function") {
+      const calc = calculateHistoryRecordWAR(h, p);
+      w = calc && typeof calc.war === "number" ? calc.war : 0;
+    }
+    mlbYearMap[yr].war += w || 0;
+    if ((s1.g || 0) > 0 || (s1.ab || 0) > 0 || (s1.ipOuts || 0) > 0) {
+      mlbYearMap[yr].lastStats1 = s1;
+    }
+  });
+
+  if (!p._inOffseasonWrap && !p.isRetired && p.leagueMode === "MLB" && p.current1) {
+    const s1 = p.current1;
+    if (!mlbYearMap[curYr]) mlbYearMap[curYr] = { g: 0, pa: 0, ipOuts: 0, war: 0, lastStats1: null };
+    mlbYearMap[curYr].g += s1.g || 0;
+    mlbYearMap[curYr].pa += (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
+    mlbYearMap[curYr].ipOuts += s1.ipOuts || 0;
+    if (typeof calculateHistoryRecordWAR === "function") {
+      const curCalc = calculateHistoryRecordWAR({ leagueMode: "MLB", posName: p.posName, stats1: s1 }, p);
+      if (curCalc && typeof curCalc.war === "number") mlbYearMap[curYr].war += curCalc.war;
+    }
+    if ((s1.g || 0) > 0 || (s1.ab || 0) > 0 || (s1.ipOuts || 0) > 0) {
+      mlbYearMap[curYr].lastStats1 = s1;
+    }
+  }
+
+  let mlbCareerG = 0, mlbCareerPA = 0, mlbCareerIpOuts = 0, mlbCareerWar = 0;
+  const sortedYears = Object.keys(mlbYearMap).map(Number).sort((a, b) => b - a);
+  let lastMlbStats1 = null;
+  sortedYears.forEach(yr => {
+    const row = mlbYearMap[yr];
+    mlbCareerG += row.g;
+    mlbCareerPA += row.pa;
+    mlbCareerIpOuts += row.ipOuts;
+    mlbCareerWar += row.war;
+    if (!lastMlbStats1 && row.lastStats1) lastMlbStats1 = row.lastStats1;
+  });
+
+  const recentYears = sortedYears.filter(yr => yr >= curYr - 2).slice(0, 2);
+  let mlbRecent2G = 0, mlbRecent2PA = 0, mlbRecent2IpOuts = 0, mlbRecent2War = 0;
+  recentYears.forEach(yr => {
+    const row = mlbYearMap[yr];
+    mlbRecent2G += row.g;
+    mlbRecent2PA += row.pa;
+    mlbRecent2IpOuts += row.ipOuts;
+    mlbRecent2War += row.war;
+  });
+
+  mlbCareerWar = Math.round(mlbCareerWar * 10) / 10;
+  mlbRecent2War = Math.round(mlbRecent2War * 10) / 10;
+  const mlbCareerIP = mlbCareerIpOuts / 3;
+  const mlbRecent2IP = mlbRecent2IpOuts / 3;
+
+  const hasMlbPedigree = mlbCareerWar >= 0.5 || (p.isPitcher
+    ? (mlbCareerG >= 25 || mlbCareerIP >= 40 || mlbRecent2G >= 25 || mlbRecent2IP >= 40)
+    : (mlbCareerG >= 60 || mlbCareerPA >= 180 || mlbRecent2G >= 60 || mlbRecent2PA >= 180));
+
+  const isVeteranInjuryException = (p.age || 25) > 35
+    && ((p.injuryGamesLeft || 0) >= 40 || (p.seasonInjuryGames || 0) >= 60 || Boolean(p.hadMajorInjuryForComeback));
+
+  return {
+    mlbCareerG, mlbCareerPA, mlbCareerIpOuts, mlbCareerIP, mlbCareerWar,
+    mlbRecent2G, mlbRecent2PA, mlbRecent2IpOuts, mlbRecent2IP, mlbRecent2War,
+    hasMlbPedigree,
+    isVeteranInjuryException,
+    forbidNpbIkusei: hasMlbPedigree && !isVeteranInjuryException,
+    lastMlbStats1
+  };
+}
+
+function isNpbIkuseiForbiddenByMlbPedigree(p = player) {
+  return getMlbPedigreeForNpb(p).forbidNpbIkusei;
+}
+
+/**
+ * 翌年期待WAR（MLB FA・QO・ノンテンダー用）
+ */
+function getProjectedNextWAR(p = player, leagueMode = null, currentStats1 = null, currentTitles = []) {
+  if (!p) return 0;
+  const lg = leagueMode || p.leagueMode || "NPB";
+  const curYr = p.calendarYear || 2026;
+  const hist = Array.isArray(p.history) ? p.history : [];
+
+  const w0 = getSeasonTotalWAR(p, curYr, lg, currentStats1);
+  const pastYears = [...new Set(hist.filter(h => h && h.year < curYr && (h.leagueMode || "NPB") === lg).map(h => h.year))].sort((a, b) => b - a);
+  const hasPrev1 = pastYears.length >= 1;
+  const w1 = hasPrev1 ? getSeasonTotalWAR(p, pastYears[0], lg) : w0;
+  const recent2 = hasPrev1 ? (w0 * 0.65 + w1 * 0.35) : w0;
+
+  const age = p.age || 27;
+  let ageCurve = 1.00;
+  if (age <= 29) ageCurve = 1.05;
+  else if (age <= 31) ageCurve = 1.00;
+  else if (age <= 33) ageCurve = 0.90;
+  else if (age <= 35) ageCurve = 0.78;
+  else ageCurve = 0.65;
+
+  const ovr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : 55;
+  const ovrBaseWar = Math.max(-0.5, (ovr - 48) * 0.22);
+  if (lg === "MLB") {
+    const mlbSample = getMlbSampleAndPriorWar(p, currentStats1);
+    if ((mlbSample.hasZeroCurMlb && !mlbSample.hasPrevMlbGames)
+      || (mlbSample.isZeroOrMinimalCurMlb && !mlbSample.isFormerMlbMainstay && !mlbSample.hasPrevMlbGames)) {
+      const compressedOvrWar = Math.max(-0.2, Math.min(0.3, (ovr - 52) * 0.025));
+      const capped = Math.min(0.3, (recent2 * ageCurve) * 0.70 + compressedOvrWar);
+      return Math.round(capped * 10) / 10;
+    }
+  }
+  const projected = (recent2 * ageCurve) * 0.70 + ovrBaseWar * 0.30;
+  return Math.round(projected * 10) / 10;
+}
+
+/**
+ * リリーフ専任判定（通算登板150試合以上 かつ 先発率 GS/G < 0.25）
+ */
+function isPrimaryReliever(p = player) {
+  if (!p || !p.isPitcher) return false;
+  const c1 = p.career1 || {};
+  let totalG = c1.g || 0;
+  let totalGS = c1.gs || 0;
+  if (totalG === 0 && Array.isArray(p.history)) {
+    p.history.forEach(h => {
+      if (!h || !WAR_LEAGUE_CONSTANTS[h.leagueMode || "NPB"]) return;
+      const s1 = h.stats1 || {};
+      totalG += s1.g || 0;
+      totalGS += s1.gs || 0;
+    });
+  }
+  if (totalG < 150) return false;
+  return (totalGS / totalG) < 0.25;
+}
+
+/**
+ * 1軍公式戦（NPB/MLB/KBO/CPBL）履歴から JAWS・Peak7・通算WAR・球団別WARを集計
+ */
+function calculateCareerJAWS(p = player, targetLeague = null) {
+  const emptyRes = { careerWAR: 0, peak7WAR: 0, jaws: 0, seasons: 0, yearlyWARs: [], byTeamWAR: {} };
+  if (!p) return emptyRes;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  const yearMap = {};
+  const byTeamWAR = {};
+
+  hist.forEach(h => {
+    if (!h) return;
+    const rawTeamName = String(h.teamName || "");
+    if (
+      rawTeamName === "尚武フェニックス(兵役)" ||
+      rawTeamName === "尚武(KBO兵役)" ||
+      rawTeamName === "兵役服務（現役兵）" ||
+      rawTeamName === "一般現役兵(実戦離脱)" ||
+      rawTeamName.includes("兵役") ||
+      rawTeamName.includes("尚武")
+    ) return;
+    const lg = h.leagueMode || "NPB";
+    if (!WAR_LEAGUE_CONSTANTS[lg]) return;
+    if (targetLeague && lg !== targetLeague) return;
+
+    let recWar = typeof h.war === "number" && !isNaN(h.war) ? h.war : null;
+    if (recWar === null && typeof calculateHistoryRecordWAR === "function") {
+      const wInfo = calculateHistoryRecordWAR(h, p);
+      recWar = wInfo && typeof wInfo.war === "number" ? wInfo.war : 0;
+    }
+    if (recWar === null || isNaN(recWar)) recWar = 0;
+
+    const yr = h.year || 0;
+    if (yr > 0) {
+      yearMap[yr] = (yearMap[yr] || 0) + recWar;
+    }
+
+    const infoFromKey = (h.teamKey && typeof getTeamInfo === "function") ? getTeamInfo(h.teamKey) : null;
+    const resolvedKeyName = (infoFromKey && infoFromKey.name && infoFromKey.name !== "不明") ? infoFromKey.name : "";
+    const tName = resolvedKeyName || h.teamName || h.teamKey || "UNKNOWN";
+    const groupKey = `${lg}:${tName}`;
+    if (!byTeamWAR[groupKey]) {
+      byTeamWAR[groupKey] = { teamKey: h.teamKey || tName, teamName: tName, leagueMode: lg, yearsSet: new Set(), years: 0, war: 0, saves: 0 };
+    } else if (h.teamKey && (!byTeamWAR[groupKey].teamKey || byTeamWAR[groupKey].teamKey === tName)) {
+      byTeamWAR[groupKey].teamKey = h.teamKey;
+    }
+    if (yr > 0) byTeamWAR[groupKey].yearsSet.add(yr);
+    byTeamWAR[groupKey].war += recWar;
+    byTeamWAR[groupKey].saves += (h.stats1 && h.stats1.sv) || 0;
+  });
+
+  Object.values(byTeamWAR).forEach(entry => {
+    entry.years = entry.yearsSet.size;
+    entry.war = Math.round(entry.war * 10) / 10;
+    delete entry.yearsSet;
+  });
+
+  const yearlyWARs = Object.values(yearMap).map(v => Math.round(v * 10) / 10);
+  const careerWAR = Math.round(yearlyWARs.reduce((acc, v) => acc + v, 0) * 10) / 10;
+  const peak7WAR = Math.round(
+    yearlyWARs.slice().sort((a, b) => b - a).slice(0, 7).reduce((acc, v) => acc + v, 0) * 10
+  ) / 10;
+  const jaws = Math.round(((careerWAR + peak7WAR) / 2) * 10) / 10;
+
+  return {
+    careerWAR,
+    peak7WAR,
+    jaws,
+    seasons: yearlyWARs.length,
+    yearlyWARs,
+    byTeamWAR
+  };
+}
+
+/**
+ * 引退時の殿堂入り・名球会・永久欠番・総合評価ランクを判定する
+ */
+function evaluateRetirementLegacy(p = player) {
+  const total = calculateCareerJAWS(p, null);
+  const byLeague = {
+    NPB: calculateCareerJAWS(p, "NPB"),
+    MLB: calculateCareerJAWS(p, "MLB"),
+    KBO: calculateCareerJAWS(p, "KBO"),
+    CPBL: calculateCareerJAWS(p, "CPBL")
+  };
+  const reliever = isPrimaryReliever(p);
+  const hist = Array.isArray(p?.history) ? p.history : [];
+
+  // リーグ別の通算カウント（安打・本塁打・勝・奪三振・S・H・主要賞）を集計
+  const lgStats = {
+    NPB: { h: 0, hr: 0, w: 0, so: 0, sv: 0, hld: 0, mvpCy: 0, titles: 0 },
+    MLB: { h: 0, hr: 0, w: 0, so: 0, sv: 0, hld: 0, mvpCy: 0, titles: 0 },
+    KBO: { h: 0, hr: 0, w: 0, so: 0, sv: 0, hld: 0, mvpCy: 0, titles: 0 },
+    CPBL: { h: 0, hr: 0, w: 0, so: 0, sv: 0, hld: 0, mvpCy: 0, titles: 0 }
+  };
+  hist.forEach(h => {
+    if (!h) return;
+    const rawTeamName = String(h.teamName || "");
+    if (
+      rawTeamName === "尚武フェニックス(兵役)" ||
+      rawTeamName === "尚武(KBO兵役)" ||
+      rawTeamName === "兵役服務（現役兵）" ||
+      rawTeamName === "一般現役兵(実戦離脱)" ||
+      rawTeamName.includes("兵役") ||
+      rawTeamName.includes("尚武")
+    ) return;
+    const lg = h.leagueMode || "NPB";
+    if (!lgStats[lg]) return;
+    const s1 = h.stats1 || {};
+    lgStats[lg].h += s1.h || 0;
+    lgStats[lg].hr += s1.hr || 0;
+    lgStats[lg].w += s1.w || 0;
+    lgStats[lg].so += s1.so || 0;
+    lgStats[lg].sv += s1.sv || 0;
+    lgStats[lg].hld += s1.hld || 0;
+    const tList = Array.isArray(h.titles) ? h.titles : [];
+    tList.forEach(t => {
+      const tName = typeof t === "string" ? t : (t && t.name) || "";
+      if (!tName || tName.startsWith("月間MVP")) return;
+      lgStats[lg].titles += 1;
+      if (/^(MVP|サイ・ヤング賞|沢村賞)/.test(tName)) lgStats[lg].mvpCy += 1;
+    });
+  });
+
+  const c1 = (p && p.career1) || {};
+  const totalH = Math.max(c1.h || 0, lgStats.NPB.h + lgStats.MLB.h + lgStats.KBO.h + lgStats.CPBL.h);
+  const totalW = Math.max(c1.w || 0, lgStats.NPB.w + lgStats.MLB.w + lgStats.KBO.w + lgStats.CPBL.w);
+  const totalSV = Math.max(c1.sv || 0, lgStats.NPB.sv + lgStats.MLB.sv + lgStats.KBO.sv + lgStats.CPBL.sv);
+  const totalHLD = Math.max(c1.hld || 0, lgStats.NPB.hld + lgStats.MLB.hld + lgStats.KBO.hld + lgStats.CPBL.hld);
+
+  // ① MLB米国野球殿堂（BBWAA投票シミュレーション）
+  const mlbSeasons = byLeague.MLB.seasons;
+  const mlbJaws = byLeague.MLB.jaws;
+  const mlbWar = byLeague.MLB.careerWAR;
+  const mlbS = lgStats.MLB;
+  let mlbHof = { eligible: mlbSeasons >= 10, inducted: false, firstBallot: false, votePct: 0, ballotYear: null, statusText: "資格対象外（MLB実働10年未満）", note: "" };
+
+  if (mlbSeasons >= 10) {
+    let milestoneBonus = 0;
+    if (mlbS.h >= 3000) milestoneBonus += 8.0;
+    if (mlbS.hr >= 500) milestoneBonus += 7.0;
+    if (mlbS.w >= 250) milestoneBonus += 7.0;
+    if (mlbS.so >= 3000) milestoneBonus += 6.0;
+    if (mlbS.mvpCy >= 2) milestoneBonus += 6.0;
+    if (reliever && mlbS.sv >= 450) milestoneBonus += 18.0;
+    else if (reliever && mlbS.sv >= 350) milestoneBonus += 10.0;
+
+    const isFirstBallot = reliever
+      ? (mlbJaws >= 30.0 || mlbS.sv >= 450)
+      : (mlbJaws >= 62.0 || mlbWar >= 72.0);
+    const isLaterBallot = !isFirstBallot && (reliever
+      ? (mlbJaws >= 24.0 || mlbS.sv >= 350)
+      : (mlbJaws >= 52.0 || mlbWar >= 60.0));
+
+    if (isFirstBallot) {
+      let pct = 85.0;
+      if (reliever) {
+        pct = Math.min(99.5, 85.0 + Math.max(0, mlbJaws - 30.0) * 0.9 + (mlbS.sv >= 450 ? 4.0 : 0) + milestoneBonus * 0.2);
+      } else if (mlbJaws >= 80.0 || mlbWar >= 95.0) {
+        pct = 100.0;
+      } else {
+        pct = Math.min(99.5, 85.0 + Math.max(0, mlbJaws - 62.0) * 0.75 + milestoneBonus * 0.25);
+      }
+      pct = Math.round(pct * 10) / 10;
+      mlbHof = {
+        eligible: true,
+        inducted: true,
+        firstBallot: true,
+        votePct: pct,
+        ballotYear: 1,
+        statusText: pct >= 100 ? "🏛️ 米国野球殿堂入り（1年目・満票100.0%！）" : `🏛️ 米国野球殿堂入り（1年目・得票率${pct.toFixed(1)}%）`,
+        note: pct >= 100 ? "史上屈指の偉業により満票でのクーパーズタウン入りを果たしました。" : "資格1年目（First-Ballot）での堂々たる殿堂入りです。"
+      };
+    } else if (isLaterBallot) {
+      const normScore = reliever
+        ? Math.min(1, Math.max(0, (mlbJaws - 24.0) / 6.0 + (mlbS.sv >= 350 ? 0.25 : 0)))
+        : Math.min(1, Math.max(0, (mlbJaws - 52.0) / 10.0 + milestoneBonus * 0.02));
+      const pct = Math.round((75.0 + normScore * 9.9) * 10) / 10;
+      const ballotYear = Math.max(2, Math.min(10, Math.round(10 - normScore * 8)));
+      mlbHof = {
+        eligible: true,
+        inducted: true,
+        firstBallot: false,
+        votePct: pct,
+        ballotYear,
+        statusText: `🏛️ 米国野球殿堂入り（資格${ballotYear}年目・得票率${pct.toFixed(1)}%）`,
+        note: `BBWAA投票${ballotYear}年目で75%の壁を突破し、殿堂入りが決定しました。`
+      };
+    } else if (reliever ? (mlbJaws >= 16.0 || mlbS.sv >= 250) : (mlbJaws >= 35.0)) {
+      const ratio = reliever
+        ? Math.min(1, Math.max(0, (mlbJaws - 16.0) / 8.0))
+        : Math.min(1, Math.max(0, (mlbJaws - 35.0) / 17.0));
+      const pct = Math.round((10.0 + ratio * 64.0) * 10) / 10;
+      mlbHof = {
+        eligible: true,
+        inducted: false,
+        firstBallot: false,
+        votePct: pct,
+        ballotYear: null,
+        statusText: `📋 BBWAA候補入り（最高得票率${pct.toFixed(1)}%・選外）`,
+        note: "BBWAA投票では75%に届きませんでしたが、将来のベテランズ委員会での選出が期待されます。"
+      };
+    } else {
+      mlbHof = {
+        eligible: true,
+        inducted: false,
+        firstBallot: false,
+        votePct: 2.5,
+        ballotYear: null,
+        statusText: "📋 BBWAA投票対象（得票率5%未満で資格喪失）",
+        note: "MLB実働10年以上の資格を満たしましたが、殿堂入りには届きませんでした。"
+      };
+    }
+  }
+
+  // ② NPB野球殿堂＆名球会（名球会はNPB在籍歴あり＋日米通算［NPB＋MLB］のみ集計）
+  const npbSeasons = byLeague.NPB.seasons;
+  const hasNpbHistory = npbSeasons > 0 || Boolean(p && p.hasPlayedNPB);
+  const npbMlbH = lgStats.NPB.h + lgStats.MLB.h;
+  const npbMlbW = lgStats.NPB.w + lgStats.MLB.w;
+  const npbMlbSV = lgStats.NPB.sv + lgStats.MLB.sv;
+  const npbMlbHLD = lgStats.NPB.hld + lgStats.MLB.hld;
+  const meikyukai = hasNpbHistory && (npbMlbH >= 2000 || npbMlbW >= 200 || npbMlbSV >= 250);
+  const npbWar = byLeague.NPB.careerWAR;
+  const npbJaws = byLeague.NPB.jaws;
+  const totalUsJpWar = Math.round((npbWar + mlbWar) * 10) / 10;
+  let npbInducted = false;
+  let npbNote = "";
+  if (npbSeasons >= 5) {
+    if (reliever) {
+      npbInducted = npbWar >= 20.0 || npbMlbSV >= 250 || npbMlbHLD >= 300;
+    } else {
+      if (npbWar >= 50.0 || npbJaws >= 42.0 || totalUsJpWar >= 60.0) {
+        npbInducted = true;
+      } else if (npbWar >= 38.0) {
+        npbInducted = (lgStats.NPB.mvpCy >= 1 && lgStats.NPB.titles >= 3) || lgStats.NPB.titles >= 5;
+      }
+    }
+    npbNote = npbInducted ? "🏛️ NPB野球殿堂入り" : (npbWar >= 30.0 ? "NPB殿堂有力候補" : "");
+  }
+  const npbHof = { eligible: npbSeasons >= 5, inducted: npbInducted, meikyukai, statusText: npbNote };
+
+  // ③ KBO / CPBL レジェンド・殿堂認定
+  const kboInducted = byLeague.KBO.seasons >= 8 && (reliever
+    ? (byLeague.KBO.careerWAR >= 16.0 || lgStats.KBO.sv >= 250)
+    : (byLeague.KBO.careerWAR >= 40.0 || byLeague.KBO.jaws >= 34.0));
+  const cpblInducted = byLeague.CPBL.seasons >= 8 && (reliever
+    ? (byLeague.CPBL.careerWAR >= 16.0 || lgStats.CPBL.sv >= 150)
+    : (byLeague.CPBL.careerWAR >= 40.0 || byLeague.CPBL.jaws >= 34.0));
+
+  const kboHof = { eligible: byLeague.KBO.seasons >= 8, inducted: kboInducted, statusText: kboInducted ? "🇰🇷 KBOレジェンド殿堂認定" : "" };
+  const cpblHof = { eligible: byLeague.CPBL.seasons >= 8, inducted: cpblInducted, statusText: cpblInducted ? "🇹🇼 CPBLレジェンド殿堂認定" : "" };
+
+  // ④ 球団別・永久欠番判定
+  const anyHallOfFame = mlbHof.inducted || npbHof.inducted || kboHof.inducted || cpblHof.inducted;
+  const retiredNumbers = [];
+  const uniformNum = (p && p.uniformNumber > 0 && p.uniformNumber < 100) ? p.uniformNumber : null;
+  Object.values(total.byTeamWAR).forEach(t => {
+    const cond1 = t.years >= 7 && (reliever ? (t.war >= 16.0 && t.saves >= 200) : (t.war >= 35.0));
+    const cond2 = anyHallOfFame && t.years >= 5 && (reliever ? (t.war >= 12.0) : (t.war >= 25.0));
+    if (cond1 || cond2) {
+      retiredNumbers.push({
+        teamKey: t.teamKey,
+        teamName: t.teamName,
+        leagueMode: t.leagueMode,
+        years: t.years,
+        war: t.war,
+        saves: t.saves,
+        uniformNumber: uniformNum
+      });
+    }
+  });
+  retiredNumbers.sort((a, b) => b.war - a.war);
+
+  // ⑤ キャリア総合評価ランク（SSS〜D）
+  const scale = reliever ? 0.45 : 1.0;
+  let grade = "D";
+  let gradeLabel = "2軍・マイナー中心";
+  if (total.careerWAR >= 80.0 * scale || total.jaws >= 68.0 * scale) {
+    grade = "SSS"; gradeLabel = "球史の伝説";
+  } else if (total.careerWAR >= 60.0 * scale || total.jaws >= 52.0 * scale) {
+    grade = "SS"; gradeLabel = "野球殿堂級";
+  } else if (total.careerWAR >= 40.0 * scale || total.jaws >= 36.0 * scale) {
+    grade = "S"; gradeLabel = "球界の顔・名球会級";
+  } else if (total.careerWAR >= 20.0 * scale) {
+    grade = "A"; gradeLabel = "球団を支えた主力";
+  } else if (total.careerWAR >= 5.0 * scale) {
+    grade = "B"; gradeLabel = "1軍定着・バイプレーヤー";
+  } else if (total.careerWAR >= 0.0) {
+    grade = "C"; gradeLabel = "1軍出場・プロ経験者";
+  }
+
+  return {
+    total,
+    byLeague,
+    isPrimaryReliever: reliever,
+    mlbHof,
+    npbHof,
+    kboHof,
+    cpblHof,
+    retiredNumbers,
+    grade,
+    gradeLabel
+  };
+}
+
+function recordMidSeasonTransferStint(oldTeamKey, oldLeagueMode, reasonLabel = "途中移籍") {
+  if (!player) return;
+  if (!Array.isArray(player.currentSeasonStints)) player.currentSeasonStints = [];
+  const stint1 = diffStatObjects(player.current1, player.stintBase1);
+  const stint2 = diffStatObjects(player.current2, player.stintBase2);
+  if (hasStintActivity(stint1, stint2)) {
+    const resolvedLeague = oldLeagueMode || player.leagueMode || "NPB";
+    const resolvedTeamKey = oldTeamKey || player.teamKey;
+    const stintWarInfo = calculateHistoryRecordWAR({ leagueMode: resolvedLeague, teamKey: resolvedTeamKey, posName: player.posName, stats1: stint1 }, player);
+    const stint2ByLevel = resolvedLeague === "MLB"
+      ? diffMinorByLevelMap(ensureMlbMinorByLevelMap(player), player.stintBase2ByLevel, Boolean(player.isPitcher))
+      : null;
+    const stintMinorLabel = stint2ByLevel ? buildMinorLevelLabelFromMap(stint2ByLevel) : "";
+    player.currentSeasonStints.push({
+      year: player.calendarYear,
+      age: player.age,
+      teamKey: resolvedTeamKey,
+      teamName: getTeamInfo(resolvedTeamKey).name,
+      leagueMode: resolvedLeague,
+      posName: player.posName,
+      lineupLabel: (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "",
+      minorLevelLabel: stintMinorLabel,
+      stats2ByLevel: stint2ByLevel,
+      salary: player.salary,
+      ovr: typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null,
+      stats1: stint1,
+      stats2: stint2,
+      war: stintWarInfo ? stintWarInfo.war : null,
+      batWar: stintWarInfo ? stintWarInfo.batWar : null,
+      pitWar: stintWarInfo ? stintWarInfo.pitWar : null,
+      isMidSeasonStint: true,
+      stintNote: reasonLabel
+    });
+  }
+  player.stintBase1 = player.current1 ? JSON.parse(JSON.stringify(player.current1)) : null;
+  player.stintBase2 = player.current2 ? JSON.parse(JSON.stringify(player.current2)) : null;
+  player.stintBase2ByLevel = player.current2ByLevel ? JSON.parse(JSON.stringify(player.current2ByLevel)) : null;
+}
+
+function createStatObject(isPitcher = false) {
+  if (isPitcher) {
+    return {
+      teamG: 0, g: 0, gs: 0, cg: 0, sho: 0, qs: 0, noHitters: 0, perfectGames: 0,
+      w: 0, l: 0, hld: 0, sv: 0,
+      ipOuts: 0, h: 0, hr: 0, bb: 0, hbp: 0, so: 0, r: 0, er: 0
+    };
+  }
+  return {
+    teamG: 0, g: 0, ab: 0, h: 0, double: 0, triple: 0, hr: 0, rbi: 0,
+    bb: 0, hbp: 0, so: 0, gdp: 0, sf: 0, tb: 0, sb: 0, batterCs: 0,
+    rispAb: 0, rispH: 0, e: 0, uzr: 0, sba: 0, cs: 0,
+    dhG: 0 
+  };
+}
+
+function calcPitchSpeedKmh(velocityVal, p = (typeof player !== "undefined" ? player : null)) {
+  let kmh = 125 + Math.round((velocityVal || 0) * 0.4);
+  if (p && p.isPitcher) {
+    if (p.throws === "L") kmh -= 1;
+    const pf = p.pitchForm || "THREE_QUARTER";
+    if (pf === "OVER") kmh += 2;
+    else if (pf === "SIDE") kmh -= 3;
+    else if (pf === "UNDER") kmh -= 8;
+  }
+  return Math.max(115, kmh);
+}
+
+function formatInnings(ipOuts) {
+  const outs = Math.max(0, Math.floor(ipOuts || 0));
+  const full = Math.floor(outs / 3);
+  const rem = outs % 3;
+  return rem > 0 ? `${full}.${rem}` : `${full}`;
+}
+
+function calcPitcherRates(s) {
+  const outs = s && s.ipOuts ? s.ipOuts : 0;
+  const dec = (s.w || 0) + (s.l || 0);
+  const era = outs > 0 ? ((s.er * 27) / outs).toFixed(2) : "-.--";
+  const whip = outs > 0 ? (((s.h + s.bb + (s.hbp || 0)) * 3) / outs).toFixed(2) : "-.--";
+  const k9 = outs > 0 ? ((s.so * 27) / outs).toFixed(2) : "-.--";
+  const winPct = dec > 0 ? (s.w / dec).toFixed(3).replace(/^0/, '') : ".000";
+  return { era, whip, k9, winPct };
+}
+
+function generateRandomPlayerName(nat) {
+  const pools = {
+    JPN: {
+      surnames: [
+        "佐藤", "鈴木", "高橋", "田中", "伊藤", "渡辺", "山本", "中村", "小林", "加藤",
+        "吉田", "山田", "佐々木", "山口", "松本", "井上", "木村", "林", "斎藤", "清水",
+        "山崎", "森", "池田", "橋本", "阿部", "石川", "山下", "中島", "石井", "小川",
+        "前田", "岡田", "長谷川", "藤田", "後藤", "近藤", "村上", "遠藤", "青木", "坂本"
+      ],
+      givenNames: [
+        "翔太", "蓮", "大輝", "陽翔", "悠真", "颯太", "健太", "拓海", "陸", "大和",
+        "蒼", "悠人", "航平", "涼太", "誠", "翔", "翼", "匠", "亮", "直樹",
+        "和也", "達也", "哲也", "祐介", "優斗", "大輔", "隆", "雄大", "海斗", "奏",
+        "朝陽", "樹", "颯真", "琉生", "昴", "仁", "瞬", "隼人", "晃", "慶太"
+      ],
+      sep: " "
+    },
+    USA: {
+      surnames: [
+        "Miller", "Carter", "Brooks", "Hayes", "Walker", "Bennett", "Parker", "Reed", "Morgan", "Foster",
+        "Collins", "Bailey", "Cooper", "Howard", "Ward", "Turner", "Phillips", "Campbell", "Evans", "Edwards",
+        "Stewart", "Morris", "Rogers", "Cook", "Bell", "Murphy", "Rivera", "Richardson", "Cox", "Gray",
+        "James", "Watson", "Sanders", "Price", "Ross", "Henderson", "Coleman", "Jenkins", "Perry", "Powell"
+      ],
+      givenNames: [
+        "Alex", "Jake", "Ryan", "Tyler", "Lucas", "Mason", "Ethan", "Logan", "Noah", "Dylan",
+        "Caleb", "Hunter", "Cole", "Austin", "Liam", "Jackson", "Aiden", "Carter", "Owen", "Wyatt",
+        "Jack", "Luke", "Nathan", "Connor", "Isaac", "Evan", "Chase", "Blake", "Jordan", "Cameron",
+        "Trevor", "Garrett", "Grant", "Bryce", "Tanner", "Nolan", "Brandon", "Justin", "Kyle", "Zach"
+      ],
+      sep: " "
+    },
+    KOR: {
+      surnames: [
+        "キム", "パク", "イ", "チェ", "チョン", "カン", "チョ", "ユン", "チャン", "イム",
+        "ハン", "オ", "ソ", "シン", "クォン", "ファン", "アン", "ソン", "リュ", "ホン",
+        "コ", "ムン", "ヤン", "ペ", "ペク", "ホ", "ナム", "シム", "ノ", "ハ",
+        "クァク", "チャ", "チュ", "ウ", "ク", "ナ", "ミン", "ユ", "チ", "チン"
+      ],
+      givenNames: [
+        "ミンス", "ジュンホ", "ジフン", "ヒョヌ", "ソンミン", "ドヒョン", "ウジン", "テヒョン", "ミンジェ", "ユンソ",
+        "ジウォン", "ソジュン", "ハジュン", "シウ", "ジョンウ", "スンヒョン", "サンヒョク", "キョンミン", "テヤン", "ドンヒョン",
+        "ジェヒョン", "ビョンホン", "チャンミン", "ヒョンビン", "ヨンジュン", "ギョンホ", "ジュンヨン", "ソクジン", "ホソク", "ユンギ",
+        "ジミン", "テフン", "スンウ", "インソン", "ウォンビン", "ヒョク", "ジュファン", "ジェウォン", "ソンホ", "ドユン"
+      ],
+      sep: "・"
+    },
+    TWN: {
+      surnames: [
+        "チェン", "リン", "ワン", "チャン", "リー", "ホアン", "ウー", "リウ", "ツァイ", "ヤン",
+        "シュー", "シエ", "クオ", "ホン", "チウ", "ツォン", "リャオ", "ライ", "チョウ", "イェ",
+        "スー", "チュアン", "ルー", "チアン", "ホー", "ガオ", "ロー", "マー", "タン", "パン",
+        "ドゥ", "ソン", "ウェン", "シュエ", "ファン", "イェン", "ウェイ", "チャオ", "シェン", "ユエ"
+      ],
+      givenNames: [
+        "ウェイ", "ズーハオ", "ボーロン", "ジアハオ", "ユーチェン", "カイウェイ", "ミンジェ", "ハオラン", "ユートン", "ジエ",
+        "ティンユー", "ウェンハオ", "チーウェイ", "シンユー", "ヤン", "グアンユー", "リーウェイ", "ジャンロン", "イージェ", "チェンユー",
+        "ホンウェイ", "ジージャン", "ユンハン", "チンイェン", "ボーハン", "シュンジェ", "ミンハオ", "カイシャン", "ユーハン", "ズーシェン",
+        "ウェンチェン", "ティエンユー", "チアホン", "イートン", "ユージェ", "シンハン", "ハオチェン", "ズーヤン", "ボージェ", "ミンユー"
+      ],
+      sep: "・"
+    },
+    DOM: {
+      surnames: [
+        "マルティネス", "ゲレーロ", "ラミレス", "タティス", "ソト", "ロドリゲス", "ペレス", "クルーズ", "オルティス", "サンタナ",
+        "デラクルス", "カスティーヨ", "アルカンタラ", "バエス", "ペーニャ", "フランコ", "ヘルナンデス", "グスマン", "テハダ", "ポランコ",
+        "ロサリオ", "アダメス", "マルテ", "ベリオス", "ディアス", "カノ", "プホルス", "ベルトレ", "ペラルタ", "バルブエナ"
+      ],
+      givenNames: [
+        "フアン", "ブラディミール", "フェルナンド", "ホセ", "マニー", "フリオ", "ラファエル", "エリー", "ルイス", "サンディ",
+        "ペドロ", "ダビド", "スターリング", "オニール", "ジェレミー", "カルロス", "フランバー", "ミゲル", "クリスチャン", "ロビンソン",
+        "アルベルト", "エイドリアン", "ウィリー", "ケテル", "エドウィン", "テオスカー", "エロイ", "ハンセル", "エミリオ", "ヘクター"
+      ],
+      sep: "・"
+    },
+    VEN: {
+      surnames: [
+        "カブレラ", "アクーニャ", "アルトゥーベ", "ペレス", "アラエス", "コントレラス", "トーレス", "スアレス", "サンタンデール", "チョウリオ",
+        "ロペス", "ヘルナンデス", "メンドーサ", "ベタンコート", "ビスケル", "サンタナ", "アルバラード", "ゴンザレス", "モラレス", "カラスコ",
+        "ヒメネス", "サルディナス", "ペラルタ", "ガリンド", "バルガス", "マルケス", "ロハス", "エスコバー", "サンドバル", "カスティーヨ"
+      ],
+      givenNames: [
+        "ミゲル", "ロナルド", "ホセ", "サルバドール", "ルイス", "ウィルソン", "グレイバー", "エウヘニオ", "アンソニー", "ジャクソン",
+        "パブロ", "フェリックス", "アンドレス", "オズワルド", "エドゥアルド", "ヘルマン", "レオナルド", "ヨハン", "カルロス", "オマル",
+        "フランシスコ", "ウィリアム", "マウリシオ", "ガブリエル", "アリエル", "ダニエル", "エンジェル", "アントニオ", "ディエゴ", "ラファエル"
+      ],
+      sep: "・"
+    },
+    CUB: {
+      surnames: [
+        "アルバレス", "アロサレーナ", "アブレイユ", "グリエル", "セペダ", "デスパイネ", "モイネロ", "マルティネス", "チャップマン", "イグレシアス",
+        "ガルシア", "ロベルト", "モンカダ", "ソレール", "バレラ", "グラシアル", "ディアス", "プイグ", "セスペデス", "エルナンデス",
+        "コルテス", "ゴンサレス", "ペレス", "ロドリゲス", "メサ", "カサノバ", "バレステロス", "キンタナ", "カルデナス", "ラサロ"
+      ],
+      givenNames: [
+        "ヨルダン", "ランディ", "ホセ", "ユリ", "フレデリク", "アルフレド", "リバン", "ライデル", "アロルディス", "アドリス",
+        "ルイス", "ヨアン", "ホルヘ", "ヤシエル", "ジュリスベル", "ヤンディ", "ヨエニス", "オーランド", "ネストル", "レオニス",
+        "ダヤン", "アリエル", "オスカル", "ラサロ", "ギジェルモ", "ビクトル", "フランク", "ヘクター", "エリスベル", "ミゲル"
+      ],
+      sep: "・"
+    }
+  };
+  pools.DO = pools.DOM;
+  pools.VE = pools.VEN;
+  pools.CU = pools.CUB;
+  const pool = pools[nat] || pools.JPN;
+  const s = pool.surnames[Math.floor(Math.random() * pool.surnames.length)];
+  const g = pool.givenNames[Math.floor(Math.random() * pool.givenNames.length)];
+  return ["USA", "DOM", "DO", "VEN", "VE", "CUB", "CU"].includes(nat) ? `${g}${pool.sep}${s}` : `${s}${pool.sep}${g}`;
+}
+
+const INDIE_LEAGUE_TEAMS = typeof indieTeamsData !== "undefined"
+  ? Object.values(indieTeamsData).map(t => t.name)
+  : [
+      "徳島インディゴソックス",
+      "愛媛マンダリンパイレーツ",
+      "香川オリーブガイナーズ",
+      "高知ファイティングドッグス",
+      "信濃グランセローズ",
+      "群馬ダイヤモンドペガサス",
+      "栃木ゴールデンブレーブス",
+      "火の国サラマンダーズ"
+    ];
+
+function getIndieTeamProfile(teamName) {
+  const found = typeof findIndieTeamProfile === "function" ? findIndieTeamProfile(teamName) : null;
+  if (found) {
+    const tier = found.tier || "MID";
+    const leagueLevel = found.leagueLevel || "MID";
+    const style = tier === "TOP" ? "CONTENDER" : (tier === "MID" ? "SCOUT" : "DEVELOP");
+    const label = tier === "TOP" ? "強豪・名門型" : (tier === "MID" ? "中堅・育成バランス型" : "新興・出場機会重視型");
+    const leagueLevelLabel = leagueLevel === "HIGH" ? "上位L" : (leagueLevel === "LOW" ? "下位・育成L" : "中堅L");
+    const champProb = tier === "TOP" ? 0.42 : (tier === "MID" ? 0.28 : 0.16);
+    const reqShift = typeof found.reqShift === "number" ? found.reqShift : (tier === "TOP" ? 1 : (tier === "MID" ? -1 : -3));
+    return {
+      ...found,
+      leagueLevel,
+      leagueLevelLabel,
+      reqShift,
+      style,
+      label,
+      champProb,
+      desc: found.identity || ""
+    };
+  }
+  return {
+    name: teamName || "独立リーグ球団",
+    shortName: teamName || "独立L",
+    league: "独立リーグ",
+    leagueLevel: "MID",
+    leagueLevelLabel: "中堅L",
+    reqShift: 0,
+    bg: "#c2410c",
+    tier: "MID",
+    style: "DEVELOP",
+    label: "地域密着育成型",
+    scoutMult: 1.0,
+    growthBonus: 1.0,
+    overseasBonus: 1.0,
+    champProb: 0.25,
+    desc: "ハングリー精神でNPB入りを目指す"
+  };
+}
+
+const INDIE_KR_TEAMS = [
+  "京畿・漣川ミラクル",
+  "京畿・坡州チャレンジャーズ",
+  "京畿・城南マグパイズ",
+  "京畿・加平ホエールズ",
+  "京畿・水原パインイグス"
+];
+
+function pickIndieTeamName(country = "JP") {
+  if (country === "KR") {
+    return INDIE_KR_TEAMS[Math.floor(Math.random() * INDIE_KR_TEAMS.length)];
+  }
+  return INDIE_LEAGUE_TEAMS[Math.floor(Math.random() * INDIE_LEAGUE_TEAMS.length)];
+}
+
+function generateRivalRating(isMLB = false) {
+  if (isMLB) return Math.round(62 + Math.random() * 15); // 62〜77
+  return Math.round(46 + Math.random() * 20 + (Math.random() < 0.14 ? 6 : 0)); // 46〜72
+}
+
+function getRivalLabel(rating, isMLB = false) {
+  const high = isMLB ? 72 : 64;
+  const low = isMLB ? 66 : 51;
+  if (rating >= high) return `定位置: 激戦(${rating})`;
+  if (rating <= low)  return `定位置: 穴場(${rating})`;
+  return `定位置: 標準(${rating})`;
+}
+
+const SUB_POS_SHORT_NAMES = {
+  C: "捕",
+  "1B": "一",
+  "2B": "二",
+  "3B": "三",
+  SS: "遊",
+  OF: "外"
+};
+
+function getSubPositions(p = player) {
+  if (!p || p.isPitcher || !Array.isArray(p.subPositions)) return [];
+  return p.subPositions.filter(k => k && k !== p.posKey && k !== "DH" && SUB_POS_SHORT_NAMES[k]);
+}
+
+function isSuperUtilityPlayer(p = player) {
+  const subs = getSubPositions(p);
+  if (subs.length < 2) return false;
+  const allPos = [p.posKey, ...subs];
+  const hasInfield = allPos.some(k => k === "1B" || k === "2B" || k === "3B" || k === "SS");
+  const hasOutfieldOrCatcher = allPos.some(k => k === "OF" || k === "C");
+  return (hasInfield && hasOutfieldOrCatcher) || subs.length >= 3;
+}
+
+function formatPlayerPosWithSub(p = player) {
+  if (!p) return "";
+  const baseName = p.posName || "";
+  if (p.isPitcher) return baseName;
+  const subs = getSubPositions(p);
+  if (subs.length === 0) return baseName;
+  const shorts = subs.map(k => SUB_POS_SHORT_NAMES[k] || k).join("・");
+  const utilTag = isSuperUtilityPlayer(p) ? " / 超ユーティリティ" : "";
+  return `${baseName} (サブ: ${shorts}${utilTag})`;
+}
+
+function getRelatedSubPositionCandidates(mainPosKey, p = player) {
+  const map = {
+    SS: ["2B", "3B", "OF"],
+    "2B": ["SS", "3B", "OF"],
+    "3B": ["2B", "1B", "SS", "OF"],
+    "1B": ["3B", "OF"],
+    OF: ["2B", "1B", "3B"],
+    C: ["1B", "3B", "OF"],
+    DH: ["1B", "OF", "3B"]
+  };
+  const cands = map[mainPosKey] || ["OF", "1B", "3B"];
+  if (p && p.throws === "L") {
+    const blocked = ["C", "2B", "3B", "SS"];
+    const filtered = cands.filter(k => !blocked.includes(k));
+    return filtered.length > 0 ? filtered : ["OF", "1B"].filter(k => k !== mainPosKey);
+  }
+  return cands;
+}
+
+function rollInitialSubPositionForRookie(p = player) {
+  if (!p || p.isPitcher) return null;
+  if (!Array.isArray(p.subPositions)) p.subPositions = [];
+  if (p.subPositions.length > 0) return p.subPositions[0];
+  const isEligibleType = p.typeKey === "speedstar" || p.typeKey === "defender"
+    || p.type === "スピードスター" || p.type === "守備職人";
+  if (!isEligibleType) return null;
+  if (Math.random() < 0.45) {
+    const cands = getRelatedSubPositionCandidates(p.posKey).filter(k => k !== p.posKey);
+    if (cands.length > 0) {
+      const chosen = cands[Math.floor(Math.random() * cands.length)];
+      p.subPositions = [chosen];
+      return chosen;
+    }
+  }
+  return null;
+}
+
+function swapMainAndSubPositionOnConvert(oldPosKey, newPosKey, p = player) {
+  if (!p || p.isPitcher) return;
+  if (!Array.isArray(p.subPositions)) p.subPositions = [];
+  const hadNewInSub = p.subPositions.includes(newPosKey);
+  p.subPositions = p.subPositions.filter(k => k && k !== newPosKey && k !== "DH");
+  if (hadNewInSub && oldPosKey && oldPosKey !== "DH" && oldPosKey !== newPosKey && !p.subPositions.includes(oldPosKey)) {
+    if (p.subPositions.length < 3) {
+      p.subPositions.unshift(oldPosKey);
+    } else {
+      p.subPositions[0] = oldPosKey;
+    }
+  }
+}
+
+/**
+ * KBO外国人・アジアクオーター枠の規定年俸上限（万円）を返す。
+ * - アジア枠: 初年度20万ドル(約3,100万円)、再契約ごとに+10万ドル(約1,550万円)
+ * - 通常外国人枠: 初年度100万ドル(約1億5,500万円)、再契約ごとに+10万ドル(約1,550万円)
+ */
+function getKboSalaryCap(p = player) {
+  if (!p || p.leagueMode !== "KBO") return 100000;
+  if (typeof isForeignPlayerInLeague === "function" && !isForeignPlayerInLeague(p, "KBO")) {
+    return 100000; // 韓国出身ローカル選手は外国人枠上限の対象外
+  }
+  const years = Math.max(1, p.kboYearsCount || 1);
+  if (p.kboSlotType === "FOREIGN") {
+    return Math.min(30000, 15000 + (years - 1) * 1500);
+  }
+  return 3000 + (years - 1) * 1500;
+}
+
+/**
+ * 外国人枠（NPB・KBO・CPBL）専用の年齢衰えディスカウント倍率。
+ * タイトル獲得・MVP級の活躍時は減衰を +0.08 緩和する（上限 1.00）。
+ */
+function getForeignAgeDiscount(age, isOutstanding = false) {
+  const a = age || 25;
+  let base = 1.00;
+  if (a <= 32) base = 1.00;
+  else if (a === 33) base = 0.93;
+  else if (a === 34) base = 0.88;
+  else if (a === 35) base = 0.80;
+  else if (a === 36) base = 0.72;
+  else if (a === 37) base = 0.62;
+  else if (a === 38) base = 0.54;
+  else base = 0.42;
+  return isOutstanding ? Math.min(1.00, Number((base + 0.08).toFixed(2))) : base;
+}
+
+/**
+ * 35歳以上の外国人選手に対する他球団オファー確率の減衰倍率。
+ */
+function getForeignAgeOfferProbMult(age) {
+  const a = age || 25;
+  if (a >= 39) return 0.15;
+  if (a >= 37) return 0.40;
+  if (a >= 35) return 0.70;
+  return 1.00;
+}
+
+function getMlbServiceYears(p = player) {
+  if (!p) return 0;
+  if (typeof p.mlbServiceDays === "number") {
+    return Math.floor(p.mlbServiceDays / 172);
+  }
+  return Math.max(0, (p.mlbYearsCount || 1) - 1);
+}
+
+function addMlbServiceDay() {
+  const isMlbActiveOrIL = player && player.leagueMode === "MLB"
+    && (player.mlbRosterStatus === "MAJOR" || player.mlbIlStatus === "15_DAY" || player.mlbIlStatus === "60_DAY");
+  if (!isMlbActiveOrIL) return;
+  player.mlbMajorGamesThisYear = (player.mlbMajorGamesThisYear || 0) + 1;
+  if (typeof player.mlbServiceDays !== "number") {
+    player.mlbServiceDays = Math.max(0, ((player.mlbYearsCount || 1) - 1) * 172);
+  }
+  const curSeasonDays = player.mlbSeasonServiceDays || 0;
+  if (curSeasonDays >= 172) return;
+  // メジャー登録172日＝1.000年（26人枠＆IL在籍日のみ加算、年間上限172日）
+  let add = 1;
+  if (player.mlbMajorGamesThisYear % 7 === 0) add += 1;
+  const actualAdd = Math.min(172 - curSeasonDays, add);
+  player.mlbSeasonServiceDays = curSeasonDays + actualAdd;
+  player.mlbServiceDays += actualAdd;
+}
+
+function getCurrentTeamConsecutiveYears(p = player) {
+  if (!p) return 0;
+  const curTeamName = getTeamInfo(p.teamKey)?.name || "";
+  if (!curTeamName) return 1;
+  const years = new Set();
+  if (p.current1 && p.current1.teamG > 0) {
+    years.add(p.calendarYear != null ? p.calendarYear : "__CURRENT__");
+  }
+  const hist = Array.isArray(p.history) ? p.history : [];
+  for (let i = hist.length - 1; i >= 0; i--) {
+    const h = hist[i];
+    if (h && h.teamName === curTeamName) {
+      years.add(h.year != null ? h.year : `idx_${i}`);
+    } else {
+      break;
+    }
+  }
+  return Math.max(1, years.size);
+}
+
+function hasMlbTradeVetoRight(p = player) {
+  if (!p || p.leagueMode !== "MLB") return { canVeto: false, reason: "" };
+  const srvYears = getMlbServiceYears(p);
+  const histYears = getCurrentTeamConsecutiveYears(p);
+  const trackedYears = typeof p.mlbSameTeamYears === "number" ? Math.max(0, p.mlbSameTeamYears) : histYears;
+  const teamConsYears = p.tradedMidSeasonThisYear ? 0 : trackedYears;
+  const is10and5 = srvYears >= 10 && teamConsYears >= 5;
+  const hasNTC = Boolean(p.hasNoTradeClause || p.hasMlbNoTradeClause) ||
+    (p.mlbContractType === "MAJOR_GUARANTEED" && (p.isMultiYearContract || (p.contractYearsLeft || 0) >= 2) && (p.mlbMajorSalary || p.salary || 0) >= 200000);
+  if (is10and5) {
+    return { canVeto: true, reason: `10-5ルール（MLB在籍${srvYears}年＆現球団連続${teamConsYears}年）` };
+  }
+  if (hasNTC) {
+    return { canVeto: true, reason: "大型契約のノートレード条項（NTC）" };
+  }
+  return { canVeto: false, reason: "" };
+}
+
+function getMlbMinorLevel(p = player) {
+  if (!p) return "3A";
+  if (p.mlbMinorLevel === "DSL" || p.mlbMinorLevel === "R" || p.mlbMinorLevel === "1A" || p.mlbMinorLevel === "2A" || p.mlbMinorLevel === "3A") {
+    return p.mlbMinorLevel;
+  }
+  return "3A";
+}
+
+function getMlbMinorScheduleRate(level) {
+  if (level === "DSL") return 0.48; // 約72〜78試合
+  if (level === "R") return 0.37;   // 約60試合
+  if (level === "1A") return 0.815; // 132試合
+  if (level === "2A") return 0.852; // 138試合
+  return 0.926;                     // 3A: 150試合
+}
+
+function getMlbMinorLevelRank(level) {
+  if (level === "DSL") return 0;
+  if (level === "R") return 1;
+  if (level === "1A") return 2;
+  if (level === "2A") return 3;
+  return 4;
+}
+
+function getMlbMinorSalaryByLevel(level, cType, p = player) {
+  // 新CBA準拠4段階：
+  // 1. ベテラン招待選手(NRI): 1,500〜3,000万
+  // 2. MLB経験あり40人枠マイナー: 1,900万 ($127,100)
+  // 3. 初回40人枠マイナー: 950万 ($63,600)
+  // 4. 非40人枠マイナー: DSL 260 / R 300 / 1A 420 / 2A 500 / 3A 600万円
+  const has40Man = Boolean(p && p.mlbHasReached40Man);
+  const hasMlbExp = Boolean(p && ((p.career1?.g || 0) > 0 || (p.mlbServiceDays || 0) > 0));
+  if (cType === "MINOR_INVITE" && p && ((p.age || 25) >= 26 || hasMlbExp || p.npbLastTeamKey)) {
+    return Math.max(1500, Math.min(3000, p.mlbMinorSalary || 1800));
+  }
+  if (has40Man) {
+    return hasMlbExp ? 1900 : 950;
+  }
+  if (level === "DSL") return 260;
+  if (level === "R") return 300;
+  if (level === "1A") return 420;
+  if (level === "2A") return 500;
+  return 600;
+}
+
+function ensureMlbMinorByLevelMap(p = player) {
+  if (!p) return null;
+  const isP = Boolean(p.isPitcher);
+  if (!p.current2ByLevel || typeof p.current2ByLevel !== "object") {
+    p.current2ByLevel = {
+      "DSL": createStatObject(isP),
+      "R": createStatObject(isP),
+      "1A": createStatObject(isP),
+      "2A": createStatObject(isP),
+      "3A": createStatObject(isP)
+    };
+  } else {
+    ["DSL", "R", "1A", "2A", "3A"].forEach(lvl => {
+      if (!p.current2ByLevel[lvl]) p.current2ByLevel[lvl] = createStatObject(isP);
+    });
+  }
+  return p.current2ByLevel;
+}
+
+function addMinorLevelStatDelta(beforeSnap, afterObj) {
+  if (!player || player.leagueMode !== "MLB") return;
+  const map = ensureMlbMinorByLevelMap(player);
+  const lvl = getMlbMinorLevel(player);
+  const target = map[lvl];
+  if (!target || !beforeSnap || !afterObj) return;
+  for (const k in afterObj) {
+    if (typeof afterObj[k] === "number") {
+      const d = afterObj[k] - (beforeSnap[k] || 0);
+      if (d !== 0) target[k] = (target[k] || 0) + d;
+    }
+  }
+}
+
+function updateMLBSplitEffectiveSalary() {
+  if (!player || player.leagueMode !== "MLB") return;
+  const cType = player.mlbContractType || "MAJOR_GUARANTEED";
+  const isVariable = cType === "SPLIT_CONTRACT" || cType === "MINOR_INVITE" || (cType === "UNDER_25_RULE" && getMlbServiceYears(player) < 3);
+  if (!isVariable) {
+    if (player.mlbRosterStatus === "MAJOR") {
+      player.mlbMajorSalary = Math.max(12000, player.mlbMajorSalary || player.contractAnnualSalary || player.salary || 12000);
+      player.salary = Math.max(12000, player.salary || player.mlbMajorSalary);
+    }
+    return;
+  }
+
+  const majSal = Math.max(12000, player.mlbMajorSalary || player.contractAnnualSalary || player.salary || 12000);
+  const mLvl = getMlbMinorLevel(player);
+  const levelSal = getMlbMinorSalaryByLevel(mLvl, cType, player);
+  const minSal = player.mlbMinorSalary ? Math.max(levelSal, player.mlbMinorSalary) : levelSal;
+  player.mlbMinorSalary = minSal;
+  if (player.mlbRosterStatus === "MAJOR") {
+    player.mlbMajorSalary = majSal;
+    player.salary = Math.max(12000, majSal);
+    return;
+  }
+  const teamG = Math.min(162, player.current1?.teamG || 0);
+  const majG = Math.min(teamG, player.mlbMajorGamesThisYear || 0);
+  const remG = Math.max(0, 162 - teamG);
+  const projMajG = majG + (player.mlbRosterStatus === "MAJOR" ? remG : 0);
+  const ratio = Math.max(0, Math.min(1, projMajG / 162));
+  const effSal = Math.round((minSal + (majSal - minSal) * ratio) / 50) * 50;
+  player.salary = Math.max(minSal, effSal);
+}
+
+function setActionButtonsDisabled(disabled) {
+  const mBtn = document.getElementById("playMonthBtn");
+  const sBtn = document.getElementById("playSeasonBtn");
+  const mmBtn = document.getElementById("mobilePlayMonthBtn");
+  const msBtn = document.getElementById("mobilePlaySeasonBtn");
+  if (mBtn) mBtn.disabled = disabled;
+  if (sBtn) sBtn.disabled = disabled;
+  if (mmBtn) mmBtn.disabled = disabled;
+  if (msBtn) msBtn.disabled = disabled;
+}
+
+function getMlbOptionsLeft(p = player) {
+  if (!p) return 0;
+  if (typeof p.mlbOptionsRemaining === "number") return Math.max(0, Math.min(3, p.mlbOptionsRemaining));
+  if (typeof p.mlbOptionsLeft === "number") return Math.max(0, Math.min(3, p.mlbOptionsLeft));
+  return 3;
+}
+
+/**
+ * 40人枠選手が通常オプションでマイナー降格可能か判定する。
+ * 非40人枠・ルール5選手・今季5回以上降格済み・オプション残0かつ今季未使用は不可。
+ */
+function canOptionMlbPlayerToMinors(p = player) {
+  if (!p || p.leagueMode !== "MLB") return false;
+  if (!p.mlbHasReached40Man) return false;
+  if (p.isRule5Pick || p.isRule5PickThisYear) return false;
+  if ((p._mlbOptionDemotionsThisSeason || 0) >= 5) return false;
+  const rem = getMlbOptionsLeft(p);
+  return rem > 0 || Boolean(p._mlbOptionUsedThisSeason || p.mlbOptionUsedThisYear);
+}
+
+/**
+ * 1シーズン最大1回だけマイナーオプションを消費する。
+ * 40人枠入り済・今季未使用・残数ありのときのみ消費して true を返す。
+ */
+function consumeMlbOptionOncePerSeason(p = player) {
+  if (!p || p.leagueMode !== "MLB") return false;
+  const synced = getMlbOptionsLeft(p);
+  p.mlbOptionsRemaining = synced;
+  p.mlbOptionsLeft = synced;
+  if (!p.mlbHasReached40Man) return false;
+  if (p._mlbOptionUsedThisSeason || p.mlbOptionUsedThisYear) {
+    p._mlbOptionUsedThisSeason = true;
+    p.mlbOptionUsedThisYear = true;
+    return false;
+  }
+  if (synced <= 0) return false;
+  p.mlbOptionsRemaining = Math.max(0, synced - 1);
+  p.mlbOptionsLeft = p.mlbOptionsRemaining;
+  p._mlbOptionUsedThisSeason = true;
+  p.mlbOptionUsedThisYear = true;
+  return true;
+}
+
+/**
+ * MLBサービスタイム5年以上（860日以上）によるマイナー降格拒否権を保有しているか。
+ */
+function hasMlbMinorDemotionConsentRight(p = player) {
+  if (!p) return false;
+  return (p.mlbServiceDays || 0) >= 860;
+}
+
+function consumeMlbMinorOption(p = player) {
+  return consumeMlbOptionOncePerSeason(p);
+}
+
+function isDhRuleActiveForPlayer(p = player) {
+  if (!p) return false;
+  if (p.leagueMode === "MLB" || p.leagueMode === "KBO" || p.leagueMode === "CPBL") return true;
+  if (getTeamInfo(p.teamKey).league === "P") return true;
+  // セ・リーグは2027年シーズンからDH制導入
+  return (p.calendarYear || 2027) >= 2027;
+}
+
+/**
+ * 他プロ1軍リーグ（NPB/MLB/KBO/CPBL）での主力実績有無を判定（新人王資格チェック用）
+ */
+function hasOtherProLeagueMainExperience(p, currentLeague) {
+  if (!p) return false;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  let otherAb = 0;
+  let otherIpOuts = 0;
+  const otherYears = new Set();
+  hist.forEach(h => {
+    if (!h) return;
+    const rawTeamName = String(h.teamName || "");
+    if (
+      rawTeamName === "尚武フェニックス(兵役)" ||
+      rawTeamName === "尚武(KBO兵役)" ||
+      rawTeamName === "兵役服務（現役兵）" ||
+      rawTeamName === "一般現役兵(実戦離脱)" ||
+      rawTeamName.includes("兵役") ||
+      rawTeamName.includes("尚武")
+    ) return;
+    const lg = h.leagueMode || "NPB";
+    if (!WAR_LEAGUE_CONSTANTS[lg] || lg === currentLeague) return;
+    const s1 = h.stats1 || {};
+    otherAb += s1.ab || 0;
+    otherIpOuts += s1.ipOuts || 0;
+    if ((s1.g || 0) >= 20 && h.year) otherYears.add(h.year);
+  });
+  if (otherAb >= 130 || otherIpOuts >= 150 || otherYears.size >= 2) return true;
+  if (currentLeague !== "NPB" && p.hasPlayedNPB && otherYears.size >= 1) return true;
+  if (currentLeague !== "MLB" && p.hasPlayedMLB && otherYears.size >= 1) return true;
+  return false;
+}
+
+function getPriorMlbVolume(p = player) {
+  let mlbAb = 0;
+  let mlbIpOuts = 0;
+  const mlbNames = new Set(Object.values(mlbTeamsData || {}).map(t => t.name));
+  const hist = Array.isArray(p?.history) ? p.history : [];
+  hist.forEach(h => {
+    const isMlbEntry = h.leagueMode === "MLB" || mlbNames.has(h.teamName);
+    if (isMlbEntry && h.stats1) {
+      mlbAb += h.stats1.ab || 0;
+      mlbIpOuts += h.stats1.ipOuts || 0;
+    }
+  });
+  const prevServiceDays = Math.max(0, (p?.mlbServiceDays || 0) - (p?.mlbSeasonServiceDays || 0));
+  return { ab: mlbAb, ipOuts: mlbIpOuts, prevServiceDays };
+}
+
+const OVERSEAS_SURVIVAL_CONFIGS = {
+  KBO_ASIA: {
+    label: "KBO(アジア枠)",
+    category: "KBO(アジア枠)",
+    teams: ["LGツインズ", "斗山ベアーズ", "KTウィズ", "SSGランダーズ", "サムスン・ライオンズ", "起亜タイガース", "ロッテ・ジャイアンツ", "ハンファ・イーグルス", "NCダイノス", "キウム・ヒーローズ"],
+    gamesBase: 144,
+    avgAdj: 0.014,
+    hrAdj: 0.005,
+    eraAdj: 0.35,
+    salaryRange: [2000, 4500],
+    maxAge: 36,
+    npbReturnBase: 8,
+    ikuseiChanceMult: 0.25, // KBOからNPB復帰は支配下中心
+    desc: "144試合制・高年俸（2,000〜4,500万）。KBO1軍で活躍すれば支配下契約でのNPB復帰が濃厚。"
+  },
+  CPBL: {
+    label: "CPBL(台湾)",
+    category: "CPBL(台湾プロ)",
+    teams: ["中信兄弟", "統一ライオンズ", "楽天モンキーズ", "味全ドラゴンズ", "富邦ガーディアンズ", "台鋼ホークス"],
+    gamesBase: 120,
+    avgAdj: 0.024,
+    hrAdj: 0.006,
+    eraAdj: 0.45,
+    salaryRange: [1200, 2800],
+    maxAge: 36,
+    npbReturnBase: 3,
+    ikuseiChanceMult: 0.45,
+    desc: "120試合制・打高投低環境（1,200〜2,800万）。野手は好成績を残しやすく、投手はタフな環境で評価される。"
+  },
+  US_INDIE: {
+    label: "米独立リーグ",
+    category: "米独立L(Atlantic等)",
+    teams: ["ロングアイランド・ダックス", "ランカスター・ストーマーズ", "ヨーク・レボリューション", "ハイポイント・ロッカーズ", "ガストニア・ベースボール"],
+    gamesBase: 126,
+    avgAdj: -0.005,
+    hrAdj: 0.008,
+    eraAdj: 0.20,
+    salaryRange: [200, 400],
+    maxAge: 99,
+    npbReturnBase: 3,
+    ikuseiChanceMult: 0.65,
+    mlbMinorChance: true, // 好成績でMLB傘下3A契約の可能性
+    desc: "126試合制・ハングリー環境（200〜400万）。一芸・球威が伸びやすく、NPB復帰に加えMLBマイナー契約の可能性あり。"
+  },
+  MEXICO: {
+    label: "メキシコL(LMB)",
+    category: "メキシコL(LMB)",
+    teams: ["ディアブロス・ロホス", "スルタネス・デ・モンテレイ", "レオーネス・デ・ユカタン", "ペリコス・デ・プエブラ", "ティフアナ・ブルズ"],
+    gamesBase: 90,
+    avgAdj: 0.036,
+    hrAdj: 0.016,
+    eraAdj: 0.85,
+    salaryRange: [800, 2000],
+    maxAge: 36,
+    npbReturnBase: 7,
+    ikuseiChanceMult: 0.45,
+    desc: "90試合制・高地の超打高環境（800〜2,000万）。長打力と打率が跳ねやすく、ベテランの復活劇に向く。"
+  },
+  NPB_FARM_EXP: {
+    label: "NPB二軍参入球団",
+    category: "NPB二軍(1リーグ3地区)",
+    teams: ["オイシックス新潟", "くふうハヤテ静岡"],
+    gamesBase: 130,
+    avgAdj: 0.002,
+    hrAdj: 0.000,
+    eraAdj: 0.00,
+    salaryRange: [300, 600],
+    maxAge: 34,
+    npbReturnBase: 16,
+    ikuseiChanceMult: 0.30,
+    desc: "2026年〜のNPB二軍再編（1リーグ3地区制）に参加する球団。NPB1軍首脳陣・スカウトの前で直接アピールでき、支配下復帰率が高い。"
+  }
+};
+
+// ============================================================================
+// NPB・MLB リアル契約更改・年俸査定モジュール
+// ============================================================================
+
+const NPB_TEAM_FINANCE = [
+  { key: "ソフトバンク", budgetFactor: 1.25, maxCap: 100000 },
+  { key: "巨人",         budgetFactor: 1.22, maxCap: 95000 },
+  { key: "阪神",         budgetFactor: 1.15, maxCap: 75000 },
+  { key: "DeNA",         budgetFactor: 1.10, maxCap: 68000 },
+  { key: "オリックス",   budgetFactor: 1.08, maxCap: 68000 },
+  { key: "日本ハム",     budgetFactor: 1.05, maxCap: 62000 },
+  { key: "楽天",         budgetFactor: 1.04, maxCap: 62000 },
+  { key: "ヤクルト",     budgetFactor: 1.02, maxCap: 62000 },
+  { key: "ロッテ",       budgetFactor: 0.96, maxCap: 55000 },
+  { key: "西武",         budgetFactor: 0.95, maxCap: 55000 },
+  { key: "広島",         budgetFactor: 0.93, maxCap: 55000 },
+  { key: "中日",         budgetFactor: 0.91, maxCap: 50000 }
+];
+
+function getTeamFinanceProfile(teamName) {
+  if (!teamName) return { budgetFactor: 1.0, maxCap: 55000 };
+  const found = NPB_TEAM_FINANCE.find(t => teamName.includes(t.key));
+  const base = found || { budgetFactor: 1.0, maxCap: 55000 };
+  if (typeof teamsData !== "undefined" && typeof getTeamIdentityProfile === "function") {
+    const tk = Object.keys(teamsData).find(k => teamsData[k].name === teamName || teamName.includes(teamsData[k].name));
+    if (tk) {
+      const prof = getTeamIdentityProfile(tk);
+      const dynShift = ((prof.teamStrength || 4) - 4.0) * 0.03;
+      return {
+        budgetFactor: Math.max(0.85, Math.min(1.32, Math.round((base.budgetFactor + dynShift) * 100) / 100)),
+        maxCap: base.maxCap
+      };
+    }
+  }
+  return base;
+}
+
+function isMonthlyMvpTitleName(name) {
+  return typeof name === "string" && name.startsWith("月間MVP");
+}
+
+function getMonthlyMvpAwardsCount(titles = []) {
+  if (!Array.isArray(titles)) return 0;
+  return titles.reduce((sum, t) => {
+    if (!t || !isMonthlyMvpTitleName(t.name)) return sum;
+    const m = t.name.match(/×(\d+)/);
+    return sum + (m ? Number(m[1]) : 1);
+  }, 0);
+}
+
+function isSeasonMajorAwardTitleName(name) {
+  return typeof name === "string" && !isMonthlyMvpTitleName(name) && (/^MVP|沢村賞|サイ・ヤング/.test(name));
+}
+
+function hasNpbDraftOrPlayHistory(p = player) {
+  if (!p) return false;
+  if (p.hasPlayedNPB === true) return true;
+  if (typeof hasPlayedHomeLeague === "function") {
+    return hasPlayedHomeLeague(p, "NPB");
+  }
+  if (p.hasEnteredNPBDraft || p.npbLastTeamKey) return true;
+  if (Array.isArray(p.history) && typeof teamsData !== "undefined") {
+    const npbTeamNames = new Set(Object.values(teamsData).map(t => t.name));
+    if (p.history.some(h => h && (h.leagueMode === "NPB" || npbTeamNames.has(h.teamName)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getMlbCareerGames(p = player) {
+  if (!p) return 0;
+  let total = 0;
+  if (Array.isArray(p.history)) {
+    p.history.forEach(h => {
+      if (h && h.leagueMode === "MLB" && h.stats1) {
+        total += Number(h.stats1.g || 0);
+      }
+    });
+  }
+  if (p.leagueMode === "MLB" && p.current1) {
+    total += Number(p.current1.g || 0);
+  }
+  return total;
+}
+
+function getMlbYearsWithGames(p = player) {
+  if (!p) return 0;
+  let yrs = 0;
+  if (Array.isArray(p.history)) {
+    p.history.forEach(h => {
+      if (h && h.leagueMode === "MLB" && h.stats1 && (h.stats1.g || 0) >= 1) {
+        yrs += 1;
+      }
+    });
+  }
+  if (p.leagueMode === "MLB" && p.current1 && (p.current1.g || 0) >= 1) {
+    yrs += 1;
+  }
+  return yrs;
+}
+
+function recordReleaseYear(p = player) {
+  if (!p) return;
+  const yr = p.calendarYear || 2026;
+  if (!Array.isArray(p.recentReleaseYears)) p.recentReleaseYears = [];
+  if (!p.recentReleaseYears.includes(yr)) {
+    p.recentReleaseYears.push(yr);
+  }
+  p.recentReleaseYears = p.recentReleaseYears.filter(y => y >= yr - 5);
+}
+
+function estimateCurrentMonth(p = player) {
+  if (!p) return 11;
+  const maxG = p.leagueMode === "MLB" ? 162 : (p.leagueMode === "KBO" ? 144 : (p.leagueMode === "CPBL" ? 120 : 143));
+  const curG = p.current1?.teamG || 0;
+  if (curG <= 0) return 3;
+  if (curG >= maxG) return 11;
+  return Math.max(4, Math.min(10, Math.round(4 + (curG / maxG) * 6)));
+}
+
+/**
+ * プレイヤーがプロとして元々所属していたリーグ（原点リーグ）を返す
+ */
+function getOriginLeagueMode(p = player) {
+  if (!p) return "NPB";
+  const hist = Array.isArray(p.history) ? p.history : [];
+  const firstPro = hist.find(h => h && (h.leagueMode === "NPB" || h.leagueMode === "MLB" || h.leagueMode === "KBO" || h.leagueMode === "CPBL"));
+  if (firstPro) return firstPro.leagueMode;
+  if (p.hasPlayedNPB) return "NPB";
+  if (p.hasPlayedKBO) return "KBO";
+  if (p.hasPlayedCPBL) return "CPBL";
+  if (p.hasPlayedMLB) return "MLB";
+  return typeof getHomeLeagueMode === "function" ? getHomeLeagueMode(p) : (p.leagueMode || "NPB");
+}
+
+function clearForeignLeagueTransientState(targetLeague = "NPB") {
+  if (!player) return;
+  if (targetLeague !== "JP_INDIE") {
+    player.indieYearsInRow = 0;
+  }
+  const prevWasMlb = player.leagueMode === "MLB";
+  if (targetLeague !== "MLB") {
+    const newMaxG = targetLeague === "CPBL" ? 120 : (targetLeague === "KBO" ? 144 : 143);
+    if (prevWasMlb && player.current1 && (player.current1.teamG || 0) > 0) {
+      const scaledG = Math.round(((player.current1.teamG || 0) / 162) * newMaxG);
+      player.current1.teamG = Math.min(newMaxG - 1, Math.max(0, scaledG));
+    }
+    const carryOpts = typeof player.mlbOptionsRemaining === "number"
+      ? player.mlbOptionsRemaining
+      : (typeof player.mlbOptionsLeft === "number" ? player.mlbOptionsLeft : null);
+    if (carryOpts !== null) {
+      player._savedMlbOptionsRemaining = Math.max(0, Math.min(3, carryOpts));
+    }
+    player.mlbRosterStatus = null;
+    player.mlbIlStatus = null;
+    player.mlbMinorLevel = null;
+    player.mlbContractType = null;
+    player.isRule5PickThisYear = false;
+    player._mlbOptionUsedThisSeason = false;
+    player.mlbOptionUsedThisYear = false;
+    player._mlbOptionDemotionsThisSeason = 0;
+    player._mlbMinorMonthsThisSeason = 0;
+    player.rehabGamesLeft = 0;
+    player.injuryGamesLeft = 0;
+    player.midSeasonDfaExited = false;
+  } else {
+    player._mlbOptionDemotionsThisSeason = 0;
+    player._mlbMinorMonthsThisSeason = 0;
+  }
+  if (targetLeague !== "KBO") {
+    player.kboSlotType = null;
+    player.kboSubForeignCheckedThisYear = false;
+  }
+  if (targetLeague === "MLB" || targetLeague === "KBO") {
+    player.isIkusei = false;
+    player.ikuseiYears = 0;
+    player.ikuseiType = "NONE";
+  }
+}
+
+function cleanupMlbStatusOnLeave(targetLeague = "NPB") {
+  clearForeignLeagueTransientState(targetLeague);
+}
+
+/**
+ * 国・リーグを跨ぐ移籍時の状態遷移・枠判定・途中移籍時の前半成績確定＆リセットを共通化する。
+ * @param {string} targetLg
+ * @param {object} [opts]
+ */
+function applyCrossLeagueTransition(targetLg, opts = {}) {
+  if (!player || !targetLg) return;
+  const prevLeague = player.leagueMode;
+  let scaledStartTeamG = null;
+
+  if (opts.midSeasonReason && prevLeague && prevLeague !== targetLg) {
+    const prevTeamName = getTeamInfo(player.teamKey).name;
+    const prevTeamG = player.current1 ? (player.current1.teamG || 0) : 0;
+    const prevMaxG = prevLeague === "MLB" ? 162 : (prevLeague === "KBO" ? 144 : (prevLeague === "CPBL" ? 120 : 143));
+    const newMaxG = targetLg === "MLB" ? 162 : (targetLg === "KBO" ? 144 : (targetLg === "CPBL" ? 120 : 143));
+    if (prevTeamG > 0) {
+      scaledStartTeamG = Math.max(1, Math.min(newMaxG - 1, Math.round((prevTeamG / prevMaxG) * newMaxG)));
+    }
+    const stintsPrev = Array.isArray(player.currentSeasonStints) ? player.currentSeasonStints : [];
+    const curStint1 = diffStatObjects(player.current1, player.stintBase1);
+    const curStint2 = diffStatObjects(player.current2, player.stintBase2);
+    const snap1 = player.current1 ? { ...player.current1 } : {};
+    const snap2 = player.current2 ? { ...player.current2 } : {};
+    let pushedAnyStint = false;
+    if (!Array.isArray(player.history)) player.history = [];
+    stintsPrev.forEach((st, idx) => {
+      const isCont = idx > 0;
+      const stLeague = st.leagueMode || prevLeague;
+      const stTeamName = st.teamName || prevTeamName;
+      const stWar = (typeof st.war === "number")
+        ? { war: st.war, batWar: st.batWar ?? null, pitWar: st.pitWar ?? null }
+        : calculateHistoryRecordWAR({ leagueMode: stLeague, teamName: stTeamName, posName: st.posName || player.posName, stats1: st.stats1 || {} }, player);
+      player.history.push({
+        year: st.year || player.calendarYear,
+        age: st.age || player.age,
+        leagueMode: stLeague,
+        teamName: stTeamName,
+        teamRank: null,
+        posName: st.posName || player.posName,
+        lineupLabel: st.lineupLabel || "",
+        salary: isCont ? 0 : (st.salary || player.salary),
+        isContinuationStint: isCont,
+        isMidSeasonStint: true,
+        stintNote: st.stintNote || "途中移籍",
+        ovr: st.ovr || (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null),
+        war: stWar ? stWar.war : null,
+        batWar: stWar ? stWar.batWar : null,
+        pitWar: stWar ? stWar.pitWar : null,
+        stats1: st.stats1 || createStatObject(player.isPitcher),
+        stats2: st.stats2 || createStatObject(player.isPitcher),
+        titles: [],
+        farmTitles: []
+      });
+      pushedAnyStint = true;
+    });
+    if (hasStintActivity(curStint1, curStint2)) {
+      const curWar = calculateHistoryRecordWAR({ leagueMode: prevLeague, teamKey: player.teamKey, posName: player.posName, stats1: curStint1 }, player);
+      player.history.push({
+        year: player.calendarYear,
+        age: player.age,
+        leagueMode: prevLeague,
+        teamName: prevTeamName,
+        teamRank: null,
+        posName: player.posName,
+        lineupLabel: (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "",
+        salary: pushedAnyStint ? 0 : player.salary,
+        isContinuationStint: pushedAnyStint,
+        isMidSeasonStint: true,
+        stintNote: opts.midSeasonReason,
+        ovr: typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null,
+        war: curWar ? curWar.war : null,
+        batWar: curWar ? curWar.batWar : null,
+        pitWar: curWar ? curWar.pitWar : null,
+        stats1: curStint1,
+        stats2: curStint2,
+        titles: [],
+        farmTitles: []
+      });
+      pushedAnyStint = true;
+    }
+    if (pushedAnyStint) {
+      player._hasRecordedStintThisYear = player.calendarYear;
+    }
+    for (const k in snap1) {
+      if (k !== "teamG") player.career1[k] = (player.career1[k] || 0) + (snap1[k] || 0);
+    }
+    for (const k in snap2) {
+      if (k !== "teamG") player.career2[k] = (player.career2[k] || 0) + (snap2[k] || 0);
+    }
+    player.current1 = createStatObject(player.isPitcher);
+    player.current2 = createStatObject(player.isPitcher);
+    player.currentSeasonStints = [];
+    player.stintBase1 = null;
+    player.stintBase2 = null;
+    player.stintBase2ByLevel = null;
+    player.current2ByLevel = null;
+    player.currentMonthlyStats = [];
+  }
+
+  clearForeignLeagueTransientState(targetLg);
+  if (targetLg === "NPB" && !hasNpbDraftOrPlayHistory(player)) {
+    player.npbJoinedAsForeign = true;
+  }
+  if (targetLg === "CPBL" && (typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, "CPBL"))) {
+    player.cpblJoinedAsForeign = true;
+  }
+  player.leagueMode = targetLg;
+  if (targetLg === "NPB") player.hasPlayedNPB = true;
+  else if (targetLg === "KBO") player.hasPlayedKBO = true;
+  else if (targetLg === "CPBL") player.hasPlayedCPBL = true;
+  else if (targetLg === "MLB") player.hasPlayedMLB = true;
+
+  if (scaledStartTeamG !== null && player.current1) {
+    player.current1.teamG = scaledStartTeamG;
+  }
+
+  if (targetLg === "KBO") {
+    const isForeignKbo = typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, "KBO");
+    if (!isForeignKbo) {
+      player.kboSlotType = null;
+      player.kboYearsCount = Math.max(1, player.kboYearsCount || 1);
+    } else {
+      player.kboSlotType = opts.kboSlotType || opts.defaultKboForeignSlot || "FOREIGN";
+      player.kboYearsCount = 1;
+    }
+    player.kboSubForeignCheckedThisYear = false;
+  } else {
+    player.kboSlotType = null;
+  }
+
+  if (opts.teamKey) player.teamKey = opts.teamKey;
+  if (typeof opts.salary === "number") player.salary = opts.salary;
+  const years = opts.years || 1;
+  player.contractYearsLeft = opts.contractYearsLeft !== undefined ? opts.contractYearsLeft : (years >= 2 ? years : 0);
+  player.contractAnnualSalary = player.contractYearsLeft > 0 ? player.salary : 0;
+  player.isMultiYearContract = years >= 2;
+
+  if (opts.isIkusei && (targetLg === "NPB" || targetLg === "CPBL")) {
+    if (typeof ensureIkuseiState === "function") ensureIkuseiState(player);
+    player.isIkusei = true;
+    player.ikuseiYears = 1;
+    player.ikuseiType = "TRANSFER";
+    player.previousUniformNumber = null;
+    if (!player.uniformNumber || player.uniformNumber < 100) {
+      player.uniformNumber = Math.floor(Math.random() * 45) + 105;
+    }
+    player.managerTrust = typeof opts.managerTrust === "number" ? opts.managerTrust : 42;
+  } else {
+    player.isIkusei = false;
+    player.ikuseiYears = 0;
+    player.ikuseiType = "NONE";
+    if (player.draftRank === "IKUSEI") player.draftRank = null;
+    if (!player.uniformNumber || player.uniformNumber >= 100) {
+      player.uniformNumber = Math.floor(Math.random() * 69) + 1;
+    }
+    player.managerTrust = typeof opts.managerTrust === "number" ? opts.managerTrust : 55;
+  }
+
+  player.asiaYearsCount = 1;
+  player.asiaAdaptationProfile = null;
+  if (typeof opts.fanSupport === "number") player.fanSupport = opts.fanSupport;
+  if (opts.rivalRating !== undefined) {
+    player.rivalRating = opts.rivalRating;
+  } else if (opts.resetRivalRating !== false) {
+    player.rivalRating = generateRivalRating(targetLg === "MLB");
+  }
+  recordPlayerTeamMove(false, opts.resetTeamMoveCounts !== false);
+}
+
+function calculateCareerScore() {
+  let score = 0;
+  score += player.totalSalary * 0.35;
+  if (player.isPitcher) {
+    score += (player.career1.w || 0) * 650;
+    score += (player.career1.sv || 0) * 420;
+    score += (player.career1.hld || 0) * 320;
+    score += (player.career1.so || 0) * 45;
+    score += Math.floor((player.career1.ipOuts || 0) / 3) * 35;
+    score += (player.career1.g || 0) * 20;
+    score += (player.career1.noHitters || 0) * 15000;
+    score += (player.career1.perfectGames || 0) * 30000;
+  } else {
+    score += player.career1.h * 60;
+    score += player.career1.hr * 220;
+    score += player.career1.rbi * 50;
+    score += player.career1.sb * 50;
+    score += player.career1.g * 15;
+  }
+  score += player.totalTitles * 5000;
+  score += (player.milestones ? player.milestones.length * 1500 : 0);
+  score += (player.leagueChampions || 0) * 3000;
+  score += (player.japanChampions || 0) * 5000;
+  score += (player.kboChampions || 0) * 4500;
+  score += (player.cpblChampions || 0) * 3500;
+  score += (player.wsChampions || 0) * 8000;
+  score += (player.seriesMvpCount || 0) * 4000;
+  score += (player.wbcChampions || 0) * 5000;
+  score += (player.wbcMvpCount || 0) * 6000;
+  score += (player.proToCorpBonus || 0);
+  return Math.floor(score);
+}
+
+function calcRates(s) {
+  const avgNum = s.ab > 0 ? (s.h / s.ab) : 0;
+  const rispAvgNum = s.rispAb > 0 ? (s.rispH / s.rispAb) : 0;
+  const denomOBP = s.ab + s.bb + (s.hbp || 0) + (s.sf || 0);
+  const obpNum = denomOBP > 0 ? ((s.h + s.bb + (s.hbp || 0)) / denomOBP) : 0;
+  const slgNum = s.ab > 0 ? (s.tb / s.ab) : 0;
+  const formatRate = (num) => num.toFixed(3).replace(/^0/, '');
+  const sbAtt = (s.sb || 0) + (s.batterCs || 0);
+
+  return { 
+    avg: s.ab > 0 ? formatRate(avgNum) : ".000", 
+    risp: s.rispAb > 0 ? formatRate(rispAvgNum) : ".000",
+    obp: denomOBP > 0 ? formatRate(obpNum) : ".000",
+    slg: s.ab > 0 ? formatRate(slgNum) : ".000",
+    ops: denomOBP > 0 ? (obpNum + slgNum).toFixed(3).replace(/^0/, '') : ".000",
+    csPct: s.sba > 0 ? formatRate(s.cs / s.sba) : ".000",
+    sbPct: sbAtt > 0 ? `${Math.round(((s.sb || 0) / sbAtt) * 100)}%` : "-"
+  };
+}
+
+function generateDeclineProfile(isPitcher) {
+  const isP = Boolean(isPitcher);
+  const keys = isP
+    ? ["velocity", "control", "stamina", "breaking", "recovery", "defense"]
+    : ["contact", "power", "eye", "speed", "defense", "arm"];
+  const specs = [
+    { type: "BALANCED", label: "標準型", fixed: true },
+    { type: "TECH_KEEP", label: "職人・技術残存型", bat: { contact: 0.55, eye: 0.55, defense: 0.55 }, pit: { control: 0.55, breaking: 0.55, defense: 0.55 } },
+    { type: "SPEED_DROP", label: "機動力・スタミナ先行低下型", bat: { speed: 1.35, defense: 1.35, contact: 0.75, eye: 0.75 }, pit: { stamina: 1.35, recovery: 1.35, control: 0.75, breaking: 0.75 } },
+    { type: "POWER_STAY", label: "一発・球威残存型", bat: { power: 0.45, speed: 1.25 }, pit: { velocity: 0.55, breaking: 0.55, stamina: 1.25 } },
+    { type: "EYE_VETERAN", label: "選球眼・代打の神様型", bat: { eye: 0.25, contact: 0.55, speed: 1.25, defense: 1.25 }, pit: { control: 0.30, breaking: 0.55, velocity: 1.25 } },
+    { type: "GLOVE_MASTER", label: "守備職人型", bat: { defense: 0.25, arm: 0.65 }, pit: { defense: 0.25, control: 0.65 } },
+    { type: "IRON_BODY", label: "身体能力維持型", bat: { speed: 0.55, arm: 0.55, defense: 0.55 }, pit: { velocity: 0.55, stamina: 0.55, recovery: 0.55 } },
+    { type: "SPEED_KEEP", label: "韋駄天・代走特化型", bat: { speed: 0.30 }, pit: { recovery: 0.30 } }
+  ];
+  const chosen = Math.random() < 0.04
+    ? { type: "CLIFF_DROP", label: "崖落ち・燃え尽き型", fixed: true }
+    : specs[Math.floor(Math.random() * specs.length)];
+  const mods = {};
+  const baseMap = isP ? chosen.pit : chosen.bat;
+  keys.forEach(k => {
+    if (chosen.fixed) {
+      mods[k] = 1.0;
+    } else {
+      const base = (baseMap && baseMap[k]) || 1.0;
+      mods[k] = Number((base * (0.85 + Math.random() * 0.30)).toFixed(2));
+    }
+  });
+  return { type: chosen.type, label: chosen.label, mods };
+}
+
+function getRankInfo(val) {
+  if (val >= 90) return { rank: "S", color: "#ff2a85", textColor: "#ffffff" };
+  if (val >= 80) return { rank: "A", color: "#ff7597", textColor: "#ffffff" };
+  if (val >= 70) return { rank: "B", color: "#e60012", textColor: "#ffffff" };
+  if (val >= 60) return { rank: "C", color: "#f39800", textColor: "#ffffff" };
+  if (val >= 50) return { rank: "D", color: "#facc15", textColor: "#000000" };
+  if (val >= 40) return { rank: "E", color: "#22c55e", textColor: "#ffffff" };
+  if (val >= 20) return { rank: "F", color: "#00a0e9", textColor: "#ffffff" };
+  return { rank: "G", color: "#888888", textColor: "#ffffff" };
+}
+// �

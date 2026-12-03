@@ -1,0 +1,2432 @@
+async function openTeamPetitionModal(fromReview = false) {
+  if ((!fromReview && isProcessing) || player.isRetired) return false;
+  if (player.petitionUsedThisYear) {
+    await showAlertModal("🗣️ 球団への要望", "今季はすでに球団へ要望（直訴）を行っています。\n次の要望は来季以降に行えます。", "閉じる");
+    return false;
+  }
+
+  if (!fromReview) isProcessing = true;
+  try {
+    const choices = [];
+    const keys = getStatKeys(player.isPitcher);
+    const avgStat = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
+
+    if (player.isPitcher) {
+      const role = player.pitcherRole || "SP";
+      if (role !== "SP") choices.push({ label: "⚾ 先発ローテーションへの転向を直訴する（目安: スタミナ52・信頼度55以上）", value: "role_SP" });
+      if (role !== "RP") choices.push({ label: "🛡️ 中継ぎ（セットアッパー）への転向を直訴する（目安: 信頼度48以上）", value: "role_RP" });
+      if (role !== "CP") choices.push({ label: "🔥 抑え（守護神）への抜擢・転向を直訴する（目安: 信頼度68・平均能力55以上）", value: "role_CP" });
+    } else {
+      const curSubs = getSubPositions(player);
+      if (curSubs.length < 3) {
+        choices.push({ label: `🛡️ サブポジション練習の許可を申し出る（現在: ${curSubs.length}/3枠・能力低下なし）`, value: "req_subpos" });
+      }
+      const curBatLabel = player.bats === "L" ? "左打ち" : (player.bats === "S" ? "両打ち" : "右打ち");
+      choices.push({ label: `🏏 立つ打席の変更（右打ち／左打ち／両打ち）を直訴する（現在: ${curBatLabel}）`, value: "req_bat_hand" });
+      const subTag = (pk) => curSubs.includes(pk) ? " 【サブポジ習得済・承認確実】" : "";
+      if (player.posKey !== "SS") choices.push({ label: `🌟 内野の要・遊撃手（SS）へのコンバートを志願する${subTag("SS")}`, value: "conv_SS" });
+      if (player.posKey !== "2B") choices.push({ label: `⚡ 二遊間・二塁手（2B）へのコンバートを志願する${subTag("2B")}`, value: "conv_2B" });
+      if (player.posKey !== "3B") choices.push({ label: `🔥 ホットコーナー・三塁手（3B）へのコンバートを志願する${subTag("3B")}`, value: "conv_3B" });
+      if (player.posKey !== "OF") choices.push({ label: `🏃 出場機会・負担調整のため外野手（OF）へのコンバートを志願する${subTag("OF")}`, value: "conv_OF" });
+      if (player.posKey !== "1B") choices.push({ label: `🛡️ 負担軽減のため一塁手（1B）へのコンバートを志願する${subTag("1B")}`, value: "conv_1B" });
+      const hasDH = isDhRuleActiveForPlayer(player);
+      if (hasDH && player.posKey !== "DH") {
+        choices.push({ label: "🏏 打撃専念のため指名打者（DH）への転向を志願する", value: "conv_DH" });
+      }
+    }
+
+    const canRequestPosting = player.leagueMode === "NPB"
+      && player.proYear >= 4
+      && (fromReview ? player.contractYearsLeft <= 1 : player.contractYearsLeft === 0)
+      && !player.postingApproved;
+    if (canRequestPosting) {
+      choices.push({ label: "🗽 今オフのポスティングによるMLB挑戦容認を直訴する", value: "req_posting" });
+    }
+
+    choices.push({ label: "💬 今回は要望を見送る（消費しない）", value: null });
+
+    const action = await triggerEvent({
+      title: "🗣️ 球団・監督への直訴（年1回）",
+      text: "監督や球団フロントに対し、来季のポジション・起用法や進路について直訴します。\n※希望ポジションの守備適性や監督信頼度によって、監督が許可するか判断します。",
+      choices
+    });
+
+    if (!action) return false;
+    let resTitle = "🗣️ 球団への要望結果";
+    let resMsg = "";
+
+    if (action === "req_subpos") {
+      const curSubs = getSubPositions(player);
+      const s = player.stats;
+      const leftThrowBlocked = player.throws === "L" ? ["C", "2B", "3B", "SS"] : [];
+      const subOrder = ["2B", "3B", "SS", "OF", "1B", "C"].filter(k => k !== player.posKey && !curSubs.includes(k) && !leftThrowBlocked.includes(k));
+      const subReqDesc = {
+        SS: `遊撃手（SS）｜目安: 守備56・走力48・肩力48以上`,
+        "2B": `二塁手（2B）｜目安: 守備50・走力45以上`,
+        "3B": `三塁手（3B）｜目安: 肩力48・守備42以上`,
+        OF: `外野手（OF）｜目安: 走力44・守備38以上`,
+        "1B": `一塁手（1B）｜目安: 守備34以上`,
+        C: `捕手（C）｜目安: 肩力58・守備56以上`
+      };
+      const subChoices = subOrder.map(k => ({
+        label: `🛡️ 【サブポジ追加】${subReqDesc[k] || posData[k].name}`,
+        value: k
+      }));
+      subChoices.push({ label: "💬 やっぱり見送る（直訴権を消費しない）", value: null });
+
+      const subTarget = await triggerEvent({
+        title: "🛡️ サブポジション練習の許可申請",
+        text: `本職の【${player.posName}】を維持したまま、出場機会の拡大や緊急時のバックアップに備えてサブポジションを習得します（能力低下なし・最大3枠）。\nどのポジションのサブポジ練習を申し出ますか？\n（現在の守備:${s.defense} / 走力:${s.speed} / 肩力:${s.arm}）`,
+        choices: subChoices
+      });
+      if (!subTarget) return false;
+
+      player.petitionUsedThisYear = true;
+      const trust = player.managerTrust || 50;
+      const trustBonus = trust >= 70 ? 4 : (trust >= 55 ? 2 : 0);
+      let subOk = false;
+      let rejectTxt = "";
+
+      if (subTarget === "SS") {
+        subOk = (s.defense + trustBonus >= 56 && s.speed + trustBonus >= 48 && s.arm + trustBonus >= 48);
+        rejectTxt = "「ショートはサブポジであっても高い守備範囲・走力・肩力が必要だ（目安：守備56・走力48・肩力48以上）。まずは基礎守備を磨いてくれ」と却下されました。";
+      } else if (subTarget === "2B") {
+        subOk = (s.defense + trustBonus >= 50 && s.speed + trustBonus >= 45);
+        rejectTxt = "「セカンドのサブポジを任せるには、もう少し守備とフットワークが必要だ（目安：守備50・走力45以上）」と却下されました。";
+      } else if (subTarget === "3B") {
+        subOk = (s.arm + trustBonus >= 48 && s.defense + trustBonus >= 42);
+        rejectTxt = "「サードを兼任するには強い肩と打球反応が求められる（目安：肩力48・守備42以上）」と却下されました。";
+      } else if (subTarget === "OF") {
+        subOk = (s.speed + trustBonus >= 44 && s.defense + trustBonus >= 38);
+        rejectTxt = "「外野を兼任するには最低限の走力と守備力が必要だ（目安：走力44・守備38以上）」と却下されました。";
+      } else if (subTarget === "1B") {
+        subOk = (s.defense + trustBonus >= 34);
+        rejectTxt = "「まずは現在のポジションの練習に集中してほしい」と却下されました。";
+      } else if (subTarget === "C") {
+        subOk = (s.arm + trustBonus >= 58 && s.defense + trustBonus >= 56);
+        rejectTxt = "「捕手のサブポジは強肩と高い守備力（目安：肩力58・守備56以上）がないと危険だ」と却下されました。";
+      }
+
+      if (subOk) {
+        if (!Array.isArray(player.subPositions)) player.subPositions = [];
+        if (!player.subPositions.includes(subTarget)) player.subPositions.push(subTarget);
+        const subName = posData[subTarget]?.name || subTarget;
+        player.managerTrust = Math.min(100, (player.managerTrust || 50) + 3);
+        recordCareerHighlight(`🛡️ 直訴によりサブポジション【${subName}】を習得（${formatPlayerPosWithSub(player)}）。`);
+        resTitle = "✨ サブポジション練習が許可されました！";
+        resMsg = `監督があなたの意欲と守備適性を認め、サブポジションとして【${subName}】の兼任起用を許可しました！\n（現在: ${formatPlayerPosWithSub(player)} / 能力低下なし・1軍起用幅＆ベンチ定着率UP！）`;
+      } else {
+        resTitle = "❌ サブポジション申請は却下されました";
+        resMsg = rejectTxt;
+      }
+    } else if (action === "req_bat_hand") {
+      const curBat = player.bats || "R";
+      const batLabelMap = { R: "右打ち", L: "左打ち", S: "両打ち（スイッチヒッター）" };
+      const batIconMap = { R: "➡️", L: "⬅️", S: "🔄" };
+      const batChoices = [];
+      if (curBat !== "R") batChoices.push({ label: "➡️ 右打ちへ変更する（対左投手への対応力UP / 1年目適応期間あり）", value: "R" });
+      if (curBat !== "L") batChoices.push({ label: "⬅️ 左打ちへ変更する（安打率・出塁率UP＆併殺減 / 1年目適応期間あり）", value: "L" });
+      if (curBat !== "S") batChoices.push({ label: "🔄 両打ち（スイッチヒッター）へ変更する（成績ブレ幅縮小 / 1年目適応期間あり）", value: "S" });
+      batChoices.push({ label: "💬 やっぱり見送る（直訴権を消費しない）", value: null });
+
+      const targetBat = await triggerEvent({
+        title: "🏏 立つ打席の変更を直訴",
+        text: `現在の打席は【${batLabelMap[curBat] || "右打ち"}】です。\n変更したい打席を選択してください。\n（※変更1年目は適応期間として打撃成績がやや伸び悩むことがあります）`,
+        choices: batChoices
+      });
+      if (!targetBat) return false;
+
+      player.petitionUsedThisYear = true;
+      player.bats = targetBat;
+      player.batHand = targetBat;
+      player.batsChangedCareer = true;
+      player.formSwitchAdaptYears = 1;
+      const fromLbl = batLabelMap[curBat] || "右打ち";
+      const toLbl = batLabelMap[targetBat] || targetBat;
+      const toIcon = batIconMap[targetBat] || "🏏";
+      recordCareerHighlight(`${toIcon} 直訴により${fromLbl}から${toLbl}へ打席変更。`);
+      resTitle = `${toIcon} 打席変更が承認されました！`;
+      resMsg = `監督・打撃コーチの了承を得て、${fromLbl}から【${toLbl}】への転向が決定しました！\n（※来季1年間は適応期間となります）`;
+    } else {
+      player.petitionUsedThisYear = true;
+    }
+
+    if (action.startsWith("conv_")) {
+      const targetPos = action.replace("conv_", "");
+      const newPosData = posData[targetPos];
+      const s = player.stats;
+      const trust = player.managerTrust || 50;
+      const alreadyHasSubPos = getSubPositions(player).includes(targetPos);
+      let ok = false;
+      let approveReason = "";
+      let rejectReason = "";
+
+      if (targetPos === "SS") {
+        // 遊撃手は最難関：高い守備力・走力・肩力＋信頼度が必要（ベテラン期は厳しい）
+        let prob = 0.08;
+        if (s.defense >= 65 && s.speed >= 55 && s.arm >= 55) prob += 0.42;
+        else if (s.defense >= 58 && s.speed >= 50 && s.arm >= 50) prob += 0.20;
+        if (s.defense >= 75) prob += 0.25;
+        if (trust >= 65) prob += 0.18;
+        else if (trust < 45) prob -= 0.15;
+        if (player.age >= 33) prob -= 0.30;
+        if (s.defense < 52 || s.speed < 45) prob = 0.03;
+        ok = Math.random() < Math.max(0.03, Math.min(0.95, prob));
+        approveReason = `「お前の守備範囲と肩ならショートを任せられる！来季は内野の要としてチームを引っ張ってくれ」と監督が快諾しました！`;
+        rejectReason = s.defense < 62 || s.speed < 52 || s.arm < 52
+          ? `「遊撃手はチームで最も高度な守備範囲と強肩が求められる。今の守備力・走力では厳しいな」と監督から却下されました。`
+          : (player.age >= 33
+            ? `「年齢的な負担を考えると、今からショートへの転向はリスクが大きすぎる」と監督に諭され見送りとなりました。`
+            : `「現在の内野陣の編成を考えると、今はまだ${player.posName}で力を発揮してほしい」と監督から却下されました。`);
+      } else if (targetPos === "2B") {
+        // 二塁手：高い守備力・走力＋信頼度
+        let prob = 0.12;
+        if (s.defense >= 58 && s.speed >= 50) prob += 0.45;
+        else if (s.defense >= 50 && s.speed >= 45) prob += 0.22;
+        if (s.defense >= 70) prob += 0.20;
+        if (trust >= 60) prob += 0.18;
+        if (player.age >= 35) prob -= 0.25;
+        if (s.defense < 46) prob = 0.05;
+        ok = Math.random() < Math.max(0.05, Math.min(0.95, prob));
+        approveReason = `「軽快なフットワークとグラブ捌きを買った！来季はセカンドとして二遊間を固めてくれ！」と監督の許可が下りました！`;
+        rejectReason = s.defense < 55 || s.speed < 48
+          ? `「二塁手は併殺処理や広い守備範囲が必要だ。もう少し守備とフットワークを磨いてからだ」と監督に却下されました。`
+          : `「チーム編成の都合上、今は${player.posName}を守ってほしい」と監督に諭され見送りとなりました。`;
+      } else if (targetPos === "3B") {
+        // 三塁手：強肩・一定の守備力＋打力
+        let prob = 0.18;
+        if (s.arm >= 55 && s.defense >= 48) prob += 0.42;
+        else if (s.arm >= 48 && s.defense >= 42) prob += 0.22;
+        if (s.power >= 65 || s.contact >= 65) prob += 0.18;
+        if (trust >= 58) prob += 0.18;
+        if (s.arm < 42 || s.defense < 38) prob = 0.08;
+        ok = Math.random() < Math.max(0.08, Math.min(0.95, prob));
+        approveReason = `「ホットコーナーを任せよう！その肩と打力でサードの定位置を掴み取ってくれ！」と監督が承認しました！`;
+        rejectReason = s.arm < 52 || s.defense < 45
+          ? `「サードは強烈な打球への反応と一塁への強肩が不可欠だ。今の守備・肩ではまだ任せられない」と監督から却下されました。`
+          : `「今のチームバランスを考えると、まだ${player.posName}として出場してほしい」と監督に却下されました。`;
+      } else if (targetPos === "OF") {
+        let prob = 0.30;
+        if (s.speed >= 48) prob += 0.25;
+        if (trust >= 52 || player.age >= 28) prob += 0.28;
+        ok = Math.random() < Math.max(0.15, Math.min(0.95, prob));
+        approveReason = `「出場機会と負担のバランスを考え、外野へのコンバートを認めよう！」と監督が承認しました！`;
+        rejectReason = `「外野の層や現在の起用方針を考えると、今はまだ${player.posName}としてチームを支えてほしい」と監督に諭されました。`;
+      } else if (targetPos === "1B") {
+        let prob = 0.38;
+        if (trust >= 48 || player.age >= 28 || s.power >= 58) prob += 0.40;
+        ok = Math.random() < Math.max(0.20, Math.min(0.95, prob));
+        approveReason = `「守備負担を減らして打撃に集中してくれ！一塁へのコンバートを許可する」と監督が承認しました！`;
+        rejectReason = `「今はまだ${player.posName}の守備力をチームが必要としている」と監督に諭され見送りとなりました。`;
+      } else {
+        // DH
+        let prob = 0.32;
+        if (trust >= 52 || player.age >= 30 || s.power >= 62) prob += 0.42;
+        ok = Math.random() < Math.max(0.15, Math.min(0.95, prob));
+        approveReason = `「打撃専念でチームの主軸を担ってくれ！指名打者（DH）への転向を許可する」と監督が承認しました！`;
+        rejectReason = `「まだ守備についてチームに貢献できるはずだ。DH専念はまだ早い」と監督に却下されました。`;
+      }
+
+      if (alreadyHasSubPos) {
+        ok = true;
+        approveReason = `「すでにサブポジションとして【${newPosData.name}】の動きは完璧に掴んでいるな！来季からは本職として定位置を任せるぞ！」と監督が即座に快諾しました！`;
+      }
+
+      if (ok) {
+        const oldPosKey = player.posKey;
+        const oldName = player.posName;
+        player.posKey = targetPos;
+        player.posName = newPosData.name;
+        player.posUzrAdj = newPosData.uzrAdj;
+        player.rivalRating = generateRivalRating(player.leagueMode === "MLB");
+        const convRes = applyPositionConversionEffect(oldPosKey, targetPos);
+        recordCareerHighlight(`🔁 直訴により${oldName}から${player.posName}へコンバート（${convRes ? convRes.tierLabel : ""}）。`);
+        const convNote = convRes ? `\n【適応結果：${convRes.tierLabel}】 ${convRes.text}` : "";
+        resTitle = convRes && convRes.tier === "GREAT"
+          ? "🌟 コンバート大成功！"
+          : (convRes && convRes.tier === "FAIL" ? "💦 コンバートは許可されたが適応に苦戦…" : "✨ 監督がコンバートを許可しました！");
+        resMsg = `【${oldName}】→【${player.posName}】への転向が決定！\n${approveReason}${convNote}`;
+      } else {
+        resTitle = "❌ 監督に却下されました";
+        resMsg = rejectReason;
+      }
+    } else if (action.startsWith("role_")) {
+      const targetRole = action.replace("role_", "");
+      const newPosData = posData[targetRole];
+      let ok = false;
+      const roundedAvgStat = Math.round(avgStat);
+      if (targetRole === "SP") ok = (player.stats.stamina >= 52 && player.managerTrust >= 55) || Math.random() < 0.30;
+      else if (targetRole === "CP") ok = (player.managerTrust >= 68 && roundedAvgStat >= 55) || Math.random() < 0.25;
+      else ok = player.managerTrust >= 48 || Math.random() < 0.65;
+
+      if (ok) {
+        const oldRole = player.pitcherRole || "SP";
+        const oldName = player.posName;
+        player.pitcherRole = targetRole;
+        player.posKey = targetRole;
+        player.posName = newPosData.name;
+        player.rivalRating = generateRivalRating(player.leagueMode === "MLB");
+        const roleRes = applyPitcherRoleConversionEffect(oldRole, targetRole);
+        recordCareerHighlight(`⚾ 直訴により${oldName}から${player.posName}へ役割転向（${roleRes ? roleRes.tierLabel : ""}）。`);
+        const roleNote = roleRes ? `\n【転向結果：${roleRes.tierLabel}】 ${roleRes.text}` : "";
+        resTitle = roleRes && roleRes.tier === "GREAT"
+          ? "🌟 役割転向 大成功！"
+          : (roleRes && roleRes.tier === "FAIL" ? "💦 役割転向は実現したが適応に苦戦…" : "✨ 起用要望が通りました！");
+        resMsg = `首脳陣が意向を汲み取り、【${oldName}】から【${player.posName}】としての起用が決定しました！${roleNote}`;
+      } else {
+        resTitle = "❌ 要望は認められませんでした";
+        const roleHint = targetRole === "SP"
+          ? `\n（目安: スタミナ52・監督信頼度55以上 / 現在: スタミナ${Math.round(player.stats.stamina || 0)}・信頼度${Math.round(player.managerTrust || 0)}）`
+          : (targetRole === "CP"
+            ? `\n（目安: 監督信頼度68・平均能力55以上 / 現在: 信頼度${Math.round(player.managerTrust || 0)}・平均能力${Math.round(avgStat)}）`
+            : `\n（目安: 監督信頼度48以上 / 現在: 信頼度${Math.round(player.managerTrust || 0)}）`);
+        resMsg = `「現在のチーム編成と適性を考えると、もう少し今の役割で結果を出してほしい」と却下されました。${roleHint}`;
+      }
+    } else if (action === "req_posting") {
+      const tProfPost = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(player.teamKey) : { postingTolerance: 1.0 };
+      const tol = tProfPost.postingTolerance || 1.0;
+      const isEarlyYears = (player.proYear || 1) < 6;
+
+      // 成績参照（今季一軍成績が一定以上あれば今季、シーズン終了後・リセット後なら直近履歴を使用）
+      const c1Now = player.current1 || {};
+      const hasCurSample = player.isPitcher
+        ? ((c1Now.ipOuts || 0) >= 45 || (c1Now.g || 0) >= 10)
+        : (((c1Now.ab || 0) + (c1Now.bb || 0)) >= 60 || (c1Now.g || 0) >= 20);
+      const lastHistStats = (Array.isArray(player.history) && player.history.length > 0)
+        ? player.history[player.history.length - 1]?.stats1
+        : null;
+      const evalStats = hasCurSample ? c1Now : (lastHistStats || c1Now);
+
+      const careerBase = player.career1 || {};
+      const totalIpOuts = (careerBase.ipOuts || 0) + (hasCurSample ? (c1Now.ipOuts || 0) : 0);
+      const totalPitchG = (careerBase.g || 0) + (hasCurSample ? (c1Now.g || 0) : 0);
+      const totalHits = (careerBase.h || 0) + (hasCurSample ? (c1Now.h || 0) : 0);
+      const totalBatG = (careerBase.g || 0) + (hasCurSample ? (c1Now.g || 0) : 0);
+
+      let perfScore = 0;
+      let hasCareerTrack = false;
+      let hasGoodRecentPerf = false;
+      let hasEarlyPerfQual = false;
+      let perfLackReason = "";
+
+      if (player.isPitcher) {
+        const ip = (evalStats.ipOuts || 0) / 3;
+        const g = evalStats.g || 0;
+        const eraVal = parseFloat(calcPitcherRates(evalStats).era);
+        const isReliever = (player.pitcherRole || "SP") !== "SP";
+        hasCareerTrack = isEarlyYears
+          ? (totalIpOuts >= 540 || totalPitchG >= 90)
+          : (totalIpOuts >= 1050 || totalPitchG >= 160);
+
+        if (!isNaN(eraVal) && (ip >= 30 || g >= 20)) {
+          if (eraVal <= 2.10) perfScore += 14;
+          else if (eraVal <= 2.60) perfScore += 9;
+          else if (eraVal <= 3.15) perfScore += 4;
+          else if (eraVal >= 3.90) perfScore -= 8;
+          if ((evalStats.w || 0) >= 12 || (evalStats.sv || 0) >= 25 || (evalStats.hld || 0) >= 25) perfScore += 4;
+
+          hasGoodRecentPerf = isReliever
+            ? (g >= 25 && eraVal <= 3.10)
+            : (ip >= 70 && eraVal <= 3.30);
+          hasEarlyPerfQual = isReliever
+            ? (g >= 35 && eraVal <= 2.30)
+            : (ip >= 100 && eraVal <= 2.60);
+        } else {
+          perfScore -= 10;
+        }
+        if (!hasCareerTrack) perfLackReason = "一軍での通算登板・投球回実績がまだ不足している";
+        else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
+      } else {
+        const pa = (evalStats.ab || 0) + (evalStats.bb || 0) + (evalStats.hbp || 0) + (evalStats.sf || 0);
+        const rates = calcRates(evalStats);
+        const opsVal = parseFloat(rates.ops) || 0;
+        const avgVal = parseFloat(rates.avg) || 0;
+        hasCareerTrack = isEarlyYears
+          ? (totalHits >= 180 && totalBatG >= 180)
+          : (totalHits >= 350 && totalBatG >= 350);
+
+        if (pa >= 120) {
+          if (opsVal >= 0.920) perfScore += 14;
+          else if (opsVal >= 0.850) perfScore += 9;
+          else if (opsVal >= 0.780) perfScore += 4;
+          else if (opsVal < 0.680) perfScore -= 8;
+          if ((evalStats.hr || 0) >= 25 || avgVal >= 0.310) perfScore += 4;
+
+          hasGoodRecentPerf = pa >= 180 && (opsVal >= 0.760 || avgVal >= 0.280 || (evalStats.hr || 0) >= 18);
+          hasEarlyPerfQual = pa >= 220 && (opsVal >= 0.840 || (evalStats.hr || 0) >= 22);
+        } else {
+          perfScore -= 10;
+        }
+        if (!hasCareerTrack) perfLackReason = "一軍での通算安打・試合数実績がまだ不足している";
+        else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
+      }
+
+      const hasEarlyQual = Boolean(player.wbcProven) || (player.totalTitles || 0) >= 1 || (player.japanChampions || 0) >= 1 || hasEarlyPerfQual;
+      const postScore = (player.managerTrust || 50) * 0.35
+        + avgStat * 0.45
+        + perfScore
+        + (hasCareerTrack ? 6 : -8)
+        + (player.totalTitles || 0) * 5
+        + (player.wbcProven ? 10 : 0)
+        + (player.japanChampions || 0) * 4
+        + (tol - 1.0) * 28;
+      const reqThreshold = isEarlyYears ? 74 : 62;
+      const canApproveEarly = !isEarlyYears || (hasCareerTrack && hasEarlyQual && hasGoodRecentPerf && avgStat >= 60);
+      const canApproveNormal = isEarlyYears || (hasCareerTrack && (hasGoodRecentPerf || (player.totalTitles || 0) >= 2));
+
+      if (canApproveEarly && canApproveNormal && postScore >= reqThreshold) {
+        player.postingApproved = true;
+        resTitle = "✨ ポスティング挑戦の確約を獲得！";
+        const under25Warn = player.age < 25
+          ? "\n\n※なお、あなたは25歳未満のためMLBの「25歳ルール（国際ボーナスプール制限）」が適用され、初年度はマイナー契約からのスタートになります。"
+          : "";
+        resMsg = `球団フロント（ポスティング姿勢: ${tol >= 1.15 ? "寛容" : (tol <= 0.85 ? "慎重" : "標準")}）がこれまでの成績と貢献を評価し、「今季終了後のポスティングによるMLB挑戦を容認する」と約束してくれました！${under25Warn}`;
+      } else {
+        resTitle = "❌ ポスティング容認は保留・却下";
+        const reasonDetail = perfLackReason ? `（${perfLackReason}）` : "";
+        resMsg = isEarlyYears
+          ? `「まだプロ${player.proYear}年目。まずは日本で圧倒的な一軍成績やタイトル・WBC実績を残してから話し合おう」と諭され、早期容認は得られませんでした${reasonDetail}。`
+          : `「${tol <= 0.85 ? "球団として簡単には認められない。" : ""}まだ一軍での十分な実績・結果やチームへの貢献が足りない」と引き留めに遭い、容認は得られませんでした${reasonDetail}。`;
+      }
+    }
+
+    await showAlertModal(resTitle, resMsg, "確認する");
+    const logHtml = `<div style="background:#f3e8ff; color:#553c9a; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #7c3aed;"><b>${resTitle}</b><br>${resMsg}</div>`;
+    document.getElementById("gameLog").innerHTML = logHtml + document.getElementById("gameLog").innerHTML;
+    updateUI();
+    saveGameState("pro");
+    return true;
+  } finally {
+    if (!fromReview) isProcessing = false;
+  }
+}
+
+async function runNpbForeignFreeAgentOffseason({ isReleased = false, lastSeasonStats = null, lastTitles = [] } = {}) {
+  const curNpbTeamName = getTeamInfo(player.teamKey).name;
+  const fKeys = getStatKeys(player.isPitcher);
+  const fAvg = fKeys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / fKeys.length;
+  const titleCntF = Array.isArray(lastTitles) ? lastTitles.length : 0;
+  let goodF = false;
+  let greatF = false;
+  if (lastSeasonStats) {
+    if (player.isPitcher) {
+      const eraF = parseFloat(calcPitcherRates(lastSeasonStats).era);
+      const ipF = (lastSeasonStats.ipOuts || 0) / 3;
+      goodF = !isNaN(eraF) && ((ipF >= 80 && eraF <= 3.70) || ((lastSeasonStats.g || 0) >= 35 && eraF <= 3.20));
+      greatF = !isNaN(eraF) && ((ipF >= 120 && eraF <= 2.95) || ((lastSeasonStats.g || 0) >= 45 && eraF <= 2.40));
+    } else {
+      const paF = (lastSeasonStats.ab || 0) + (lastSeasonStats.bb || 0) + (lastSeasonStats.hbp || 0) + (lastSeasonStats.sf || 0);
+      const opsF = parseFloat(calcRates(lastSeasonStats).ops) || 0;
+      goodF = paF >= 260 && opsF >= 0.740;
+      greatF = paF >= 380 && (opsF >= 0.840 || (lastSeasonStats.hr || 0) >= 24);
+    }
+  }
+
+  const mlbPedF = getMlbPedigreeForNpb(player);
+  const ageF = player.age || 26;
+  const ageProbMultF = getForeignAgeOfferProbMult(ageF);
+  const ageSalDiscF = getForeignAgeDiscount(ageF, greatF || titleCntF >= 1);
+  const maxForeignNpbOffers = isReleased
+    ? (mlbPedF.hasMlbPedigree && ageF <= 34 ? 2 : 1)
+    : ((greatF && titleCntF >= 1) || titleCntF >= 2 ? 3 : (goodF || greatF || mlbPedF.hasMlbPedigree ? 2 : 1));
+  const npbInterestScore = isReleased
+    ? (-0.45 + (fAvg - 52) * 0.08 + (mlbPedF.hasMlbPedigree ? 1.1 : 0) + (Math.random() - 0.5) * 0.6)
+    : (-0.15 + (fAvg - 50) * 0.08 + (greatF ? 1.25 : (goodF ? 0.75 : -0.55)) + titleCntF * 0.5 + (mlbPedF.hasMlbPedigree ? 0.9 : 0) + (Math.random() - 0.5) * 0.8);
+  let otherNpbCount = Math.max(0, Math.min(maxForeignNpbOffers, Math.round(npbInterestScore * ageProbMultF)));
+  if (mlbPedF.hasMlbPedigree && ageF <= 34 && otherNpbCount < (isReleased ? 1 : 2)) {
+    otherNpbCount = isReleased ? 1 : 2;
+  }
+  if (ageF >= 37 && !goodF && !greatF && fAvg < 62) {
+    otherNpbCount = 0;
+  }
+
+  const otherNpbKeys = Object.keys(teamsData).filter(k => k !== player.teamKey);
+  for (let i = otherNpbKeys.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [otherNpbKeys[i], otherNpbKeys[j]] = [otherNpbKeys[j], otherNpbKeys[i]];
+  }
+  const mlbPedMinBaseF = (mlbPedF.hasMlbPedigree && ageF <= 34) ? Math.max(8000, Math.min(20000, Math.round((8000 + Math.max(0, mlbPedF.mlbCareerWar) * 2800 + Math.max(0, fAvg - 54) * 500) / 500) * 500)) : 0;
+  const fBaseEval = isReleased
+    ? Math.max(mlbPedMinBaseF, Math.max(1000, Math.min(7000, Math.round((1200 + Math.max(0, fAvg - 48) * 400) / 500) * 500)))
+    : Math.max(mlbPedMinBaseF, Math.max(2200, Math.round((2500 + Math.max(0, fAvg - 48) * 750 + titleCntF * 2500 + (greatF ? 4500 : (goodF ? 1800 : 0))) / 500) * 500));
+
+  const boardTopActions = [];
+  const boardGroups = [];
+  const boardBottomActions = [];
+
+  const stayEstNpb = (!isReleased && typeof calculateNPBContractRenewal === "function" && lastSeasonStats)
+    ? calculateNPBContractRenewal(player, lastSeasonStats, lastTitles || [])
+    : null;
+  const staySalNpb = stayEstNpb ? (stayEstNpb.newSalary || player.salary || 2500) : (player.salary || 2500);
+
+  let step1Status = isReleased ? "RELEASED" : "MARKET_TEST";
+  if (!isReleased) {
+    const stayStep1Choice = await triggerEvent({
+      title: `🤝 【11月・保留者名簿締切前】${curNpbTeamName}との残留交渉`,
+      text: `${curNpbTeamName}から来季の残留契約条件（単年 年俸${formatMoney(staySalNpb)}円）が提示されました。\n※外国人選手契約（11月末・保留者名簿締切前）の交渉です。合意すればそのまま残留確定となりますが、交渉決裂または自由契約申し入れの場合は12月の自由契約市場へ進みます。`,
+      choices: [
+        { label: `✍️ 提示条件（年俸${formatMoney(staySalNpb)}円）でサインして残留する（保留者名簿掲載）`, value: "sign_stay" },
+        { label: "🔥 強気に年俸上乗せ（+10〜20%）を要求する（成功で残留確定／決裂時は保留者名簿外へ）", value: "push_raise" },
+        { label: "🚪 保留者名簿から外して自由契約公示を申し入れる（退団・市場テスト）", value: "request_release" }
+      ]
+    });
+    if (stayStep1Choice === "sign_stay") {
+      player.salary = staySalNpb;
+      player.contractYearsLeft = 0;
+      player.contractAnnualSalary = 0;
+      player.isMultiYearContract = false;
+      player.isIkusei = false;
+      player.ikuseiType = "NONE";
+      recordCareerHighlight(`🤝 保留者名簿締切前に${curNpbTeamName}の提示条件（年俸${formatMoney(staySalNpb)}円）でサインして残留決定。`);
+      return {
+        action: "stay_signed",
+        signed: true,
+        log: `<span style="color: #2b6cb0; font-weight: bold;">🤝 【11月残留交渉妥結】 ${curNpbTeamName}の提示条件（年俸${formatMoney(staySalNpb)}円）でサインし、保留者名簿掲載・残留が確定しました！</span><br>`
+      };
+    }
+    if (stayStep1Choice === "push_raise") {
+      const raiseSuccessProb = (greatF || titleCntF >= 1) ? 0.72 : (goodF ? 0.55 : (fAvg >= 55 ? 0.35 : 0.18));
+      if (Math.random() < raiseSuccessProb) {
+        const raiseMult = 1.10 + Math.random() * 0.10;
+        const raisedSalNpb = Math.max(staySalNpb + 100, Math.round((staySalNpb * raiseMult) / 100) * 100);
+        player.salary = raisedSalNpb;
+        player.contractYearsLeft = 0;
+        player.contractAnnualSalary = 0;
+        player.isMultiYearContract = false;
+        player.isIkusei = false;
+        player.ikuseiType = "NONE";
+        await showAlertModal(
+          "🤝 【残留交渉妥結】年俸上乗せで合意！",
+          `${curNpbTeamName}があなたの強気な要求を受け入れ、上乗せ条件の【年俸${formatMoney(raisedSalNpb)}円】での残留・保留者名簿掲載が確定しました！`,
+          "来季もよろしくお願いします"
+        );
+        recordCareerHighlight(`🤝 ${curNpbTeamName}との残留交渉で年俸上乗せを勝ち取り残留（年俸${formatMoney(raisedSalNpb)}円）。`);
+        return {
+          action: "stay_signed",
+          signed: true,
+          log: `<span style="color: #2b6cb0; font-weight: bold;">🤝 【強気交渉妥結・残留確定】 ${curNpbTeamName}から年俸上乗せ（年俸${formatMoney(raisedSalNpb)}円）を勝ち取り、残留が決定しました！</span><br>`
+        };
+      }
+      await showAlertModal(
+        "💥 【残留交渉決裂】保留者名簿外・自由契約公示へ",
+        `${curNpbTeamName}との年俸上乗せ交渉は合意に至らず決裂しました。\n契約保留者名簿から外れ、12月の自由契約選手として市場へ公示されます。`,
+        "12月の自由契約市場へ"
+      );
+      step1Status = "NEGOTIATION_FAILED";
+    } else {
+      step1Status = "OPTED_OUT";
+    }
+  }
+
+  const npbGroupOffers = otherNpbKeys.slice(0, otherNpbCount).map(tk => {
+    const t = teamsData[tk];
+    const yrs = (!isReleased && (greatF || staySalNpb >= 15000) && ageF <= 33 && Math.random() < 0.6) ? 2 : 1;
+    const minSalF = isReleased ? 1200 : Math.max(2200, Math.round((staySalNpb * 0.90) / 500) * 500);
+    const maxSalF = isReleased
+      ? Math.max(8000, Math.round(((player.salary || 4000) * 0.85) / 500) * 500)
+      : Math.min(60000, Math.max(28000, Math.round((staySalNpb * 1.30) / 500) * 500));
+    // 非戦力外時は現球団の残留見込額を基準に同等〜上乗せ競争（0.95〜1.22倍）で提示し、残留との極端な乖離を防ぐ
+    const rawAnchorF = isReleased
+      ? Math.max(fBaseEval, Math.round((player.salary || 2000) * 0.55))
+      : Math.max(fBaseEval, staySalNpb);
+    const bidMultF = isReleased
+      ? (0.85 + Math.random() * 0.25)
+      : (greatF || titleCntF >= 1 ? (1.02 + Math.random() * 0.20) : (goodF ? (0.96 + Math.random() * 0.18) : (0.92 + Math.random() * 0.14)));
+    const discAppliedF = isReleased ? ageSalDiscF : Math.max(0.88, ageSalDiscF);
+    const sal = Math.max(minSalF, Math.min(maxSalF, Math.round((rawAnchorF * bidMultF * discAppliedF) / 500) * 500));
+    const rr = generateRivalRating(false);
+    const ageRiskNote = ageF >= 35 ? `\n💬「実績は十分だが年齢面のリスクを考慮し、単年・抑えめの条件で提示」` : "";
+    return {
+      salary: sal,
+      label: `🇯🇵 【NPB移籍】 ${t.name}（${t.league === "P" ? "パ" : "セ"} / ${yrs}年 年俸${formatMoney(sal)}円）${ageRiskNote}`,
+      value: { type: "npb_move", teamKey: tk, teamName: t.name, years: yrs, salary: sal, rivalRating: rr }
+    };
+  });
+  if (npbGroupOffers.length > 0) {
+    const topNpbSal = Math.max(...npbGroupOffers.map(o => o.salary || 0));
+    boardGroups.push({
+      id: "NPB_OTHER",
+      summaryLabel: `🇯🇵 NPB他球団オファー（${npbGroupOffers.length}球団｜最高: 年俸${formatMoney(topNpbSal)}円）`,
+      detailTitle: `🇯🇵 NPB他球団オファー一覧（${npbGroupOffers.length}球団）`,
+      detailText: "NPB他球団から届いている獲得オファーを比較できます。",
+      offers: npbGroupOffers
+    });
+  }
+
+  const hcF = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
+  const isKrMilPendingF = hcF === "KR" && player.militaryStatus === "PENDING";
+  const mlbReturnProb = hcF === "US"
+    ? (isReleased ? 0.90 : 0.96)
+    : (isReleased ? (fAvg >= 54 ? 0.35 : 0.15) : (greatF ? 0.60 : 0.30));
+  const hasMlbOptF = !isKrMilPendingF && (hcF === "US" || (isReleased ? fAvg >= 50 : (greatF || fAvg >= 58))) && Math.random() < mlbReturnProb;
+  const baseAsianProb = (hcF === "KR" || hcF === "TW") ? 0.92 : (isReleased ? 0.65 : (goodF ? 0.55 : 0.35));
+  const asianOfferProb = (hcF === "KR" || hcF === "TW") ? baseAsianProb : (baseAsianProb * ageProbMultF);
+  const hasAsianOptF = Math.random() < asianOfferProb;
+
+  let mlbGroupObj = null;
+  if (hasMlbOptF) {
+    const mlbPrev = await startMLBChallenge(
+      "NPB自由契約→MLB",
+      lastSeasonStats,
+      lastTitles,
+      { previewOnly: true, allowStay: false, isReleased: true }
+    );
+    if (mlbPrev && mlbPrev.offerCount > 0 && Array.isArray(mlbPrev.offerChoices) && mlbPrev.offerChoices.length > 0) {
+      const topMlbSal = Math.max(...mlbPrev.offers.map(o => o.annualSalary || 0));
+      const mlbTagF = hcF === "US" ? "母国・MLB復帰" : "MLB挑戦";
+      mlbGroupObj = {
+        id: "MLB",
+        summaryLabel: `🗽 【${mlbTagF}】MLBオファー（${mlbPrev.offers.length}球団｜最高: 年俸${formatMoney(topMlbSal)}円）`,
+        detailTitle: mlbPrev.modalTitle || "🗽 MLB球団オファー一覧",
+        detailText: `${mlbPrev.offerIntro || "MLB球団から獲得オファーが届いています。"}\n条件を確認し、他リーグと比較したい場合は統合ボードへ戻れます。`,
+        offers: mlbPrev.offerChoices.map(c => ({
+          label: c.label,
+          value: { type: "mlb_direct", mlbOffer: c.value }
+        }))
+      };
+    }
+  }
+
+  const needKrHomeDraft = hcF === "KR" && (typeof hasPlayedHomeLeague !== "function" || !hasPlayedHomeLeague(player, "KBO"));
+  const needTwHomeDraft = hcF === "TW" && (typeof hasPlayedHomeLeague !== "function" || !hasPlayedHomeLeague(player, "CPBL"));
+
+  const kboPrevOffer = (!needKrHomeDraft && hasAsianOptF && typeof buildAsianLeagueOfferPreview === "function")
+    ? buildAsianLeagueOfferPreview("KBO")
+    : null;
+  const cpblPrevOffer = (!isKrMilPendingF && !needTwHomeDraft && hasAsianOptF && typeof buildAsianLeagueOfferPreview === "function")
+    ? buildAsianLeagueOfferPreview("CPBL")
+    : null;
+
+  const makeAsianDirectGroup = (prev, isHome) => ({
+    id: prev.targetMode,
+    offers: [{
+      label: `${prev.flag} 【${isHome ? "母国復帰" : "海外移籍"}】 ${prev.targetMode}・${prev.teamName}（${prev.shortSlot} / 単年 年俸${formatMoney(prev.salary)}円）`,
+      value: { type: prev.targetMode, prebuiltOffer: prev }
+    }]
+  });
+
+  // ② 母国復帰を先に配置し、③ 他プロリーグ（MLB → KBO → CPBL）の順に並べる
+  if (hcF === "US" && mlbGroupObj) boardGroups.push(mlbGroupObj);
+  else if (hcF === "KR") {
+    if (needKrHomeDraft) {
+      boardGroups.push({
+        id: "KBO_HOME_DRAFT",
+        offers: [{
+          label: "🇰🇷 【母国復帰】 KBO新人ドラフトにエントリーする（韓国ローカル枠）",
+          value: { type: "home_asian_draft" }
+        }]
+      });
+    } else if (kboPrevOffer) {
+      boardGroups.push(makeAsianDirectGroup(kboPrevOffer, true));
+    }
+  } else if (hcF === "TW") {
+    if (needTwHomeDraft) {
+      boardGroups.push({
+        id: "CPBL_HOME_DRAFT",
+        offers: [{
+          label: "🇹🇼 【母国復帰】 CPBL季中選秀會（7月ドラフト）にエントリーする（台湾ローカル枠）",
+          value: { type: "home_asian_draft" }
+        }]
+      });
+    } else if (cpblPrevOffer) {
+      boardGroups.push(makeAsianDirectGroup(cpblPrevOffer, true));
+    }
+  }
+
+  if (hcF !== "US" && mlbGroupObj) boardGroups.push(mlbGroupObj);
+  if (hcF !== "KR" && kboPrevOffer) boardGroups.push(makeAsianDirectGroup(kboPrevOffer, false));
+  if (hcF !== "TW" && cpblPrevOffer) boardGroups.push(makeAsianDirectGroup(cpblPrevOffer, false));
+
+  if (isReleased) {
+    boardBottomActions.push(...getSecondCareerModalChoices(player).choices);
+  } else {
+    boardBottomActions.push({ label: "⚾ このまま現役を引退する", value: { type: "retire" } });
+  }
+
+  const modalTitle = isReleased
+    ? "📋 【統合オファーボード】NPB外国人・戦力外／自由契約"
+    : "📋 【12月・自由契約公示】保留者名簿外・統合オファーボード";
+  const modalText = isReleased
+    ? `${curNpbTeamName}から来季の契約を結ばない旨（戦力外通告・自由契約公示）が伝えられました。\n\n届いている国内外のオファーを一括比較し、進路を選択してください（複数球団あるリーグは詳細確認後にボードへ戻れます）。`
+    : (step1Status === "NEGOTIATION_FAILED"
+      ? `${curNpbTeamName}との残留交渉が決裂して契約保留者名簿から外れ、12月の自由契約選手として公示されました。\n\nNPB他球団・MLB・KBO・CPBLから届いているオファーを一括比較し、新天地または引退を選択してください。`
+      : `${curNpbTeamName}の契約保留者名簿から外れ、12月の自由契約選手として市場テストを行います。\n\nNPB他球団・MLB・KBO・CPBLから届いているオファーを一括比較し、新天地または引退を選択してください。`);
+
+  const pickedForeignFa = await openUnifiedOfferBoard({
+    title: modalTitle,
+    text: modalText,
+    directActionsTop: boardTopActions,
+    groups: boardGroups,
+    directActionsBottom: boardBottomActions
+  });
+
+  if (typeof pickedForeignFa === "string" && pickedForeignFa.startsWith("SEC_CAREER:")) {
+    const scFor = applySecondCareerSelection(player, pickedForeignFa, "NPB外国人戦力外");
+    player.isRetired = true;
+    return { action: "retired", retired: true, secondCareerChosen: true, log: `<span style="color:#c53030; font-weight:bold;">🚪 ${curNpbTeamName}から戦力外通告を受け、現役引退・${scFor}への転身を決断しました。</span><br>` };
+  }
+
+  if (pickedForeignFa && pickedForeignFa.type === "mlb_direct" && pickedForeignFa.mlbOffer) {
+    const resM = await startMLBChallenge(
+      "NPB自由契約→MLB",
+      lastSeasonStats,
+      lastTitles,
+      { prebuiltChosen: pickedForeignFa.mlbOffer, allowStay: false, isReleased: true }
+    );
+    if (resM && resM.moved) {
+      return { action: "moved", log: resM.log };
+    }
+    player.isRetired = true;
+    return { action: "retired", log: `<span style="color: #744210; font-weight: bold;">🎤 自由契約公示後、MLB契約不成立により現役引退となりました。</span><br>` };
+  }
+
+  if (!pickedForeignFa || pickedForeignFa.type === "retire") {
+    player.isRetired = true;
+    const retireMsg = isReleased
+      ? "🎤 戦力外通告（自由契約公示）を受け、現役引退を決断しました。"
+      : "🎤 NPB契約満了（自由契約）を機に現役引退を決断しました。";
+    return { action: "retired", log: `<span style="color: #744210; font-weight: bold;">${retireMsg}</span><br>` };
+  }
+  if (pickedForeignFa.type === "stay") {
+    return { action: "stay", log: "" };
+  }
+  if (pickedForeignFa.type === "npb_move") {
+    player.teamKey = pickedForeignFa.teamKey;
+    player.salary = pickedForeignFa.salary;
+    player.contractYearsLeft = pickedForeignFa.years > 1 ? pickedForeignFa.years : 0;
+    player.contractAnnualSalary = pickedForeignFa.years > 1 ? pickedForeignFa.salary : 0;
+    player.isMultiYearContract = pickedForeignFa.years >= 2;
+    player.isIkusei = false;
+    player.ikuseiType = "NONE";
+    player.rivalRating = pickedForeignFa.rivalRating;
+    player.managerTrust = 54;
+    recordPlayerTeamMove(false, true);
+    const reasonTag = isReleased ? "戦力外・自由契約" : "保留者名簿外（自由契約）";
+    recordCareerHighlight(`🇯🇵 ${reasonTag}を経て${curNpbTeamName}から${pickedForeignFa.teamName}へ移籍（${pickedForeignFa.years}年 年俸${formatMoney(pickedForeignFa.salary)}円）。`);
+    return {
+      action: "moved",
+      log: `<span style="color: #2b6cb0; font-weight: bold;">🇯🇵 【外国人自由契約移籍】 ${reasonTag}を経て${curNpbTeamName}から${pickedForeignFa.teamName}へ移籍決定！（${pickedForeignFa.years}年 年俸${formatMoney(pickedForeignFa.salary)}円）</span><br>`
+    };
+  }
+  if (pickedForeignFa && pickedForeignFa.type === "home_asian_draft") {
+    const homeDraftLog = await returnToHomeAsianLeagueFromMLB(Boolean(isReleased));
+    return { action: player.isRetired ? "retired" : "moved", retired: Boolean(player.isRetired), log: homeDraftLog };
+  }
+  if (pickedForeignFa.type === "KBO" || pickedForeignFa.type === "CPBL") {
+    const aRes = await enterAsianLeagueMode(pickedForeignFa.type, pickedForeignFa.prebuiltOffer || null);
+    if (aRes && aRes.retired) {
+      return { action: "retired", retired: true, log: aRes.log || "" };
+    }
+    if (aRes && !aRes.alreadyApplied) {
+      applyCrossLeagueTransition(aRes.leagueMode, {
+        teamKey: aRes.newTeam,
+        salary: aRes.salary,
+        years: 1,
+        contractYearsLeft: 0,
+        isIkusei: Boolean(aRes.isIkuseiContract),
+        kboSlotType: aRes.kboSlotType,
+        defaultKboForeignSlot: "FOREIGN",
+        managerTrust: 55,
+        resetRivalRating: true,
+        resetTeamMoveCounts: true
+      });
+    }
+    const aNm = getTeamInfo(player.teamKey).name;
+    const aFg = player.leagueMode === "KBO" ? "🇰🇷" : "🇹🇼";
+    recordCareerHighlight(`${aFg} NPB自由契約を経て${player.leagueMode}（${aNm}）へ移籍。`);
+    return {
+      action: "moved",
+      log: aRes.log || `<span style="color: #0f766e; font-weight: bold;">${aFg} 【${player.leagueMode}移籍】 ${aNm}と契約しました！（年俸${formatMoney(player.salary)}円）</span><br>`
+    };
+  }
+  if (isReleased) {
+    player.isRetired = true;
+    return { action: "retired", log: `<span style="color: #744210; font-weight: bold;">🎤 戦力外通告を受け、現役引退となりました。</span><br>` };
+  }
+  return { action: "stay", log: "" };
+}
+
+/**
+ * KBO / CPBL の本格リーグモードへの入団・移籍データを作成する。
+ */
+async function enterAsianLeagueMode(routeType, prebuiltOffer = null) {
+  const offer = prebuiltOffer || buildAsianLeagueOfferPreview(routeType);
+  if (!offer) {
+    const fallbackLog = await returnToHomeAsianLeagueFromMLB(false);
+    return {
+      retired: Boolean(player && player.isRetired),
+      alreadyApplied: true,
+      leagueMode: player ? player.leagueMode : routeType,
+      kboSlotType: player ? player.kboSlotType : null,
+      newTeam: player ? player.teamKey : null,
+      salary: player ? player.salary : 0,
+      isIkuseiContract: Boolean(player && player.isIkusei),
+      log: fallbackLog
+    };
+  }
+  const { targetMode, pickedKey, teamName, kboSlotType, isIkuseiContract, salary: offeredSal, flag, leagueDesc, slotDesc } = offer;
+
+  await showAlertModal(
+    `${flag} 【${targetMode}入団決定！】 ${teamName}`,
+    `${leagueDesc}の【${teamName}】との契約が成立しました！\n\n【契約条件】 ${slotDesc}\n【年俸】 ${formatMoney(offeredSal)}円（単年契約）\n来季からは${targetMode}のレギュラーシーズンを1試合ずつ戦い、タイトル獲得やステップアップを目指します！`,
+    `${targetMode}の舞台へ挑む！`
+  );
+  return {
+    retired: false,
+    leagueMode: targetMode,
+    kboSlotType,
+    newTeam: pickedKey,
+    salary: offeredSal,
+    isIkuseiContract
+  };
+}
+
+(function patchClearForeignStatePreserveMlbOptions() {
+  if (typeof clearForeignLeagueTransientState === "function" && !clearForeignLeagueTransientState._optsPatched) {
+    const _origClear = clearForeignLeagueTransientState;
+    clearForeignLeagueTransientState = function(targetMode) {
+      if (player && player.leagueMode === "MLB") {
+        const curOpts = typeof player.mlbOptionsRemaining === "number"
+          ? player.mlbOptionsRemaining
+          : (typeof player.mlbOptionsLeft === "number" ? player.mlbOptionsLeft : null);
+        if (typeof curOpts === "number") {
+          player._savedMlbOptionsRemaining = curOpts;
+        }
+      }
+      _origClear(targetMode);
+      if (player && targetMode === "MLB" && typeof player._savedMlbOptionsRemaining === "number") {
+        player.mlbOptionsRemaining = player._savedMlbOptionsRemaining;
+        player.mlbOptionsLeft = player._savedMlbOptionsRemaining;
+      }
+    };
+    clearForeignLeagueTransientState._optsPatched = true;
+  }
+})();
+
+function applyAsianImportContract(offer, opts = {}) {
+  applyCrossLeagueTransition(offer.league, {
+    teamKey: offer.teamKey,
+    salary: offer.salary,
+    years: offer.years || 1,
+    contractYearsLeft: offer.years || 1,
+    isIkusei: Boolean(offer.isIkusei),
+    kboSlotType: offer.kboSlotType,
+    defaultKboForeignSlot: "FOREIGN",
+    managerTrust: offer.isIkusei ? 42 : 62,
+    fanSupport: 58,
+    resetRivalRating: false,
+    resetTeamMoveCounts: offer.league === "NPB",
+    midSeasonReason: opts.midSeasonReason
+  });
+  const flag = offer.league === "NPB" ? "🇯🇵" : (offer.league === "KBO" ? "🇰🇷" : "🇹🇼");
+  const contractTag = offer.isIkusei ? "育成契約" : "助っ人外国人";
+  recordCareerHighlight(`${flag} ${contractTag}として${offer.league}・${offer.name}へ入団（年俸${formatMoney(offer.salary)}円）。`);
+  return `<span style="color: #2f855a; font-size: 14px; font-weight: bold;">${flag} 【${offer.league}${offer.isIkusei ? "育成" : "助っ人"}入団】 ${offer.name}と契約合意！（${offer.years || 1}年 年俸${formatMoney(offer.salary)}円）</span><br>`;
+}
+
+async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles = [], options = {}) {
+  if (player && player.cuGovDispatch && !player.cuDefected) {
+    if (options.previewOnly) {
+      return { previewOnly: true, offerCount: 0, offers: [], choices: [], offerChoices: [] };
+    }
+    await showAlertModal(
+      "🇨🇺 キューバ野球連盟・公式派遣中の移籍制限",
+      "現在キューバ野球連盟の公式派遣契約でプレー中のため、オフのMLB移籍（ポスティング・FA移籍）はロックされています。\n（※亡命ルートでの再スタート時のみMLB移籍が可能になります）",
+      "確認"
+    );
+    return { moved: false, noOffers: true, log: "" };
+  }
+  const s = player.stats;
+  const keys = getStatKeys(player.isPitcher);
+  const avgAbility = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+  const hasRecentTitles = Array.isArray(lastTitles) && lastTitles.length > 0;
+  let chosen = options.prebuiltChosen || null;
+  const hasQoPenalty = Boolean(player.declinedMlbQOThisOffseason || player._declinedQOThisOffseason);
+
+  if (!chosen) {
+  let offerCount = avgAbility >= 70 ? 5 : (avgAbility >= 64 ? 3 : (player.fanSupport >= 75 ? 3 : 2));
+  let perfBonus = 0;
+
+  if (lastSeasonStats) {
+    if (player.isPitcher) {
+      const pr = calcPitcherRates(lastSeasonStats);
+      const eraNum = parseFloat(pr.era);
+      if (!isNaN(eraNum)) {
+        if (eraNum <= 2.20 || (eraNum <= 2.75 && hasRecentTitles)) offerCount = Math.min(5, offerCount + 1);
+        else if (eraNum > 3.60 && !hasRecentTitles && avgAbility < 68) offerCount = Math.max(1, offerCount - 1);
+        perfBonus = Math.max(-5000, Math.round((3.20 - eraNum) * 7000));
+      }
+    } else {
+      const lastOps = parseFloat(calcRates(lastSeasonStats).ops) || 0;
+      if (lastOps >= 0.900 || (lastOps >= 0.820 && hasRecentTitles)) offerCount = Math.min(5, offerCount + 1);
+      else if (lastOps < 0.780 && !hasRecentTitles && avgAbility < 68) offerCount = Math.max(1, offerCount - 1);
+      perfBonus = Math.max(-5000, Math.round((lastOps - 0.780) * 80000));
+    }
+  }
+
+  if (player.wbcProven && routeLabel !== "MLB FA") {
+    offerCount = Math.min(5, offerCount + 1);
+  }
+
+  // 海外からのMLB挑戦（ポスティング・海外FA・旅外）はMLB注目（低/中/高/特）でオファー有無・数を厳密制御
+  // ※米国出身外国人選手は母国復帰ルートとして注目「低」でもマイナー招待（3A/2A）オファーを提示する
+  const isOverseasChallengeRoute = player.leagueMode !== "MLB" && routeLabel !== "MLB マイナーFA" && routeLabel !== "MLB FA";
+  const isUsHomeChallenge = typeof normalizeHomeCountry === "function" && normalizeHomeCountry(player) === "US";
+  if (isOverseasChallengeRoute) {
+    const mlbAtt = getMlbAttentionProfile(player);
+    if (mlbAtt.tier === "低") {
+      if (isUsHomeChallenge) {
+        offerCount = Math.max(1, Math.min(2, offerCount || 1));
+      } else {
+        if (options.previewOnly) {
+          return { previewOnly: true, offerCount: 0, offers: [], choices: [], offerChoices: [] };
+        }
+        await showAlertModal(
+          "📭 MLB移籍市場：獲得オファーなし",
+          `MLBスカウトの評価（MLB注目：低）が十分ではなく、メジャー球団からの獲得オファーは1件も届きませんでした…。`,
+          "次へ"
+        );
+        return { moved: false, noOffers: true, log: "" };
+      }
+    } else if (mlbAtt.tier === "中") {
+      offerCount = Math.min(3, Math.max(isUsHomeChallenge ? 2 : 1, offerCount - (isUsHomeChallenge ? 0 : 1)));
+    } else if (mlbAtt.tier === "高") {
+      offerCount = Math.min(4, Math.max(2, offerCount));
+    } else {
+      offerCount = Math.max(3, offerCount);
+    }
+  }
+
+  // MLB FA時は年齢・能力衰え・3A停滞によってオファー0球団になるパターンを導入
+  if (routeLabel === "MLB FA" || routeLabel === "MLB マイナーFA") {
+    let mlbMarket = (avgAbility - 46) / 6;
+    if (player.age >= 40) mlbMarket -= 2.2;
+    else if (player.age >= 37) mlbMarket -= 1.2;
+    if (player.mlbRosterStatus === "MINORS") mlbMarket -= 1.0;
+    if (hasRecentTitles) mlbMarket += 1.2;
+    if (perfBonus >= 6000) mlbMarket += 0.8;
+    else if (perfBonus <= -3000) mlbMarket -= 0.8;
+    mlbMarket += (Math.random() * 2 - 1) * 0.9;
+    offerCount = Math.max(0, Math.min(offerCount, Math.round(mlbMarket)));
+    if (avgAbility < 45 || (player.age >= 41 && avgAbility < 54)) {
+      offerCount = Math.random() < 0.80 ? 0 : Math.min(1, offerCount);
+    }
+    if (routeLabel === "MLB マイナーFA" && player.mlbRosterStatus === "MINORS") {
+      const mLvlNow = getMlbMinorLevel(player);
+      const minorEvalMfa = typeof evaluateRecentMinorPerfAndPedigree === "function"
+        ? evaluateRecentMinorPerfAndPedigree(player)
+        : { minorRank: "AVERAGE" };
+      const minorPerfMult = minorEvalMfa.minorRank === "POOR"
+        ? 0.20
+        : (minorEvalMfa.minorRank === "AVERAGE" ? 0.60 : (minorEvalMfa.minorRank === "GOOD" ? 1.00 : 1.15));
+      const curAgeMfa = player.age || 25;
+      const minorAgeMult = curAgeMfa >= 35 ? 0.25 : (curAgeMfa >= 32 ? 0.65 : 1.00);
+      const minorCombinedMult = minorPerfMult * minorAgeMult;
+
+      if (offerCount > 0 && (minorEvalMfa.minorRank === "POOR" || curAgeMfa >= 35)) {
+        if (Math.random() >= minorCombinedMult) {
+          offerCount = 0;
+        } else if (minorEvalMfa.minorRank === "POOR") {
+          offerCount = Math.min(offerCount, 1);
+        }
+      }
+
+      let levelBaseProb = 0;
+      if (mLvlNow === "3A") {
+        levelBaseProb = curAgeMfa <= 34 ? 0.72 : 0.30;
+      } else if (mLvlNow === "2A") {
+        levelBaseProb = curAgeMfa <= 32 ? 0.58 : 0.20;
+      } else if ((curAgeMfa <= 26 && avgAbility >= 35) || (curAgeMfa <= 29 && avgAbility >= 42)) {
+        levelBaseProb = 0.45;
+      }
+      if (levelBaseProb > 0 && Math.random() < levelBaseProb * minorCombinedMult) {
+        offerCount = Math.max(offerCount, Math.random() < 0.40 ? 2 : 1);
+      }
+    }
+    if (hasQoPenalty && offerCount > 0) {
+      const projWarQoP = getProjectedNextWAR(player, "MLB", lastSeasonStats, lastTitles || []);
+      const qoOfferMult = projWarQoP >= 4.5 ? 1.00 : (projWarQoP >= 3.0 ? 0.85 : 0.65);
+      offerCount = Math.max(0, Math.round(offerCount * qoOfferMult));
+    }
+  }
+
+  if (offerCount === 0) {
+    if (options.previewOnly) {
+      return { previewOnly: true, offerCount: 0, offers: [], choices: [], offerChoices: [] };
+    }
+    if (routeLabel === "MLB FA") {
+      const mlbSampleCamp = getMlbSampleAndPriorWar(player, lastSeasonStats);
+      const curAgeCamp = player.age || 25;
+      const canGetCampOffer = (curAgeCamp <= 35 && avgAbility >= 48)
+        || (Boolean(mlbSampleCamp.isFormerMlbMainstay) && curAgeCamp <= 38);
+      const campOfferProb = mlbSampleCamp.isFormerMlbMainstay
+        ? (curAgeCamp <= 34 ? 0.75 : 0.55)
+        : Math.max(0.35, Math.min(0.70, 0.35 + Math.max(0, avgAbility - 48) * 0.025));
+      if (canGetCampOffer && Math.random() < campOfferProb) {
+        const isMinimalNoPedigree = mlbSampleCamp.isZeroOrMinimalCurMlb && !mlbSampleCamp.isFormerMlbMainstay;
+        const projWarLeft = getProjectedNextWAR(player, "MLB", lastSeasonStats, lastTitles || []);
+        const isSplitCamp = isMinimalNoPedigree || projWarLeft < 1.0;
+        const discAav = isMinimalNoPedigree
+          ? Math.max(13000, Math.min(24000, Math.round((14000 + Math.max(0, avgAbility - 54) * 900) / 500) * 500))
+          : Math.max(12000, Math.round((Math.max(1.0, projWarLeft) * 125000 * (0.55 + Math.random() * 0.15)) / 1000) * 1000);
+        const campMinorSal = isMinimalNoPedigree ? 2400 : (isSplitCamp ? 2400 : discAav);
+        const campKeys = Object.keys(mlbTeamsData);
+        const campTeamKey = campKeys[Math.floor(Math.random() * campKeys.length)];
+        const campTeamName = mlbTeamsData[campTeamKey].name;
+        const campPick = await triggerEvent({
+          title: "⛺ 【2月キャンプ直前】ディスカウント再起オファー",
+          text: `初動のMLB FA市場では条件合意に至らず、2月のキャンプイン直前となりました。\n${campTeamName}から${isSplitCamp ? "スプリット単年" : "30〜45%ディスカウントの単年"}オファーが届いています。`,
+          choices: [
+            { label: `✍️ ${campTeamName}と契約（${isSplitCamp ? `スプリット単年：昇格時${formatMoney(discAav)}円 / マイナー${formatMoney(campMinorSal)}円` : `単年 年俸${formatMoney(discAav)}円`}）`, value: "sign" },
+            { label: "🌏 アジア復帰・独立リーグ・引退を検討する", value: "leave" }
+          ]
+        });
+        if (campPick === "sign") {
+          player.declinedMlbQOThisOffseason = false;
+          player._declinedQOThisOffseason = false;
+          player.teamKey = campTeamKey;
+          player.mlbContractType = isSplitCamp ? "SPLIT_CONTRACT" : "MAJOR_GUARANTEED";
+          player.mlbRosterStatus = isSplitCamp ? "MINORS" : "MAJOR";
+          player.mlbHasReached40Man = !isSplitCamp;
+          player.mlbMinorLevel = "3A";
+          player.mlbMajorSalary = discAav;
+          player.mlbMinorSalary = campMinorSal;
+          player.salary = campMinorSal;
+          player.contractYearsLeft = 1;
+          player.contractAnnualSalary = discAav;
+          player.isMultiYearContract = false;
+          recordPlayerTeamMove(false, true);
+          return { moved: true, log: `<span style="color:#2b6cb0; font-weight:bold;">⛺ 【2月キャンプ直前契約】 ${campTeamName}と${isSplitCamp ? "スプリット単年契約" : "ディスカウント単年契約"}（${formatMoney(player.salary)}円）を結びました！</span><br>` };
+        }
+      } else {
+        await showAlertModal(
+          "📭 MLB FA：獲得オファーなし",
+          "メジャー他球団のFA市場および2月キャンプ招待枠にも打診しましたが、獲得オファーは1件も届きませんでした…。",
+          "次へ"
+        );
+      }
+    } else {
+      await showAlertModal(
+        "📭 MLB FA：獲得オファーなし",
+        "メジャー他球団のFA市場に打診しましたが、獲得オファーは1件も届きませんでした…。",
+        "次へ"
+      );
+    }
+    player.declinedMlbQOThisOffseason = false;
+    player._declinedQOThisOffseason = false;
+    return { moved: false, noOffers: true, log: "" };
+  }
+
+  const candidates = Object.keys(mlbTeamsData).filter(k => k !== player.teamKey);
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+
+  const offers = candidates.slice(0, offerCount).map(teamKey => {
+    const t = mlbTeamsData[teamKey];
+    const tmProfOff = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(teamKey, player) : { phase: "BALANCED", marketTier: "MID", phaseShort: "PO争い", marketLabel: "中堅" };
+    const marketOfferMult = tmProfOff.marketTier === "BIG" ? 1.08 : (tmProfOff.marketTier === "SMALL" ? 0.88 : 1.00);
+    const hrLabel = t.pfHR >= 1.2 ? "本塁打○" : (t.pfHR <= 0.85 ? "本塁打△" : "標準");
+    const rivalRating = generateRivalRating(true);
+    const terms = buildMlbOfferTerms(lastSeasonStats, lastTitles, marketOfferMult, routeLabel);
+    const offLvl = terms.offeredMinorLevel || "3A";
+    let promoHint = "";
+    if (terms.startStatus === "MINORS") {
+      const nextStep = offLvl === "R" ? "1A" : (offLvl === "1A" ? "2A" : (offLvl === "2A" ? "3A" : "メジャー"));
+      const gapScore = (offLvl === "3A" ? 60 : (offLvl === "2A" ? 55 : (offLvl === "1A" ? 50 : 45))) - avgAbility + Math.max(0, (rivalRating - 66) * 0.4);
+      const distLbl = gapScore <= 0 ? "近い(今季中昇格圏)" : (gapScore <= 6 ? "標準(好成績で昇格)" : "遠い(実戦積み上げ要)");
+      promoHint = ` / ${nextStep}昇格目安:${distLbl}`;
+    }
+
+    const valLblMlb = getOfferValuationLabel(terms.annualSalary, player.salary || 0, "MLB");
+    return {
+      teamKey,
+      years: terms.years,
+      annualSalary: terms.annualSalary,
+      majorSalary: terms.majorSalary,
+      minorSalary: terms.minorSalary,
+      hasOptOut: terms.hasOptOut,
+      optOutYear: terms.optOutYear,
+      hasNTC: terms.hasNTC,
+      signingBonus: terms.signingBonus || 0,
+      isUnder25Posting: Boolean(terms.isUnder25Posting),
+      rivalRating,
+      contractType: terms.contractType,
+      startStatus: terms.startStatus,
+      offeredMinorLevel: offLvl,
+      label: `🇺🇸 ${t.name} [${tmProfOff.phaseShort}・${tmProfOff.marketLabel}] ${terms.contractBadge}（${hrLabel} / ${getRivalLabel(rivalRating, true)}${promoHint}）｜ ${terms.salDisp}｜ ${valLblMlb}`
+    };
+  });
+
+  // FA・ポスティング時は獲得オファー全球団（上限なし）、放出・戦力外時は最大4件に整理
+  const isFaOrPostingNoCap = options.allowStay !== false && !options.isReleased && !(routeLabel && /ノンテンダー|リリース|DFA|戦力外|自由契約/.test(routeLabel));
+  const choices = buildOffseasonTransferChoices(
+    { isReleaseOrCut: !isFaOrPostingNoCap, maxOffers: 4 },
+    offers
+  );
+  // 超大型FA契約時の「後払い契約（Deferred Money）」オプション（強豪球団向け）
+  const megaOffer = offers.find(o => o.contractType === "MAJOR_GUARANTEED" && (o.years || 1) >= 4 && (o.annualSalary || 0) >= 120000 && ((mlbTeamsData[o.teamKey]?.teamStrength || 4) >= 4));
+  if (megaOffer) {
+    const megaTeamName = mlbTeamsData[megaOffer.teamKey].name;
+    const defRate = 0.30;
+    const immSal = Math.round((megaOffer.annualSalary * (1 - defRate)) / 100) * 100;
+    const defPerYr = megaOffer.annualSalary - immSal;
+    const bonusYears = Math.min(13, megaOffer.years + 1);
+    const defOffer = {
+      ...megaOffer,
+      years: bonusYears,
+      annualSalary: immSal,
+      majorSalary: immSal,
+      isDeferredContract: true,
+      deferredAnnual: defPerYr,
+      deferredTotal: defPerYr * bonusYears
+    };
+    choices.push({
+      label: `💎 【後払い契約】 ${megaTeamName} ${bonusYears}年（即時年俸${formatMoney(immSal)}円＋後払い総額${formatMoney(defOffer.deferredTotal)}円）`,
+      value: defOffer
+    });
+  }
+  const allowStay = options.allowStay !== false
+    && !options.isReleased
+    && !(routeLabel && /ノンテンダー|リリース|DFA|戦力外|自由契約/.test(routeLabel));
+  if (!allowStay) {
+    choices.push({ label: "📭 オファーを見送る（自由契約のまま他リーグ・引退へ進む）", value: null });
+  } else if (routeLabel && routeLabel.includes("マイナーFA")) {
+    choices.push({ label: `🤝 オファーを見送り、現球団傘下（${getMlbMinorLevel(player)}）との再契約交渉へ戻る`, value: null });
+  } else {
+    const stayPreviewText = options.stayPreviewLabel
+      ? options.stayPreviewLabel
+      : (player.leagueMode === "MLB"
+        ? buildMlbOfferTerms(lastSeasonStats, lastTitles, 1.0, "MLB残留").salDisp
+        : buildNpbStayOffer(lastSeasonStats, lastTitles).label);
+    choices.push({ label: `🤝 オファーを見送り現在の球団に残る（${stayPreviewText}）`, value: null });
+  }
+
+  const hasGuaranteed = offers.some(o => o.contractType === "MAJOR_GUARANTEED");
+  const qoNote = hasQoPenalty ? "\n（※QO拒否に伴うドラフト指名権喪失ペナルティにより、中堅・資金難球団が手を引いてオファー数が絞られています）" : "";
+  const mlbCtxOffer = typeof getOfferWordingContext === "function" ? getOfferWordingContext(player, "MLB") : null;
+  const originDescMlb = mlbCtxOffer
+    ? (mlbCtxOffer.isHomeTarget
+      ? "母国アメリカでのキャリアが評価され、"
+      : `${mlbCtxOffer.originLg}での実績が評価され、`)
+    : "";
+  const offerIntro = (hasGuaranteed
+    ? `${originDescMlb}メジャー球団から大型オファーが届きました！`
+    : (mlbCtxOffer ? mlbCtxOffer.offerArriveText : "MLB球団から獲得オファーが届きました！")) + qoNote;
+
+  const posTagMlb = getOffseasonPositionTag(`${routeLabel || "海外挑戦"}により移籍交渉可能`);
+  if (options.previewOnly) {
+    const previewOfferChoices = choices.filter(c => c && c.value);
+    return {
+      previewOnly: true,
+      offerCount: offers.length,
+      offers,
+      choices: previewOfferChoices,
+      offerChoices: previewOfferChoices,
+      hasQoPenalty,
+      offerIntro,
+      modalTitle: `🗽 ${routeLabel}：${mlbCtxOffer && mlbCtxOffer.isHomeTarget ? "MLB FA・移籍オファー" : "MLB球団オファー"}（${offers.length}球団）`
+    };
+  }
+  chosen = await triggerEvent({
+    title: `🗽 ${routeLabel}：${mlbCtxOffer && mlbCtxOffer.isHomeTarget ? "MLB FA・移籍オファー" : "MLB球団オファー"}（${offers.length}球団）`,
+    text: `${posTagMlb}\n${offerIntro}\n来季からプレーする球団を選択してください（MLBは162試合制です）。`,
+    choices
+  });
+  } // end if (!chosen)
+
+  if (!chosen) {
+    return { moved: false, log: "" };
+  }
+
+  const prevLeagueBeforeMlb = player.leagueMode;
+  if (prevLeagueBeforeMlb !== "MLB") {
+    if (prevLeagueBeforeMlb === "NPB") {
+      player.npbLastTeamKey = player.teamKey;
+      player.savedNpbFaState = (routeLabel && routeLabel.includes("ポスティング"))
+        ? {
+          faTotalDays: player.faTotalDays || 0,
+          overseasFaDays: player.overseasFaDays || 0,
+          faRequirementDays: player.faRequirementDays || 1015
+        }
+        : null;
+    }
+    if (prevLeagueBeforeMlb === "KBO" && ((routeLabel && routeLabel.includes("ポスティング")) || (typeof isForeignPlayerInLeague === "function" && !isForeignPlayerInLeague(player, "KBO")))) {
+      player.kboPostedFromTeamKey = player.teamKey;
+      player.wasKboPostedToMlb = true;
+    }
+    if (prevLeagueBeforeMlb === "CPBL") {
+      player.cpblOriginTeam = player.teamKey;
+      player.cpblLeftYear = player.calendarYear;
+    }
+    if (typeof player.mlbServiceDays !== "number") player.mlbServiceDays = 0;
+    player.mlbSeasonServiceDays = 0;
+  }
+  const oldTeamName = getTeamInfo(player.teamKey).name;
+  const newTeamName = mlbTeamsData[chosen.teamKey].name;
+
+  const prevCareerMlbOpts = (prevLeagueBeforeMlb === "MLB" || player.hasPlayedMLB)
+    ? (typeof player.mlbOptionsRemaining === "number"
+      ? player.mlbOptionsRemaining
+      : (typeof player.mlbOptionsLeft === "number"
+        ? player.mlbOptionsLeft
+        : (typeof player._savedMlbOptionsRemaining === "number" ? player._savedMlbOptionsRemaining : null)))
+    : (typeof player._savedMlbOptionsRemaining === "number" ? player._savedMlbOptionsRemaining : null);
+  clearForeignLeagueTransientState("MLB");
+  player.leagueMode = "MLB";
+  player.hasPlayedMLB = true;
+  player.mlbRosterStatus = chosen.startStatus || "MAJOR";
+  if (player.mlbRosterStatus === "MINORS") {
+    player.mlbMinorLevel = chosen.offeredMinorLevel || "3A";
+  }
+  player.isIkusei = false;
+  player.ikuseiType = "NONE";
+  if (player.draftRank === "IKUSEI") player.draftRank = null;
+  if (!player.uniformNumber || player.uniformNumber >= 100) {
+    player.uniformNumber = Math.floor(Math.random() * 69) + 1;
+  }
+  player.mlbContractType = chosen.contractType || "MAJOR_GUARANTEED";
+  if (!player.mlbYearsCount || player.mlbYearsCount < 1) player.mlbYearsCount = 1;
+  player.mlbIsVeteranFA = resolveMlbVeteranFaStatus(player, {
+    fromLeague: prevLeagueBeforeMlb,
+    isUnder25Posting: Boolean(chosen.isUnder25Posting),
+    contractType: player.mlbContractType
+  });
+  player.mlbOptOutAfterYear1 = Boolean(chosen.hasOptOut && (chosen.optOutYear || 2) <= 1);
+  player.mlbHasMinorOptOut = player.mlbContractType === "MINOR_INVITE" && !player.mlbIsLowStudyRoute;
+  player.mlbMajorSalary = chosen.majorSalary || chosen.annualSalary;
+  player.mlbMinorSalary = chosen.minorSalary || chosen.annualSalary;
+  if (chosen.isDeferredContract && (chosen.deferredTotal || 0) > 0) {
+    player.deferredMoneyTotal = (player.deferredMoneyTotal || 0) + chosen.deferredTotal;
+    player.funds = getFunds() + Math.round(chosen.deferredTotal * 0.15); // 契約時前渡＆将来受取枠
+    recordCareerHighlight(`💎 ${newTeamName}と後払い契約（Deferred Money：後払い総額${formatMoney(chosen.deferredTotal)}円）を締結し、豪華補強に貢献。`);
+  }
+  player.mlbMajorGamesThisYear = 0;
+  player.mlbHasReached40Man = (player.mlbRosterStatus === "MAJOR" || player.mlbContractType === "MAJOR_GUARANTEED");
+  const resolvedMlbOpts = prevCareerMlbOpts !== null ? prevCareerMlbOpts : 3;
+  player.mlbOptionsRemaining = resolvedMlbOpts;
+  player.mlbOptionsLeft = resolvedMlbOpts;
+  player._savedMlbOptionsRemaining = resolvedMlbOpts;
+  player._mlbOptionDemotionsThisSeason = 0;
+  player._mlbMinorMonthsThisSeason = 0;
+  if (prevLeagueBeforeMlb !== "MLB") {
+    player._mlbOptionUsedThisSeason = false;
+    player.mlbOptionUsedThisYear = false;
+  }
+  player.mlbOutrightedCount = 0;
+  player.isRule5PickThisYear = false;
+  player.hasMlbOptOut = Boolean(chosen.hasOptOut);
+  player.mlbOptOutYear = chosen.optOutYear || 0;
+  player.mlbOptOutAfterYear1 = Boolean(chosen.mlbOptOutAfterYear1 || chosen.optOutYear === 1);
+  player.hasMlbNoTradeClause = Boolean(chosen.hasNTC);
+  player.hasNoTradeClause = Boolean(chosen.hasNTC);
+  player.nriOptOutCheckedThisYear = false;
+  initMLBAdaptationProfile();
+  player.teamKey = chosen.teamKey;
+  recordPlayerTeamMove(false, true);
+  player.mlbSameTeamYears = 0;
+  player.rivalRating = chosen.rivalRating || generateRivalRating(true);
+  player.salary = player.mlbRosterStatus === "MAJOR" ? Math.max(12000, chosen.annualSalary || player.mlbMajorSalary || 12000) : chosen.annualSalary;
+  player.contractYearsLeft = chosen.years;
+  player.contractAnnualSalary = chosen.majorSalary || chosen.annualSalary;
+  player.isMultiYearContract = chosen.years >= 2;
+  updateMLBSplitEffectiveSalary();
+  player.hasDomesticFA = false;
+  player.faTotalDays = 0;
+  if ((chosen.signingBonus || 0) > 0) {
+    player.funds = getFunds() + chosen.signingBonus;
+    player.totalSalary += chosen.signingBonus;
+  }
+  if (chosen.isUnder25Posting) {
+    player.mlbUnder25Rule = true;
+    player.managerTrust = 62;
+  } else {
+    player.managerTrust = 55;
+  }
+  player.fanSupport = Math.min(100, player.fanSupport + 10);
+
+  const startLabel = player.mlbRosterStatus === "MINORS" ? `${player.mlbMinorLevel || "3A"}スタート` : "メジャー枠";
+  let postingFeeNote = "";
+  if (routeLabel && (routeLabel.includes("ポスティング") || routeLabel.includes("旅外"))) {
+    let feeMan = 0;
+    if (chosen.isUnder25Posting || (chosen.signingBonus || 0) > 0) {
+      feeMan = Math.round((chosen.signingBonus || 0) * 0.25);
+    } else {
+      const totMan = (chosen.majorSalary || chosen.annualSalary) * (chosen.years || 1);
+      if (totMan <= 375000) feeMan = Math.round(totMan * 0.20);
+      else if (totMan <= 750000) feeMan = Math.round(375000 * 0.20 + (totMan - 375000) * 0.175);
+      else feeMan = Math.round(375000 * 0.20 + 375000 * 0.175 + (totMan - 750000) * 0.15);
+    }
+    if (feeMan > 0) {
+      postingFeeNote = `<br><span style="color:#475569; font-size:12.5px;">💰 【ポスティング譲渡金】 旧球団（${oldTeamName}）へ譲渡金 約${formatMoney(feeMan)}円が発生しました。</span>`;
+    }
+  }
+  recordCareerHighlight(`🗽 ${routeLabel}で${oldTeamName}からMLB ${newTeamName}へ移籍（${chosen.years}年 年俸${formatMoney(chosen.annualSalary)}円）。`);
+  return {
+    moved: true,
+    log: `<span style="color: #2b6cb0; font-size: 14px; font-weight: bold;">🗽 【${routeLabel}】 ${oldTeamName}からMLB ${newTeamName}（${startLabel}）へ移籍決定！ ${chosen.years}年 総額${formatMoney(chosen.annualSalary * chosen.years)}円の契約！</span>${postingFeeNote}<br>`
+  };
+}
+
+/**
+ * 日本のドラフトを経ずに海外（MLB直行・KBO・CPBL）でプレーした選手が初めて日本球界（NPB）へ来る際の「逆輸入ドラフト会議」処理。
+ * 実績・能力・年齢から指名順位（1位競合〜6位・育成・指名漏れ）を決定する。
+ */
+async function returnViaNPBDraftFromDirectMLB(isFromDFA = false, sourceLeagueLabel = null) {
+  const isAsianSource = sourceLeagueLabel === "KBO" || sourceLeagueLabel === "CPBL";
+  const srcTag = isAsianSource ? sourceLeagueLabel : "MLB";
+  const s = player.stats;
+  const keys = getStatKeys(player.isPitcher);
+  const avgAbility = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+  const car1 = player.career1 || {};
+  const mlbTitles = (player.mlbTitlesCount || 0) + (player.mlbMvpCount || 0);
+  const mlbPedDraft = !isAsianSource ? getMlbPedigreeForNpb(player) : null;
+
+  let mlbPerfPts = 0;
+  let mlbSummaryText = "";
+  if (player.isPitcher) {
+    const carG = Math.max(car1.g || 0, mlbPedDraft ? mlbPedDraft.mlbCareerG : 0);
+    const carGS = car1.gs || 0;
+    const carIpOuts = Math.max(car1.ipOuts || 0, mlbPedDraft ? mlbPedDraft.mlbCareerIpOuts : 0);
+    const carIP = carIpOuts / 3;
+    const carW = car1.w || 0;
+    const carL = car1.l || 0;
+    const carSV = car1.sv || 0;
+    const carHLD = car1.hld || 0;
+    const carSO = car1.so || 0;
+    const pr = calcPitcherRates({ ...car1, g: carG, ipOuts: carIpOuts });
+    const carEra = parseFloat(pr.era);
+
+    mlbPerfPts += Math.min(26, carIP * 0.065 + carG * 0.14);
+    mlbPerfPts += Math.min(24, carW * 0.85 + carSV * 0.55 + carHLD * 0.35);
+    if (mlbPedDraft && mlbPedDraft.mlbCareerG > 0) {
+      mlbPerfPts += Math.min(22, Math.max(0, mlbPedDraft.mlbCareerWar) * 7.5);
+      mlbPerfPts += Math.min(12, carIP * 0.06 + carG * 0.12);
+    }
+    if (carIP >= 30 && !isNaN(carEra)) {
+      if (carEra <= 2.80) mlbPerfPts += 16;
+      else if (carEra <= 3.50) mlbPerfPts += 11;
+      else if (carEra <= 4.20) mlbPerfPts += 5;
+      else if (carEra >= 5.20) mlbPerfPts -= 4;
+    } else if (carG === 0) {
+      mlbPerfPts -= 6;
+    }
+    mlbSummaryText = carG > 0
+      ? `${srcTag}通算 ${carG}登板(${carGS}先発) ${carW}勝${carL}敗 ${carSV}S ${carHLD}H / ${formatInnings(carIpOuts)}回 ${carSO}奪三振 / 防御率${pr.era}${mlbPedDraft ? ` / WAR ${mlbPedDraft.mlbCareerWar.toFixed(1)}` : ""}`
+      : `${srcTag}1軍登板なし（ファーム中心）`;
+  } else {
+    const carG = Math.max(car1.g || 0, mlbPedDraft ? mlbPedDraft.mlbCareerG : 0);
+    const carAB = car1.ab || 0;
+    const carPA = Math.max((car1.ab || 0) + (car1.bb || 0) + (car1.hbp || 0) + (car1.sf || 0), mlbPedDraft ? mlbPedDraft.mlbCareerPA : 0);
+    const carH = car1.h || 0;
+    const carHR = car1.hr || 0;
+    const carRBI = car1.rbi || 0;
+    const carSB = car1.sb || 0;
+    const r = calcRates(car1);
+    const carOps = parseFloat(r.ops) || 0;
+
+    mlbPerfPts += Math.min(25, carG * 0.045 + carH * 0.038 + carPA * 0.018);
+    mlbPerfPts += Math.min(24, carHR * 0.50 + carRBI * 0.08 + carSB * 0.25);
+    if (mlbPedDraft && mlbPedDraft.mlbCareerG > 0) {
+      mlbPerfPts += Math.min(22, Math.max(0, mlbPedDraft.mlbCareerWar) * 7.5);
+      mlbPerfPts += Math.min(12, carPA * 0.02 + carG * 0.05);
+    }
+    if (carAB >= 100) {
+      if (carOps >= 0.840) mlbPerfPts += 16;
+      else if (carOps >= 0.750) mlbPerfPts += 11;
+      else if (carOps >= 0.680) mlbPerfPts += 5;
+      else if (carOps < 0.600) mlbPerfPts -= 4;
+    } else if (carG === 0) {
+      mlbPerfPts -= 6;
+    }
+    mlbSummaryText = carG > 0
+      ? `${srcTag}通算 ${carG}試合 / 打率${r.avg} ${carH}安打 ${carHR}本塁打 ${carRBI}打点 ${carSB}盗塁 / OPS ${r.ops}${mlbPedDraft ? ` / WAR ${mlbPedDraft.mlbCareerWar.toFixed(1)}` : ""}`
+      : `${srcTag}1軍出場なし（ファーム中心）`;
+  }
+
+  const titlePts = (player.mlbTitlesCount || 0) * 12 + (player.mlbMvpCount || 0) * 15;
+  const abilityPts = 22 + (avgAbility - 48) * 1.15;
+  const agePenalty = player.age >= 33 ? (player.age - 32) * 3.5 : (player.age >= 29 ? (player.age - 28) * 1.2 : 0);
+  const dfaPenalty = isFromDFA ? 5 : 0;
+  const asianLeagueAdj = isAsianSource ? -12 : 0;
+  const mlbResumeScore = Math.round(mlbPerfPts + titlePts + abilityPts + asianLeagueAdj - agePenalty - dfaPenalty + (Math.random() * 6 - 3));
+  const forbidIkuseiDraft = mlbPedDraft ? mlbPedDraft.forbidNpbIkusei : isNpbIkuseiForbiddenByMlbPedigree(player);
+
+  // 指名漏れ判定（高齢・実績不足・能力低下時。ただしMLB 1軍実績保持者は指名漏れにしない）
+  if (!forbidIkuseiDraft && (mlbResumeScore < 14 || (player.age >= 36 && mlbResumeScore < 26) || avgAbility < 42)) {
+    if (isAsianSource && !isFromDFA) {
+      await showAlertModal(
+        "📭 NPBドラフト会議（逆輸入）：指名漏れ",
+        `日本のドラフト会議を経ずに${srcTag}でプレーしていたためNPBドラフト会議にエントリーしましたが、どの球団からも指名はありませんでした…。\n\n【${srcTag}実績】 ${mlbSummaryText}\n（このまま${srcTag}の現球団に残留してプレーを続けます）`,
+        `${srcTag}に残留する`
+      );
+      return `<span style="color: #744210; font-weight: bold;">📭 【NPBドラフト指名漏れ】 日本球界入りを目指しドラフト会議に臨みましたが指名はなく、${srcTag}に残留しました。</span><br>`;
+    }
+    const snubRevChoice = await triggerEvent({
+      title: "📭 NPBドラフト会議（逆輸入）：指名漏れ",
+      text: `日本のドラフト会議を経ずに海外へ挑戦していたため、NPB入りのためドラフト会議での指名を待ちましたが、どの球団からも指名はありませんでした…。\n\n【海外実績】 ${mlbSummaryText}\n今後の進路を選択してください。`,
+      choices: [
+        { label: "🔥 日本の独立リーグへ進む（来年のNPBドラフトを目指す）", value: "indie" },
+        { label: "🏭 日本の社会人野球へ進む（都市対抗・再ドラフトを目指す）", value: "corp" },
+        { label: "🎤 このまま現役を引退する", value: "retire" }
+      ]
+    });
+    if (snubRevChoice === "indie" && typeof simulateIndependentLeagueForNPBReturn === "function") {
+      const indRevRes = await simulateIndependentLeagueForNPBReturn({ indieCountry: "JP" });
+      if (indRevRes && indRevRes.enteredJpIndie) {
+        cleanupMlbStatusOnLeave("JP_INDIE");
+        player.indieYearsInRow = Math.max(1, player.indieYearsInRow || 1);
+        player.isRetired = false;
+        return indRevRes.log || "";
+      }
+      if (indRevRes && !indRevRes.retired && indRevRes.newTeam) {
+        clearForeignLeagueTransientState("NPB");
+        player.leagueMode = "NPB";
+        player.hasPlayedNPB = true;
+        player.teamKey = indRevRes.newTeam;
+        player.salary = indRevRes.salary || 450;
+        player.isIkusei = Boolean(indRevRes.isIkuseiContract);
+        recordPlayerTeamMove(false, true);
+        return `<span style="color:#2f855a; font-weight:bold;">🔥 【独立リーグ経由でNPB入り】 ${teamsData[indRevRes.newTeam].name}に入団しました！</span><br>`;
+      }
+      player.isRetired = true;
+      return `<span style="color:#c53030; font-weight:bold;">📭 独立リーグ挑戦を経て現役引退となりました。</span><br>`;
+    }
+    if (snubRevChoice === "corp" && typeof simulateCorporateReturnFromPro === "function") {
+      const corpRevRes = await simulateCorporateReturnFromPro("CHUKEN");
+      if (corpRevRes && corpRevRes.retired) player.isRetired = true;
+      return (corpRevRes && corpRevRes.log) || "";
+    }
+    player.isRetired = true;
+    return `<span style="color: #c53030; font-weight: bold;">📭 【NPB逆輸入ドラフト指名漏れ】 日本球界入りを目指しドラフト指名を待ちましたが指名はなく、現役引退となりました。</span><br>`;
+  }
+
+  let draftRank = 6;
+  let isKyogo = false;
+  let isIkuseiDraft = false;
+  let kyogoCount = 1;
+  if (isAsianSource) {
+    if (mlbResumeScore >= 66) draftRank = 4;
+    else if (mlbResumeScore >= 48) draftRank = 5;
+    else if (mlbResumeScore >= 34) draftRank = 6;
+    else if (player.age <= 32) isIkuseiDraft = true;
+    else draftRank = 6;
+  } else {
+    if (mlbResumeScore >= 76) {
+      draftRank = 1;
+      isKyogo = true;
+      kyogoCount = Math.min(6, 2 + Math.floor((mlbResumeScore - 72) / 6));
+    } else if (mlbResumeScore >= 62) {
+      draftRank = 1;
+    } else if (mlbResumeScore >= 50) {
+      draftRank = 2;
+    } else if (mlbResumeScore >= 39) {
+      draftRank = 3;
+    } else if (mlbResumeScore >= 29) {
+      draftRank = 4;
+    } else if (mlbResumeScore >= 21) {
+      draftRank = Math.random() < 0.55 ? 5 : 6;
+    } else if (player.age <= 29 && !forbidIkuseiDraft) {
+      isIkuseiDraft = true;
+    } else {
+      draftRank = 6;
+    }
+    if (forbidIkuseiDraft) {
+      isIkuseiDraft = false;
+      if ((player.age || 25) <= 31 && mlbPedDraft && (mlbPedDraft.mlbCareerWar >= 1.0 || mlbPedDraft.mlbRecent2G >= 60 || mlbPedDraft.mlbCareerG >= 120)) {
+        draftRank = Math.min(draftRank, 3);
+      }
+    }
+  }
+  if (forbidIkuseiDraft) {
+    isIkuseiDraft = false;
+  }
+
+  const npbKeys = Object.keys(teamsData);
+  const draftedTeamKey = npbKeys[Math.floor(Math.random() * npbKeys.length)];
+  const draftedTeam = teamsData[draftedTeamKey];
+
+  // 逆輸入ドラフト順位に応じた初年度年俸（NPB新人選手契約規定：支配下上限1,600万円）・契約金
+  let initSalary = 700;
+  let draftSigningBonus = 0;
+  if (isIkuseiDraft) {
+    initSalary = 500;
+    draftSigningBonus = 300;
+  } else if (draftRank === 1) {
+    initSalary = 1600;
+    draftSigningBonus = 10000;
+  } else if (draftRank === 2) {
+    initSalary = 1200;
+    draftSigningBonus = 7000;
+  } else if (draftRank === 3) {
+    initSalary = 900;
+    draftSigningBonus = 4500;
+  } else if (draftRank === 4) {
+    initSalary = 800;
+    draftSigningBonus = 3000;
+  } else {
+    initSalary = 700;
+    draftSigningBonus = 2000;
+  }
+
+  const rankDisplay = isIkuseiDraft
+    ? "育成ドラフト指名"
+    : (isKyogo ? `ドラフト1位（${kyogoCount}球団競合）` : `ドラフト${draftRank}位`);
+
+  const draftChoices = [
+    { label: `🇯🇵 ${draftedTeam.name}（${rankDisplay} / 初年度年俸${formatMoney(initSalary)}円${draftSigningBonus > 0 ? `・${isIkuseiDraft ? "支度金" : "契約金"}${formatMoney(draftSigningBonus)}円` : ""}）に入団する`, value: "join" }
+  ];
+  if (isAsianSource) {
+    draftChoices.push({ label: `🌏 指名を辞退し、${srcTag}の現球団に残留する`, value: "stay_overseas" });
+  } else if (isFromDFA || player.age >= 30) {
+    draftChoices.push({ label: "⚾ 指名を辞退し、このまま現役を引退する", value: "retire" });
+  }
+
+  const draftHtml = `
+    <div class="draft-stage-banner" style="background:linear-gradient(135deg, #0f2537 0%, ${draftedTeam.bg || "#1d4ed8"} 100%);">
+      <div class="draft-round-kicker">🎊 NPB逆輸入ドラフト｜${rankDisplay}</div>
+      <div class="draft-team-call">${draftedTeam.name}</div>
+      <div class="draft-player-call">${player.name}（${player.posName}・${srcTag}逆輸入）</div>
+    </div>
+    <div class="draft-contract-grid">
+      <div class="draft-contract-cell">
+        <span class="dc-lbl">🎯 指名順位</span>
+        <span class="dc-val">${rankDisplay}</span>
+      </div>
+      <div class="draft-contract-cell">
+        <span class="dc-lbl">💴 ${isIkuseiDraft ? "支度金" : "契約金"}</span>
+        <span class="dc-val" style="color:#b45309;">${formatMoney(draftSigningBonus)}円</span>
+      </div>
+      <div class="draft-contract-cell">
+        <span class="dc-lbl">📄 初年度年俸</span>
+        <span class="dc-val" style="color:#15803d;">${formatMoney(initSalary)}円</span>
+      </div>
+    </div>
+    <div class="draft-meta-note">
+      日本のドラフトを経ずに${srcTag}でプレーしていたためドラフト会議にかけられ、<b>${draftedTeam.name}</b> が交渉権を獲得しました！<br>
+      <b>【${srcTag}実績】</b> ${mlbSummaryText}${!isAsianSource ? `（タイトル・表彰 ${mlbTitles}回）` : ""}
+    </div>
+  `;
+
+  const decision = await triggerEvent({
+    title: `🎊 NPBドラフト会議（${srcTag}逆輸入指名）：${rankDisplay}`,
+    html: draftHtml,
+    wide: true,
+    forceShow: true,
+    choices: draftChoices
+  });
+
+  if (decision === "stay_overseas") {
+    return `<span style="color: #744210; font-weight: bold;">🌏 NPBドラフト指名を辞退し、${srcTag}でのプレー続行を選択しました。</span><br>`;
+  }
+  if (decision === "retire") {
+    player.isRetired = true;
+    return `<span style="color: #744210; font-weight: bold;">🎤 NPBドラフト指名を辞退し、現役引退を決断しました。</span><br>`;
+  }
+
+  clearForeignLeagueTransientState("NPB");
+  player.leagueMode = "NPB";
+  player.hasPlayedNPB = true;
+  player.teamKey = draftedTeamKey;
+  player.hasEnteredNPBDraft = true;
+  player.draftRank = isIkuseiDraft ? "IKUSEI" : draftRank;
+  player.hasEnteredNPBDraft = true;
+  player.isIkusei = isIkuseiDraft;
+  player.ikuseiYears = isIkuseiDraft ? 1 : 0;
+  player.ikuseiType = isIkuseiDraft ? "DRAFT" : "NONE";
+  player.uniformNumber = isIkuseiDraft
+    ? (Math.floor(Math.random() * 45) + 105)
+    : (Math.floor(Math.random() * 65) + 1);
+  player.previousUniformNumber = null;
+  recordPlayerTeamMove(false, true);
+  player.rivalRating = generateRivalRating(false);
+  player.salary = initSalary;
+  if (draftSigningBonus > 0) {
+    player.funds = getFunds() + draftSigningBonus;
+    player.totalSalary = (player.totalSalary || 0) + draftSigningBonus;
+  }
+  player.contractYearsLeft = 0;
+  player.contractAnnualSalary = 0;
+  player.isMultiYearContract = false;
+  player.hasDomesticFA = false;
+  player.faTotalDays = 0;
+  player.faRequirementDays = 1015;
+  player.managerTrust = isIkuseiDraft ? 35 : (draftRank === 1 ? 68 : (draftRank <= 3 ? 58 : 48));
+  player.npbReturnHysteresis = null;
+  player.npbReturnRustMult = 0.99;
+  player.hadMajorInjuryForComeback = false;
+  player.justReturnedFromDirectMLB = true;
+
+  const bonusTxtDraft = draftSigningBonus > 0 ? `・${isIkuseiDraft ? "支度金" : "契約金"}${formatMoney(draftSigningBonus)}円` : "";
+  recordCareerHighlight(`🎊 ${srcTag}から逆輸入ドラフト（${rankDisplay}）で${draftedTeam.name}に入団（年俸${formatMoney(initSalary)}円${bonusTxtDraft}）。`);
+  return `<span style="color: #2f855a; font-size: 14px; font-weight: bold;">🎊 【${srcTag}逆輸入ドラフト】 実績（${mlbSummaryText}）を引っ提げ、${draftedTeam.name}から【${rankDisplay}】指名を受けて日本球界入り！（年俸${formatMoney(initSalary)}円${bonusTxtDraft}）</span><br>`;
+}
+
+/**
+ * MLBから母国リーグ（KBO・CPBL）へ復帰する際の球団オファー／ドラフト誘導
+ * @param {boolean} [isFromDFA=false] MLB戦力外（DFA）からの復帰かどうか
+ * @returns {Promise<string>}
+ */
+async function returnToHomeAsianLeagueFromMLB(isFromDFA = false, opts = {}) {
+  const hc = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
+  const isKBO = hc === "KR";
+  const flag = isKBO ? "🇰🇷" : "🇹🇼";
+  const lgName = isKBO ? "KBO" : "CPBL";
+  const poolObj = isKBO ? kboTeamsData : cpblTeamsData;
+  const s = player.stats || {};
+  const keys = getStatKeys(player.isPitcher);
+  const avgStat = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+  const midSeasonReasonHome = (opts.midSeasonTeamG || 0) > 0 && player.leagueMode === "MLB" ? "DFA→母国復帰" : null;
+
+  // 🇰🇷 KBOポスティング古巣拘束ルール
+  if (isKBO && player.kboPostedFromTeamKey && poolObj[player.kboPostedFromTeamKey]) {
+    const oldKey = player.kboPostedFromTeamKey;
+    const oldName = poolObj[oldKey].name;
+    const kboOfferPost = calculateKboReturnOffer(player);
+    const retSal = kboOfferPost.salary;
+    const retYrs = kboOfferPost.years || 1;
+    const valLblPost = typeof getOfferValuationLabel === "function"
+      ? getOfferValuationLabel(retSal, player.salary || 0, "KBO")
+      : "";
+    await showAlertModal(
+      `🇰🇷 【KBO 古巣拘束ルール適用】 ${oldName}へ復帰`,
+      `ポスティングシステムで海外移籍した選手がKBOへ戻る際は、規約により必ず元の所属球団へ復帰しなければなりません。\n\n古巣【${oldName}】と契約し、KBOへ復帰します（${kboOfferPost.yearsLabel} 年俸 ${formatMoney(retSal)}円 / ${kboOfferPost.tierLabel}${valLblPost ? ` / ${valLblPost}` : ""}）。`,
+      `${oldName}へ復帰する`
+    );
+    applyCrossLeagueTransition("KBO", {
+      teamKey: oldKey,
+      salary: retSal,
+      years: retYrs,
+      contractYearsLeft: retYrs > 1 ? retYrs : 0,
+      isIkusei: false,
+      kboSlotType: null,
+      managerTrust: 62,
+      resetRivalRating: false,
+      midSeasonReason: midSeasonReasonHome
+    });
+    recordCareerHighlight(`🇰🇷 ポスティング古巣拘束ルールによりMLBから古巣・${oldName}へKBO復帰（${kboOfferPost.yearsLabel} 年俸${formatMoney(retSal)}円）。`);
+    return `<span style="color:#0f766e; font-weight:bold;">🇰🇷 【KBO古巣復帰（ポスティング規定）】 ${oldName}と契約し母国復帰しました！（${kboOfferPost.yearsLabel} 年俸${formatMoney(retSal)}円）</span><br>`;
+  }
+
+  // 🇰🇷 高卒直MLB / 🇹🇼 海歸（帰国組）ドラフトやり直し判定
+  const hasPlayedHomePro = typeof hasPlayedHomeLeague === "function"
+    ? hasPlayedHomeLeague(player, lgName)
+    : (isKBO ? Boolean(player.hasPlayedKBO || (player.kboYearsCount || 0) > 0) : Boolean(player.hasPlayedCPBL || (player.cpblServiceYears || 0) > 0));
+  const poolKeys = Object.keys(poolObj);
+  const pickedKey = poolKeys[Math.floor(Math.random() * poolKeys.length)];
+  const pickedName = poolObj[pickedKey].name;
+  const minorEvalHome = typeof evaluateRecentMinorPerfAndPedigree === "function"
+    ? evaluateRecentMinorPerfAndPedigree(player)
+    : { minorRank: "AVERAGE", mlbCareerG: 0 };
+  const mlbGHome = typeof getMlbCareerGames === "function" ? getMlbCareerGames(player) : 0;
+
+  const runAsianHomeFallback = async (isDraftMiss) => {
+    const indieBtn = isKBO
+      ? "🇰🇷 韓国・京畿道独立リーグへ進み、再起を図る"
+      : "🇹🇼 台湾社会人（城市隊）へ進み、再起を図る";
+    const fbTitle = isDraftMiss
+      ? `${flag} 【${lgName} 帰国ドラフト】指名漏れ`
+      : `📭 ${lgName}：獲得オファーなし`;
+    const fbText = isDraftMiss
+      ? `${lgName}帰国ドラフトにエントリーしましたが、年齢・直近成績面の評価が厳しく、今回はどの球団からも指名されませんでした…。\n次の進路を選択してください。`
+      : `母国${lgName}の各球団へ復帰を打診しましたが、今回は獲得オファーが届きませんでした…。\n次の進路を選択してください。`;
+    const fbChoice = await triggerEvent({
+      title: fbTitle,
+      text: fbText,
+      choices: [
+        { label: indieBtn, value: "indie" },
+        { label: "⚾ ユニフォームを脱ぎ、現役を引退する", value: "retire" }
+      ]
+    });
+    if (fbChoice === "indie" && typeof simulateIndependentLeagueForNPBReturn === "function") {
+      const indRes = await simulateIndependentLeagueForNPBReturn({ indieCountry: isKBO ? "KR" : "TW" });
+      if (indRes && !indRes.retired && indRes.newTeam) {
+        clearForeignLeagueTransientState(lgName);
+        player.leagueMode = lgName;
+        if (isKBO) player.hasPlayedKBO = true;
+        else player.hasPlayedCPBL = true;
+        player.teamKey = indRes.newTeam;
+        player.kboSlotType = null;
+        player.isIkusei = Boolean(indRes.isIkuseiContract);
+        player.salary = indRes.salary || 400;
+        player.contractYearsLeft = 0;
+        player.contractAnnualSalary = 0;
+        player.isMultiYearContract = false;
+        player.managerTrust = 54;
+        if (isKBO && !player.kboYearsCount) player.kboYearsCount = 1;
+        recordPlayerTeamMove(false, true);
+        const joinedNm = poolObj[indRes.newTeam]?.name || "母国球団";
+        recordCareerHighlight(`${flag} MLB退団後、${isKBO ? "独立リーグ" : "社会人"}を経て${lgName}・${joinedNm}へ入団（年俸${formatMoney(player.salary)}円）。`);
+        return `<span style="color:#0f766e; font-weight:bold;">${flag} 【${lgName}復帰】 ${isKBO ? "韓国独立リーグ" : "台湾社会人"}を経て${joinedNm}と契約しました！（年俸${formatMoney(player.salary)}円）</span><br>`;
+      }
+    }
+    player.isRetired = true;
+    return `<span style="color:#c53030; font-weight:bold;">📭 【現役引退】 ${lgName}球団からの${isDraftMiss ? "指名" : "獲得オファー"}を得られず、現役引退となりました。</span><br>`;
+  };
+
+  if (!hasPlayedHomePro) {
+    const isDraftMissEligible = (player.age || 25) >= 35 && mlbGHome === 0 && (minorEvalHome.minorRank === "POOR" || avgStat < 44);
+    const missProb = (minorEvalHome.minorRank === "POOR" && avgStat < 44) ? 1.0 : 0.85;
+    if (isDraftMissEligible && Math.random() < missProb) {
+      return await runAsianHomeFallback(true);
+    }
+    // 韓国国内高校・大学から直接海外プロ契約していた場合は2年間の猶予期間（+2歳）、海外高校・大学留学組は待機なし
+    const isStudyAbroadOrigin = Boolean(amateur && (
+      amateur.hsCountry === "JP" || amateur.hsCountry === "US" ||
+      amateur.collegeCountry === "JP" || amateur.collegeCountry === "US"
+    ));
+    const applyKr2YrWait = isKBO && !isStudyAbroadOrigin;
+    const dRank = isKBO
+      ? (avgStat >= 62 ? 1 : (avgStat >= 54 ? 2 : (avgStat >= 48 ? 3 : 5)))
+      : (avgStat >= 54 ? 1 : 2);
+    const kboDraftCalc = isKBO ? calculateKboReturnOffer(player) : null;
+    const cpblDraftCalc = !isKBO ? calculateCpblReturnOffer(player, { isMidSeasonDraft: true }) : null;
+    const retSal = isKBO ? kboDraftCalc.draftSalary : cpblDraftCalc.salary;
+    const retYrs = isKBO ? 1 : cpblDraftCalc.years;
+    const retYrsLabel = isKBO ? "単年" : cpblDraftCalc.yearsLabel;
+    const valLblDraft = !isKBO && typeof getOfferValuationLabel === "function"
+      ? getOfferValuationLabel(retSal, player.salary || 0, "CPBL")
+      : "";
+    const monthlyDispTw = Math.round(retSal / 12);
+    const titleStr = isKBO
+      ? (applyKr2YrWait
+        ? `🇰🇷 【KBO帰国ドラフト（2年間契約禁止適用後）】 ${pickedName} ドラフト${dRank}巡目指名`
+        : `🇰🇷 【KBO新人ドラフト（海外留学組）】 ${pickedName} ドラフト${dRank}巡目指名`)
+      : `🇹🇼 【CPBL 海歸（帰国組）季中選秀】 ${pickedName} ドラフト${dRank}位指名`;
+    const bodyStr = isKBO
+      ? (applyKr2YrWait
+        ? `KBOドラフトを経ずに国内から直接海外挑戦したため、規約により【2年間のKBO契約禁止ブランク（+2歳）】を経てKBO新人ドラフトを受験し、【${pickedName}】から${dRank}巡目で指名されました（契約金あり・初年度最低年俸 ${formatMoney(retSal)}円）。`
+        : `海外高校・大学留学を経てプロ入りしていたため、2年待機ペナルティなしでKBO新人ドラフトを受験し、【${pickedName}】から${dRank}巡目で指名されました（初年度年俸 ${formatMoney(retSal)}円）。`)
+      : `海外（MLB/NPB）経験を持つ「海歸（帰国組）」としてCPBL季中選秀（7月ドラフト）を受験し、【${pickedName}】からドラフト${dRank}位で指名されました！\n契約区分: ${cpblDraftCalc.tierLabel}（${retYrsLabel} / 年俸換算 ${formatMoney(retSal)}円 / 月給約 ${formatMoney(monthlyDispTw)}円）${valLblDraft ? `\n評価: ${valLblDraft}` : ""}`;
+    await showAlertModal(titleStr, bodyStr, `${pickedName}へ入団する`);
+
+    applyCrossLeagueTransition(lgName, {
+      teamKey: pickedKey,
+      salary: retSal,
+      years: retYrs,
+      contractYearsLeft: retYrs > 1 ? retYrs : 0,
+      isIkusei: false,
+      kboSlotType: null,
+      managerTrust: dRank === 1 ? 58 : 48,
+      resetRivalRating: false,
+      midSeasonReason: midSeasonReasonHome
+    });
+    if (applyKr2YrWait) {
+      player.calendarYear += 2;
+      player.age += 2;
+    }
+    if (isKBO) player.kboYearsCount = 1;
+    else {
+      if (player.current1) player.current1.teamG = 72;
+      player._cpblMidSeasonJoinTeamG = 72;
+    }
+    recordCareerHighlight(`${flag} 海外挑戦からの帰国ドラフト（${isKBO ? "高卒直海外組" : "海歸"}）で${pickedName}から${dRank}巡目指名を受け入団（${retYrsLabel} 年俸${formatMoney(retSal)}円）。`);
+    return `<span style="color:#0f766e; font-weight:bold;">${flag} 【${isKBO ? "KBO帰国ドラフト" : "CPBL海歸季中選秀"}】 ${pickedName}に${dRank}巡目指名され、母国復帰しました！（${retYrsLabel} 年俸${formatMoney(retSal)}円）</span><br>`;
+  }
+
+  // 通常母国FA復帰（元KBO／元CPBL経験者）
+  const isNoHomeOfferEligible = (player.age || 25) >= 36 && mlbGHome === 0 && minorEvalHome.minorRank === "POOR";
+  if (isNoHomeOfferEligible && Math.random() < (avgStat < 50 ? 1.0 : 0.85)) {
+    return await runAsianHomeFallback(false);
+  }
+  const isCpblOriginPriority = !isKBO
+    && Boolean(player.cpblOriginTeam && poolObj[player.cpblOriginTeam])
+    && (typeof player.cpblLeftYear === "number")
+    && ((player.calendarYear - player.cpblLeftYear) <= 2);
+  const targetHomeKey = isCpblOriginPriority ? player.cpblOriginTeam : pickedKey;
+  const targetHomeName = poolObj[targetHomeKey].name;
+  const homeCalc = isKBO ? calculateKboReturnOffer(player) : calculateCpblReturnOffer(player);
+  const retSal = homeCalc.salary;
+  const retYrs = homeCalc.years || 1;
+  const valLblHome = typeof getOfferValuationLabel === "function"
+    ? getOfferValuationLabel(retSal, player.salary || 0, lgName)
+    : "";
+  const homeCtxW = typeof getOfferWordingContext === "function" ? getOfferWordingContext(player, lgName) : null;
+  const cpblPriorityNote = isCpblOriginPriority
+    ? "\n\n※CPBL規約（海外移籍から2年以内の帰国は原球団が優先交渉権を保持）に基づき、古巣球団が復帰先となります。"
+    : "";
+  const homeModalTitle = isCpblOriginPriority
+    ? `🇹🇼 【CPBL 原球団優先交渉権】 ${targetHomeName}へ復帰`
+    : (homeCtxW ? `${homeCtxW.offerTitle} ${targetHomeName}` : `${flag} 【${lgName} 帰国オファー】 ${targetHomeName}`);
+  const homeModalBody = homeCtxW
+    ? `${lgName}の【${targetHomeName}】からオファーが届きました（${homeCtxW.offerArriveText}）\n\n契約区分: ${homeCalc.tierLabel}\n契約条件: ${homeCalc.yearsLabel} 年俸 ${formatMoney(retSal)}円${valLblHome ? `\n評価: ${valLblHome}` : ""}${cpblPriorityNote}`
+    : `${lgName}の【${targetHomeName}】から帰国契約オファーが届きました！\n\n契約区分: ${homeCalc.tierLabel}\n契約条件: ${homeCalc.yearsLabel} 年俸 ${formatMoney(retSal)}円${valLblHome ? `\n評価: ${valLblHome}` : ""}${cpblPriorityNote}`;
+  await showAlertModal(
+    homeModalTitle,
+    homeModalBody,
+    `${targetHomeName}へ移籍する`
+  );
+  applyCrossLeagueTransition(lgName, {
+    teamKey: targetHomeKey,
+    salary: retSal,
+    years: retYrs,
+    contractYearsLeft: retYrs > 1 ? retYrs : 0,
+    isIkusei: false,
+    kboSlotType: null,
+    managerTrust: isCpblOriginPriority ? 60 : 56,
+    resetRivalRating: false,
+    midSeasonReason: midSeasonReasonHome
+  });
+  if (!isKBO) delete player.cpblLeftYear;
+  recordCareerHighlight(`${flag} MLBから${lgName}・${targetHomeName}へ母国復帰${isCpblOriginPriority ? "（2年以内・原球団優先交渉権）" : ""}（${homeCalc.yearsLabel} 年俸${formatMoney(retSal)}円）。`);
+  return `<span style="color:#0f766e; font-weight:bold;">${flag} 【${lgName}母国復帰${isCpblOriginPriority ? "（原球団優先交渉権）" : ""}】 ${targetHomeName}と契約しました！（${homeCalc.yearsLabel} 年俸${formatMoney(retSal)}円）</span><br>`;
+}
+
+async function returnToNPBFromMLB(isFromDFA = false, opts = {}) {
+  const hcRet = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
+  const midSeasonTeamG = opts.midSeasonTeamG || 0;
+  const isMidSeasonDfaReturn = isFromDFA && midSeasonTeamG > 0;
+  const isAfterJulyDeadline = isMidSeasonDfaReturn && midSeasonTeamG > 108;
+  const hasNpbLocalHistory = hasNpbDraftOrPlayHistory(player) && (
+    Boolean(player.hasNpbDomesticForeignExempt) ||
+    (!player.npbJoinedAsForeign && !player.taiwanDirectNpbOrigin)
+  );
+  if ((hcRet === "KR" || hcRet === "TW") && !hasNpbLocalHistory) {
+    const isYoungOrLowMlb = (player.age || 25) <= 29 || player.mlbRosterStatus === "MINORS";
+    if (opts.preferNpbForeign || player.studyAbroadLocalLeague === "NPB" || isYoungOrLowMlb) {
+      const impNpb = evaluateAsianImportOffersForMlbPlayer(player);
+      const npbForeignOffers = impNpb && Array.isArray(impNpb.npbOffers) ? impNpb.npbOffers : [];
+      if (npbForeignOffers.length > 0) {
+        const fChoices = npbForeignOffers.map(o => ({
+          label: `🇯🇵 NPB・${o.name}（${o.isIkusei ? "外国人枠・育成契約" : "外国人枠"} / ${o.years}年 年俸${formatMoney(o.salary)}円）`,
+          value: o
+        }));
+        if (player.studyAbroadLocalLeague === "NPB") {
+          fChoices.push({ label: "🎊 外国人枠ではなく、NPB逆輸入ドラフト（日本人枠）を受験する", value: "DRAFT" });
+        } else {
+          const homeLgBtn = hcRet === "KR" ? "KBO" : (hcRet === "TW" ? "CPBL" : "NPB");
+          const homeCtxForBtn = typeof getOfferWordingContext === "function" ? getOfferWordingContext(player, homeLgBtn) : null;
+          fChoices.push({ label: homeCtxForBtn ? homeCtxForBtn.searchBtnLabel : "🌏 母国リーグへの復帰を探す", value: "HOME" });
+        }
+        const npbImpCtx = typeof getOfferWordingContext === "function" ? getOfferWordingContext(player, "NPB") : null;
+        const pickedF = await triggerEvent({
+          title: npbImpCtx ? npbImpCtx.offerTitle : "🇯🇵 【NPB 外国人枠オファー】",
+          text: `${npbImpCtx ? npbImpCtx.offerArriveText : "MLBでの実績・能力が評価され、NPB球団から外国人枠（助っ人）としての獲得オファーが届きました！"}${impNpb.perfSummary ? `\n（評価対象: ${impNpb.perfSummary}）` : ""}`,
+          choices: fChoices
+        });
+        if (pickedF && typeof pickedF === "object" && pickedF.teamKey) {
+          player.npbJoinedAsForeign = true;
+          return applyAsianImportContract(pickedF, isMidSeasonDfaReturn ? { midSeasonReason: "DFA→途中移籍" } : {});
+        }
+        if (pickedF === "DRAFT") {
+          return await returnViaNPBDraftFromDirectMLB(isFromDFA);
+        }
+      }
+    }
+    return await returnToHomeAsianLeagueFromMLB(isFromDFA, opts);
+  }
+
+  const isDirectMLBNeverDrafted = !hasNpbDraftOrPlayHistory(player);
+  const isLatamForeign = typeof isLatamHomeCountry === "function" && isLatamHomeCountry(player);
+  const isUsForeignWithoutExempt = (player.nationality === "USA" || isLatamForeign) && !player.hasNpbDomesticForeignExempt;
+  if (isDirectMLBNeverDrafted || isUsForeignWithoutExempt) {
+    if (player.nationality === "USA" || isLatamForeign) {
+      const offerRes = evaluateAsianImportOffersForMlbPlayer(player);
+      const originLgUs = typeof getOriginLeagueMode === "function" ? getOriginLeagueMode(player) : "MLB";
+      const hasAsianOriginUs = originLgUs === "NPB" || originLgUs === "KBO" || originLgUs === "CPBL";
+      const leagueOrderUs = opts.npbOnly
+        ? ["NPB"]
+        : (hasAsianOriginUs
+          ? [originLgUs, ...["NPB", "KBO", "CPBL"].filter(l => l !== originLgUs)]
+          : ["NPB", "KBO", "CPBL"]);
+      const offersByLgUs = { NPB: offerRes.npbOffers, KBO: offerRes.kboOffers, CPBL: offerRes.cpblOffers };
+      const allAsianOffers = leagueOrderUs.flatMap(l => offersByLgUs[l] || []);
+      const usBoardGroups = [];
+      leagueOrderUs.forEach(lgCode => {
+        const list = offersByLgUs[lgCode] || [];
+        if (list.length === 0) return;
+        const fg = lgCode === "NPB" ? "🇯🇵" : (lgCode === "KBO" ? "🇰🇷" : "🇹🇼");
+        const topSalUs = Math.max(...list.map(o => o.salary || 0));
+        const roleTagUs = (hasAsianOriginUs && lgCode === originLgUs) ? "元所属復帰" : "助っ人";
+        usBoardGroups.push({
+          id: lgCode,
+          summaryLabel: `${fg} 【${roleTagUs}】${lgCode}オファー（${list.length}球団｜最高: 年俸${formatMoney(topSalUs)}円）`,
+          detailTitle: `${fg} ${lgCode} 獲得オファー一覧（${list.length}球団）`,
+          detailText: `${lgCode}球団から届いているオファーです。他リーグと比較したい場合は統合ボードに戻れます。`,
+          offers: list.map(o => {
+            const slotTxt = o.isIkusei
+              ? "外国人枠・育成契約"
+              : (o.league === "KBO" && o.kboSlotType === "ASIA_QUARTER" ? "アジアクォーター枠" : "外国人枠");
+            const origTag = (hasAsianOriginUs && o.league === originLgUs) ? "【元所属】" : "";
+            const valLblUs = typeof getOfferValuationLabel === "function"
+              ? ` / ${getOfferValuationLabel(o.salary, player.salary || 0, o.league)}`
+              : "";
+            return {
+              label: `${fg} ${origTag}${o.league}・${o.name}（${slotTxt} / ${o.years}年 年俸${formatMoney(o.salary)}円${valLblUs}）`,
+              value: o
+            };
+          })
+        });
+      });
+      const usBoardBottom = [
+        { label: "🇺🇸 米独立リーグ（アトランティックL等）へ挑戦し、再起を図る", value: "US_INDIE" },
+        { label: "⚾ このまま現役を引退する", value: "RETIRE" }
+      ];
+
+      const modalDesc = !offerRes.isAtLeast3A
+        ? (allAsianOffers.length > 0
+          ? `現在の階級（${getMlbMinorLevel(player)}）では支配下助っ人としての実績は不足していますが、若さやポテンシャルを評価したNPB球団から【外国人枠・育成契約】のオファーが届きました！`
+          : `現在の階級（${getMlbMinorLevel(player)}）では3A以上の実績が不足しているため、NPB・KBO・CPBLからの獲得オファーは届きませんでした。\n米独立リーグから再起を図るか、引退を選択してください。`)
+        : (allAsianOffers.length > 0
+          ? (hasAsianOriginUs
+            ? `かつて所属した${originLgUs}をはじめ、アジア球界から外国人枠での獲得・復帰オファーが届きました！${offerRes.perfSummary ? `\n（評価対象: ${offerRes.perfSummary}）` : ""}`
+            : `アメリカ球界での実績・能力が評価され、アジア球界から助っ人外国人としての獲得オファーが届きました！${offerRes.perfSummary ? `\n（評価対象: ${offerRes.perfSummary}）` : ""}`)
+          : "アジア球界（NPB・KBO・CPBL）へ打診しましたが、今回は獲得オファーが届きませんでした。\n米独立リーグで再起を図るか、引退を選択してください。");
+
+      const chosenUs = await openUnifiedOfferBoard({
+        title: allAsianOffers.length > 0
+          ? (hasAsianOriginUs ? `🌏 【統合オファーボード】${originLgUs}古巣復帰・アジア球界` : "🌏 【統合オファーボード】アジア球界・助っ人オファー")
+          : "📭 【アジア球界】助っ人オファーなし",
+        text: modalDesc,
+        groups: usBoardGroups,
+        directActionsBottom: usBoardBottom
+      });
+
+      if (chosenUs && typeof chosenUs === "object" && chosenUs.teamKey) {
+        return applyAsianImportContract(chosenUs, isMidSeasonDfaReturn ? { midSeasonReason: "DFA→途中移籍" } : {});
+      }
+      if (chosenUs === "US_INDIE") {
+        await simulateUsIndieLeague(player.age || 25, "MLB→米独立L");
+        return `<span style="color: #2b6cb0; font-weight: bold;">🇺🇸 【米独立リーグ挑戦】 米国独立リーグでMLB・アジア球界への再昇格を目指します。</span><br>`;
+      }
+      player.isRetired = true;
+      return `<span style="color: #c53030; font-weight: bold;">⚾ 獲得オファーを見送り、現役引退を決断しました。</span><br>`;
+    }
+    if (isMidSeasonDfaReturn) {
+      player.pendingDirectMlbNpbDraft = true;
+      player.mlbRosterStatus = "RELEASED";
+      player.mlbIlStatus = null;
+      player.rehabGamesLeft = 0;
+      player.injuryGamesLeft = 0;
+      player.midSeasonDfaExited = true;
+      if (player.current1) player.current1.teamG = 162; // DFA後のMLB出場を即座に終了し秋のドラフトへ
+      await showAlertModal(
+        "🇯🇵 シーズン終了後のNPB逆輸入ドラフトへ",
+        "日本のドラフト会議未経験のため、NPB球団との契約はシーズン終了後のドラフト会議にて行われます。\nDFAされた球団のロスターを外れ、帰国してトレーニングに専念しながら秋のドラフト会議に備えます！",
+        "オフのドラフトへ備える"
+      );
+      return `<span style="color: #2b6cb0; font-weight: bold;">🇯🇵 【NPB復帰準備】 逆輸入ドラフト受験のためMLBロスターから離脱し、帰国調整に入りました（オフのドラフト会議にて入団先決定）。</span><br>`;
+    }
+    return await returnViaNPBDraftFromDirectMLB(isFromDFA);
+  }
+  const npbKeys = Object.keys(teamsData);
+  const picked = [];
+  if (player.npbLastTeamKey && teamsData[player.npbLastTeamKey]) {
+    picked.push(player.npbLastTeamKey);
+  }
+  const others = npbKeys.filter(k => !picked.includes(k));
+  for (let i = others.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [others[i], others[j]] = [others[j], others[i]];
+  }
+  while (picked.length < 6 && others.length > 0) {
+    picked.push(others.shift());
+  }
+
+  const s = player.stats;
+  const keys = getStatKeys(player.isPitcher);
+  const avgAbility = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+
+  // 直近のMLB成績とマイナー成績・能力・実績に応じてオファー球団数（0〜6球団）を変動させる
+  const lastHistR = Array.isArray(player.history) && player.history.length > 0 ? player.history[player.history.length - 1] : null;
+  const s1Mlb = (lastHistR && lastHistR.stats1) || player.current1 || {};
+  const minorEvalRet = typeof evaluateRecentMinorPerfAndPedigree === "function"
+    ? evaluateRecentMinorPerfAndPedigree(player)
+    : { minorRank: "AVERAGE", isMinorJourneyWithoutTopTier: false };
+  const recentMlbG = s1Mlb.g || 0;
+  let perfScore = 0;
+  if (recentMlbG >= 10) {
+    if (player.isPitcher) {
+      const ipM = (s1Mlb.ipOuts || 0) / 3;
+      const eraM = parseFloat(calcPitcherRates(s1Mlb).era);
+      if (ipM >= 120 && !isNaN(eraM) && eraM <= 3.50) perfScore += 1.6;
+      else if (ipM >= 50 && !isNaN(eraM) && eraM <= 4.10) perfScore += 0.9;
+      else if (!isNaN(eraM) && eraM > 5.20) perfScore -= 0.7;
+    } else {
+      const paM = (s1Mlb.ab || 0) + (s1Mlb.bb || 0) + (s1Mlb.hbp || 0) + (s1Mlb.sf || 0);
+      const opsM = parseFloat(calcRates(s1Mlb).ops) || 0;
+      if (paM >= 400 && opsM >= 0.800) perfScore += 1.6;
+      else if (paM >= 200 && opsM >= 0.720) perfScore += 0.9;
+      else if (paM < 50 || opsM < 0.620) perfScore -= 0.7;
+    }
+  }
+
+  let npbInterest = 1.6 + (avgAbility - 46) * 0.14 + perfScore;
+  if (recentMlbG < 10) {
+    if (minorEvalRet.minorRank === "POOR") npbInterest -= 2.2;
+    else if (minorEvalRet.minorRank === "AVERAGE") npbInterest -= 0.6;
+    else if (minorEvalRet.minorRank === "GOOD") npbInterest += 0.5;
+    else if (minorEvalRet.minorRank === "GREAT") npbInterest += 1.2;
+  }
+  const isMlb3AMinorsJp = player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS" && getMlbMinorLevel(player) === "3A";
+  if (player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS" && getMlbMinorLevel(player) !== "3A" && (player.career1?.g || 0) === 0) {
+    npbInterest -= 2.5;
+  }
+  if (isMlb3AMinorsJp && avgAbility >= 50 && (minorEvalRet.minorRank === "GOOD" || minorEvalRet.minorRank === "GREAT")) {
+    npbInterest += 0.8;
+  }
+  if (player.totalTitles > 0) npbInterest += 0.6;
+  if ((player.mlbMvpCount || 0) > 0) npbInterest += 0.7;
+  if (player.fanSupport >= 75) npbInterest += 0.5;
+  const curAgeNpbRet = player.age || 25;
+  if (curAgeNpbRet >= 41) npbInterest -= 2.8;
+  else if (curAgeNpbRet >= 38) npbInterest -= 2.0;
+  else if (curAgeNpbRet >= 35) npbInterest -= 1.3;
+  else if (curAgeNpbRet >= 33) npbInterest -= 0.6;
+  if (minorEvalRet.isMinorJourneyWithoutTopTier && curAgeNpbRet >= 34 && (minorEvalRet.minorRank === "POOR" || minorEvalRet.minorRank === "AVERAGE")) {
+    npbInterest -= 2.5;
+  }
+  if (isFromDFA) npbInterest -= 0.7;
+  npbInterest += (Math.random() - 0.5) * 1.2;
+  let npbOfferCount = Math.max(0, Math.min(6, Math.round(npbInterest)));
+  const mlbPedRet = getMlbPedigreeForNpb(player);
+  const hasNpbMainstayRet = (player.career1?.g || 0) >= 200 || (player.career1?.ipOuts || 0) >= 300 || (player.totalTitles || 0) > 0;
+  // 最低2球団保証は MLB 1軍実績保持者または NPB元主力実績がある場合のみ
+  if ((mlbPedRet.hasMlbPedigree || hasNpbMainstayRet) && npbOfferCount < 2) {
+    npbOfferCount = 2;
+  }
+
+  if (npbOfferCount === 0) {
+    const noNpbChoices = [
+      { label: "🔥 日本の独立リーグでプレーを続け、NPB復帰を目指す", value: "indie" }
+    ];
+    if ((player.age || 25) <= 36) {
+      const noNpbCtx = { eventType: isMidSeasonDfaReturn ? "MIDSEASON_DFA" : "MINOR_FA", fromLeague: "MLB", month: isMidSeasonDfaReturn ? estimateCurrentMonth(player) : 11 };
+      const kboNoNpbP = calculateCrossLeagueOfferChance(player, "KBO", noNpbCtx);
+      const cpblNoNpbP = calculateCrossLeagueOfferChance(player, "CPBL", noNpbCtx);
+      if (kboNoNpbP > 0 && Math.random() < kboNoNpbP) noNpbChoices.push({ label: `🇰🇷 【オファー有】KBO（韓国プロ野球）へ挑戦する\n${getCrossLeagueOfferReasonText(player, "KBO", noNpbCtx)}`, value: "KBO" });
+      if (cpblNoNpbP > 0 && Math.random() < cpblNoNpbP) noNpbChoices.push({ label: `🇹🇼 【オファー有】CPBL（台湾プロ野球）へ挑戦する\n${getCrossLeagueOfferReasonText(player, "CPBL", noNpbCtx)}`, value: "CPBL" });
+    }
+    noNpbChoices.push({ label: "⚾ ユニフォームを脱ぎ、現役を引退する", value: "retire" });
+
+    const noNpbChoice = await triggerEvent({
+      title: "📭 日本球界（NPB）：獲得オファーなし",
+      text: "日本球界の各球団へ復帰を打診しましたが、NPBからの獲得オファーは届きませんでした…。\n次の進路を選択してください。",
+      choices: noNpbChoices
+    });
+    if (noNpbChoice === "KBO" || noNpbChoice === "CPBL") {
+      const asianRes = await enterAsianLeagueMode(noNpbChoice);
+      if (asianRes && asianRes.retired) {
+        player.isRetired = true;
+        return asianRes.log || "";
+      }
+      if (asianRes && !asianRes.alreadyApplied) {
+        applyCrossLeagueTransition(asianRes.leagueMode, {
+          teamKey: asianRes.newTeam,
+          salary: asianRes.salary,
+          years: 1,
+          contractYearsLeft: 0,
+          isIkusei: Boolean(asianRes.isIkuseiContract),
+          kboSlotType: asianRes.kboSlotType,
+          defaultKboForeignSlot: "ASIA_QUARTER",
+          managerTrust: 54,
+          resetRivalRating: true,
+          resetTeamMoveCounts: true
+        });
+      }
+      const aName = getTeamInfo(player.teamKey).name;
+      const aFlag = player.leagueMode === "KBO" ? "🇰🇷" : "🇹🇼";
+      recordCareerHighlight(`${aFlag} MLB退団後、${player.leagueMode}（${aName}）へ移籍。`);
+      return asianRes.log || `<span style="color: #0f766e; font-weight: bold;">${aFlag} 【${player.leagueMode}移籍】 ${aName}と契約し、${player.leagueMode}で現役続行します！（年俸${formatMoney(player.salary)}円）</span><br>`;
+    }
+    if (noNpbChoice === "indie" && typeof simulateIndependentLeagueForNPBReturn === "function") {
+      const prevMlbTeamNameInd = isMidSeasonDfaReturn ? getTeamInfo(player.teamKey).name : "";
+      const prevMlbSalaryInd = isMidSeasonDfaReturn ? (player.salary || 0) : 0;
+      const prevMlbStintsInd = isMidSeasonDfaReturn && Array.isArray(player.currentSeasonStints) ? [...player.currentSeasonStints] : [];
+      const prevMlbStint1Ind = isMidSeasonDfaReturn ? diffStatObjects(player.current1, player.stintBase1) : null;
+      const prevMlbStint2Ind = isMidSeasonDfaReturn ? diffStatObjects(player.current2, player.stintBase2) : null;
+      const prevMlbSnap1Ind = isMidSeasonDfaReturn && player.current1 ? { ...player.current1 } : null;
+      const prevMlbSnap2Ind = isMidSeasonDfaReturn && player.current2 ? { ...player.current2 } : null;
+      const prevLineupLabelInd = (isMidSeasonDfaReturn && !player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "";
+
+      const indieRes = await simulateIndependentLeagueForNPBReturn({ indieCountry: "JP" });
+      if (indieRes && indieRes.enteredJpIndie) {
+        if (isMidSeasonDfaReturn) {
+          let pushedAnyMlbRowInd = false;
+          prevMlbStintsInd.forEach((st, idx) => {
+            const isCont = idx > 0;
+            player.history.push({
+              year: st.year || player.calendarYear,
+              age: st.age || player.age,
+              leagueMode: st.leagueMode || "MLB",
+              teamName: st.teamName || prevMlbTeamNameInd,
+              teamRank: null,
+              posName: st.posName || player.posName,
+              lineupLabel: st.lineupLabel || "",
+              salary: isCont ? 0 : (st.salary || prevMlbSalaryInd),
+              isContinuationStint: isCont,
+              isMidSeasonStint: true,
+              stintNote: st.stintNote || "途中移籍",
+              ovr: st.ovr || (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null),
+              stats1: st.stats1 || createStatObject(player.isPitcher),
+              stats2: st.stats2 || createStatObject(player.isPitcher),
+              titles: [],
+              farmTitles: []
+            });
+            pushedAnyMlbRowInd = true;
+          });
+          if (hasStintActivity(prevMlbStint1Ind, prevMlbStint2Ind)) {
+            player.history.push({
+              year: player.calendarYear,
+              age: player.age,
+              leagueMode: "MLB",
+              teamName: prevMlbTeamNameInd,
+              teamRank: null,
+              posName: player.posName,
+              lineupLabel: prevLineupLabelInd,
+              salary: pushedAnyMlbRowInd ? 0 : prevMlbSalaryInd,
+              isContinuationStint: pushedAnyMlbRowInd,
+              isMidSeasonStint: true,
+              stintNote: "DFA→日本独立L",
+              ovr: typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null,
+              stats1: prevMlbStint1Ind,
+              stats2: prevMlbStint2Ind,
+              titles: [],
+              farmTitles: []
+            });
+            pushedAnyMlbRowInd = true;
+          }
+          if (pushedAnyMlbRowInd) {
+            player._hasRecordedStintThisYear = player.calendarYear;
+          }
+          if (prevMlbSnap1Ind) {
+            for (let k in prevMlbSnap1Ind) {
+              if (k !== "teamG") player.career1[k] = (player.career1[k] || 0) + (prevMlbSnap1Ind[k] || 0);
+            }
+          }
+          if (prevMlbSnap2Ind) {
+            for (let k in prevMlbSnap2Ind) {
+              if (k !== "teamG") player.career2[k] = (player.career2[k] || 0) + (prevMlbSnap2Ind[k] || 0);
+            }
+          }
+          player.currentSeasonStints = [];
+          player.stintBase1 = null;
+          player.stintBase2 = null;
+  player.stintBase2ByLevel = null;
+          player.pendingNpbReturnNextYear = false;
+        }
+        cleanupMlbStatusOnLeave("JP_INDIE");
+        player.indieYearsInRow = Math.max(1, player.indieYearsInRow || 1);
+        player.isRetired = false;
+        return indieRes.log || "";
+      }
+      if (indieRes && !indieRes.retired && indieRes.newTeam) {
+        clearForeignLeagueTransientState("NPB");
+        player.leagueMode = "NPB";
+        player.hasPlayedNPB = true;
+        player.teamKey = indieRes.newTeam;
+        recordPlayerTeamMove(false, true);
+        player.rivalRating = generateRivalRating(false);
+        player.salary = indieRes.salary || 420;
+        player.contractYearsLeft = 0;
+        player.contractAnnualSalary = 0;
+        player.isMultiYearContract = false;
+        player.isIkusei = Boolean(indieRes.isIkuseiContract);
+        player.hasDomesticFA = false;
+        player.faTotalDays = 0;
+        player.faRequirementDays = 580;
+        player.managerTrust = 55;
+        recordCareerHighlight(`🔥 MLBからオファーなしの末、独立リーグ（${indieRes.indieTeamName || "独立L"}）を経て${teamsData[indieRes.newTeam].name}へNPB復帰。`);
+        return `<span style="color: #2f855a; font-weight: bold;">🔥 【独立リーグ経由でNPB復帰】 独立リーグ（${indieRes.indieTeamName || "独立L"}）での奮闘が認められ、${teamsData[indieRes.newTeam].name}へ復帰しました！（年俸${formatMoney(player.salary)}円）</span><br>`;
+      }
+    }
+    player.isRetired = true;
+    return `<span style="color: #c53030; font-weight: bold;">📭 【現役引退】 日米球界からの獲得オファーはなく、現役引退となりました。</span><br>`;
+  }
+
+  const npbCalcRet = calculateNpbReturnOffer(player, { isFromDFA });
+  const targetOfferLen = npbCalcRet.isBiddingWar ? Math.max(2, Math.min(4, picked.length)) : npbOfferCount;
+  const pickedOffers = picked.slice(0, targetOfferLen);
+  const baseReturnSal = npbCalcRet.salary;
+
+  const choices = pickedOffers.map((teamKey, idx) => {
+    const t = teamsData[teamKey];
+    const ikuseiProbRet = npbCalcRet.ikuseiSalary > 0
+      ? (minorEvalRet.minorRank === "POOR" ? 0.65 : 0.45)
+      : 0;
+    const isIkuseiOffer = ikuseiProbRet > 0 && Math.random() < ikuseiProbRet;
+    const calcYrs = isIkuseiOffer
+      ? 1
+      : calcOfferContractYears({
+        age: player.age,
+        avgAbility: avgAbility || 50,
+        perfLevel: avgAbility >= 60 ? 2 : 1,
+        minYears: npbCalcRet.minYears || 1,
+        maxYears: npbCalcRet.maxYears || 1
+      });
+    const years = isIkuseiOffer ? 1 : Math.max(npbCalcRet.minYears || 1, Math.min(npbCalcRet.maxYears || 1, calcYrs));
+    const isOldTeam = (teamKey === player.npbLastTeamKey && idx === 0);
+    const teamMult = isOldTeam ? (1.03 + Math.random() * 0.12) : (0.94 + Math.random() * 0.16);
+    const annualSalary = isIkuseiOffer
+      ? npbCalcRet.ikuseiSalary
+      : Math.min(
+        npbCalcRet.maxSal,
+        Math.max(npbCalcRet.minSal, Math.round((baseReturnSal * teamMult) / 100) * 100)
+      );
+    const oldTag = isOldTeam ? "【古巣】" : "";
+    const rivalRating = generateRivalRating(false);
+    const valLbl = getOfferValuationLabel(annualSalary, player.salary || 0, "NPB");
+    const yrDisp = years === 1 ? "単年" : `${years}年`;
+    if (isIkuseiOffer) {
+      return {
+        label: `🌱 ${oldTag}${t.name}（${t.league === "P" ? "パ" : "セ"} / ${getRivalLabel(rivalRating, false)}）｜ 育成契約 年俸${formatMoney(annualSalary)}円｜ ${valLbl}`,
+        value: { teamKey, years: 1, annualSalary, rivalRating, isIkuseiOffer: true }
+      };
+    }
+    return {
+      label: `🇯🇵 ${oldTag}${t.name}（${t.league === "P" ? "パ" : "セ"} / ${getRivalLabel(rivalRating, false)}）｜ ${yrDisp} 年俸${formatMoney(annualSalary)}円（総額${formatMoney(annualSalary * years)}円）｜ ${valLbl}`,
+      value: { teamKey, years, annualSalary, rivalRating, isIkuseiOffer: false }
+    };
+  });
+
+  if (isFromDFA) {
+    choices.push({ label: "⚾ オファーを受けず、このまま現役を引退する", value: null });
+  }
+
+  const deadlineNote = isMidSeasonDfaReturn
+    ? (isAfterJulyDeadline
+      ? "\n※7月31日の支配下登録期限を過ぎているため、来季からの日本球界復帰となります。"
+      : "\n※7月以前の帰国となるため、今季の残り試合から日本球界で出場します。")
+    : "";
+  const bidWarNote = npbCalcRet.isBiddingWar && pickedOffers.length >= 2
+    ? `\n🔥 【複数球団争奪戦】 ${npbCalcRet.tierLabel}として${pickedOffers.length}球団が大型条件を提示し競合しています！`
+    : `\n【査定区分】 ${npbCalcRet.tierLabel}`;
+
+  const retReasonLine = getCrossLeagueOfferReasonText(player, "NPB", {
+    eventType: isMidSeasonDfaReturn ? "MIDSEASON_DFA" : "MINOR_FA",
+    fromLeague: "MLB",
+    month: isMidSeasonDfaReturn ? estimateCurrentMonth(player) : 11
+  });
+
+  const chosen = await triggerEvent({
+    title: npbCalcRet.isBiddingWar && pickedOffers.length >= 2
+      ? "🇯🇵 🔥 日本球界（NPB）復帰オファー【複数球団争奪戦】"
+      : "🇯🇵 日本球界（NPB）復帰オファー",
+    text: `${retReasonLine}\n\n日本球界復帰に向けて${pickedOffers.length}球団からオファーが届きました！${bidWarNote}\n復帰先の球団を選択してください（NPBは143試合制です）。${deadlineNote}`,
+    choices
+  });
+
+  if (!chosen) {
+    player.isRetired = true;
+    return `<span style="color: #744210; font-weight: bold;">🎤 日本球界からのオファーを辞退し、現役引退を決断しました。</span><br>`;
+  }
+
+  const prevMlbTeamName = getTeamInfo(player.teamKey).name;
+  if (isMidSeasonDfaReturn && !isAfterJulyDeadline) {
+    // 7月以前：今季ここまでのMLB成績を履歴に確定し、NPBの残り試合から日本成績をスタート
+    const stintsPrev = Array.isArray(player.currentSeasonStints) ? player.currentSeasonStints : [];
+    const mlbCurStint1 = diffStatObjects(player.current1, player.stintBase1);
+    const mlbCurStint2 = diffStatObjects(player.current2, player.stintBase2);
+    const mlbSnap = { ...player.current1 };
+    const mlbSnap2 = { ...player.current2 };
+    const npbStartTeamG = Math.max(1, Math.min(130, Math.round((midSeasonTeamG / 162) * 143)));
+    let pushedAnyMlbRow = false;
+    stintsPrev.forEach((st, idx) => {
+      const isCont = idx > 0;
+      player.history.push({
+        year: st.year || player.calendarYear,
+        age: st.age || player.age,
+        leagueMode: st.leagueMode || "MLB",
+        teamName: st.teamName || prevMlbTeamName,
+        teamRank: null,
+        posName: st.posName || player.posName,
+        lineupLabel: st.lineupLabel || "",
+        salary: isCont ? 0 : (st.salary || player.salary),
+        isContinuationStint: isCont,
+        isMidSeasonStint: true,
+        stintNote: st.stintNote || "途中移籍",
+        ovr: st.ovr || (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null),
+        stats1: st.stats1 || createStatObject(player.isPitcher),
+        stats2: st.stats2 || createStatObject(player.isPitcher),
+        titles: [],
+        farmTitles: []
+      });
+      pushedAnyMlbRow = true;
+    });
+    if (hasStintActivity(mlbCurStint1, mlbCurStint2)) {
+      player.history.push({
+        year: player.calendarYear,
+        age: player.age,
+        leagueMode: "MLB",
+        teamName: prevMlbTeamName,
+        teamRank: null,
+        posName: player.posName,
+        lineupLabel: (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "",
+        salary: pushedAnyMlbRow ? 0 : player.salary,
+        isContinuationStint: pushedAnyMlbRow,
+        isMidSeasonStint: true,
+        stintNote: "DFA→途中帰国",
+        ovr: typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null,
+        stats1: mlbCurStint1,
+        stats2: mlbCurStint2,
+        titles: [],
+        farmTitles: []
+      });
+      pushedAnyMlbRow = true;
+    }
+    if (pushedAnyMlbRow) {
+      player._hasRecordedStintThisYear = player.calendarYear;
+    }
+    for (let k in mlbSnap) {
+      if (k !== "teamG") player.career1[k] = (player.career1[k] || 0) + (mlbSnap[k] || 0);
+    }
+    for (let k in mlbSnap2) {
+      if (k !== "teamG") player.career2[k] = (player.career2[k] || 0) + (mlbSnap2[k] || 0);
+    }
+    player.current1 = createStatObject(player.isPitcher);
+    player.current2 = createStatObject(player.isPitcher);
+    player.currentSeasonStints = [];
+    player.stintBase1 = null;
+    player.stintBase2 = null;
+  player.stintBase2ByLevel = null;
+    player.current1.teamG = npbStartTeamG;
+    player.pendingNpbReturnNextYear = false;
+  } else if (isAfterJulyDeadline) {
+    // 8月以降：今季MLB成績を確定・リセットしたうえで来季からの日本球界復帰（今季残りは調整）
+    const stintsPrevAfter = Array.isArray(player.currentSeasonStints) ? player.currentSeasonStints : [];
+    const mlbCurStint1After = diffStatObjects(player.current1, player.stintBase1);
+    const mlbCurStint2After = diffStatObjects(player.current2, player.stintBase2);
+    const mlbSnapAfter = { ...player.current1 };
+    const mlbSnap2After = { ...player.current2 };
+    let pushedAnyMlbRowAfter = false;
+    if (!Array.isArray(player.history)) player.history = [];
+    stintsPrevAfter.forEach((st, idx) => {
+      const isCont = idx > 0;
+      player.history.push({
+        year: st.year || player.calendarYear,
+        age: st.age || player.age,
+        leagueMode: st.leagueMode || "MLB",
+        teamName: st.teamName || prevMlbTeamName,
+        teamRank: null,
+        posName: st.posName || player.posName,
+        lineupLabel: st.lineupLabel || "",
+        salary: isCont ? 0 : (st.salary || player.salary),
+        isContinuationStint: isCont,
+        isMidSeasonStint: true,
+        stintNote: st.stintNote || "途中移籍",
+        ovr: st.ovr || (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null),
+        stats1: st.stats1 || createStatObject(player.isPitcher),
+        stats2: st.stats2 || createStatObject(player.isPitcher),
+        titles: [],
+        farmTitles: []
+      });
+      pushedAnyMlbRowAfter = true;
+    });
+    if (hasStintActivity(mlbCurStint1After, mlbCurStint2After)) {
+      player.history.push({
+        year: player.calendarYear,
+        age: player.age,
+        leagueMode: "MLB",
+        teamName: prevMlbTeamName,
+        teamRank: null,
+        posName: player.posName,
+        lineupLabel: (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "",
+        salary: pushedAnyMlbRowAfter ? 0 : player.salary,
+        isContinuationStint: pushedAnyMlbRowAfter,
+        isMidSeasonStint: true,
+        stintNote: "DFA→来季NPB復帰",
+        ovr: typeof getPlayerOvr === "function" ? getPlayerOvr(player) : null,
+        stats1: mlbCurStint1After,
+        stats2: mlbCurStint2After,
+        titles: [],
+        farmTitles: []
+      });
+      pushedAnyMlbRowAfter = true;
+    }
+    if (pushedAnyMlbRowAfter) {
+      player._hasRecordedStintThisYear = player.calendarYear;
+    }
+    for (let k in mlbSnapAfter) {
+      if (k !== "teamG") player.career1[k] = (player.career1[k] || 0) + (mlbSnapAfter[k] || 0);
+    }
+    for (let k in mlbSnap2After) {
+      if (k !== "teamG") player.career2[k] = (player.career2[k] || 0) + (mlbSnap2After[k] || 0);
+    }
+    player.current1 = createStatObject(player.isPitcher);
+    player.current2 = createStatObject(player.isPitcher);
+    player.currentSeasonStints = [];
+    player.stintBase1 = null;
+    player.stintBase2 = null;
+    player.stintBase2ByLevel = null;
+    player.current2ByLevel = null;
+    player.current1.teamG = 143;
+    player.pendingNpbReturnNextYear = true;
+    player._skipHistoryPushOnWrapOnce = true;
+  }
+
+  cleanupMlbStatusOnLeave("NPB");
+  player.leagueMode = "NPB";
+  player.teamKey = chosen.teamKey;
+  recordPlayerTeamMove(false, true);
+  player.rivalRating = chosen.rivalRating || generateRivalRating(false);
+  player.salary = chosen.annualSalary;
+  player.contractYearsLeft = chosen.years;
+  player.contractAnnualSalary = chosen.annualSalary;
+  player.isMultiYearContract = chosen.years >= 2;
+  if (player.savedNpbFaState && typeof player.savedNpbFaState === "object") {
+    player.faTotalDays = player.savedNpbFaState.faTotalDays || 0;
+    player.overseasFaDays = player.savedNpbFaState.overseasFaDays || 0;
+    player.faRequirementDays = player.savedNpbFaState.faRequirementDays || 1015;
+    player.hasDomesticFA = (player.faTotalDays || 0) >= (player.faRequirementDays || 1015);
+    delete player.savedNpbFaState;
+  } else {
+    player.hasDomesticFA = false;
+    player.faTotalDays = 0;
+    player.overseasFaDays = 0;
+    player.faRequirementDays = 580;
+  }
+  player.postingApproved = false;
+  if (chosen.isIkuseiOffer) {
+    ensureIkuseiState(player);
+    player.isIkusei = true;
+    player.ikuseiYears = 1;
+    player.ikuseiType = "TRANSFER";
+    player.previousUniformNumber = null;
+    if (!player.uniformNumber || player.uniformNumber < 100) {
+      player.uniformNumber = Math.floor(Math.random() * 45) + 105;
+    }
+    player.managerTrust = 42;
+  } else {
+    player.managerTrust = 65;
+  }
+
+  // NPB復帰時再補正（ヒステリシスH ＋ 実戦ブランクB(1)）
+  const lastHist = Array.isArray(player.history) && player.history.length > 0 ? player.history[player.history.length - 1] : null;
+  const lastS1 = lastHist ? lastHist.stats1 : null;
+  const hyst = {};
+  let rustMult = 0.99;
+  if (lastS1) {
+    if (player.isPitcher) {
+      const ipOuts = lastS1.ipOuts || 0;
+      const g = lastS1.g || 0;
+      if (ipOuts >= 60 && ((lastS1.bb || 0) * 27) / ipOuts > 4.20) {
+        hyst.control = 0.95;
+      }
+      if (player.learnedMLBPitch) {
+        hyst.breaking = 1.03;
+        hyst.velocity = 1.02;
+      }
+      if (ipOuts < 150 && g < 28) rustMult = 0.93;
+    } else {
+      const ab = lastS1.ab || 0;
+      const pa = ab + (lastS1.bb || 0) + (lastS1.hbp || 0) + (lastS1.sf || 0);
+      const ops = parseFloat(calcRates(lastS1).ops) || 0;
+      if (ab >= 100 && ops < 0.650) {
+        hyst.power = 0.94;
+        hyst.contact = 0.96;
+      }
+      if (pa < 220) rustMult = 0.93;
+    }
+  }
+  player.npbReturnHysteresis = Object.keys(hyst).length > 0 ? hyst : null;
+  player.npbReturnRustMult = rustMult;
+  const timingTag = isAfterJulyDeadline
+    ? `来季からの${teamsData[chosen.teamKey].name}復帰決定（7月31日期限経過のため今季残りは調整）`
+    : (isMidSeasonDfaReturn
+      ? `${teamsData[chosen.teamKey].name}へ即日復帰決定（今季残り試合からNPBで出場）`
+      : `${teamsData[chosen.teamKey].name}へ復帰決定`);
+  recordCareerHighlight(`🇯🇵 MLBから${teamsData[chosen.teamKey].name}へ日本球界復帰（年俸${formatMoney(chosen.annualSalary)}円）。`);
+
+  return `<span style="color: #2f855a; font-size: 14px; font-weight: bold;">🇯🇵 【日本球界復帰】 ${timingTag}！（${chosen.years}年 年俸${formatMoney(chosen.annualSalary)}円）</span><br>`;
+}
