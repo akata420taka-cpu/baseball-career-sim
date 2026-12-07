@@ -13,13 +13,12 @@
   <div class="top-bar">
     <div class="brand-wrap">
       <span class="brand-emblem">⚾</span>
-      <div class="brand-titles">
+      <div>
         <h1 style="margin-bottom: 0;">野球キャリアシミュレーター</h1>
         <span class="brand-sub">PRO BASEBALL FRANCHISE &amp; PLAYER LIFE</span>
       </div>
     </div>
     <div class="top-actions">
-      <button type="button" id="topGuideBtn" class="fast-toggle-btn top-guide-btn" onclick="openGameGuideModal()" title="指標の見方・ゲームシステム・操作ガイドを表示します">📖 ガイド</button>
       <button type="button" id="mobileUiToggleBtn" class="fast-toggle-btn" onclick="toggleMobileUiMode()" title="スマホ向けのアプリ風レイアウト（下部ナビ＋固定操作バー）を切り替えます">📱 スマホUI: 自動</button>
       <button type="button" id="fastModeToggleTop" class="fast-toggle-btn" onclick="toggleFastForwardMode()" title="ONにすると確認だけの単発通知ポップアップを自動スキップし、ノンストップでテンポよく進行します">⚡ サクサク進行: OFF</button>
       <span id="saveStatusBadge" class="save-badge"></span>
@@ -32,138 +31,100 @@
     <div class="create-hero">
       <div class="create-hero-text">
         <h2>⚾ 新規選手作成（高校野球編スタート）</h2>
-        <p>高校からプロ入り、FA・メジャー挑戦まで、あなただけの野球人生を歩もう！</p>
+        <p>高校・大学・社会人・独立リーグからプロ入り、そしてFAやメジャー挑戦まで。あなただけの野球人生を刻もう！</p>
       </div>
       <button type="button" id="randomizeCreateBtn" class="btn-randomize-create" onclick="randomizeCreatePlayer()">🎲 おまかせ</button>
     </div>
 
     <div class="create-layout">
       <div class="create-main-col">
-        <!-- 1. プロフィール -->
-        <section class="create-step-card">
-          <div class="create-step-header">
-            <span class="create-step-badge">1</span>
-            <div>
-              <h3>1. プロフィール</h3>
-              <p>スタート舞台と選手名を設定します</p>
-            </div>
-          </div>
-          <div class="create-basic-row" style="margin-bottom: 0;">
-            <div class="form-group">
-              <label for="inputNationality">🌍 出身国・スタート舞台</label>
-              <select id="inputNationality" onchange="onNationalitySelectChange()">
-                <option value="JPN" selected>🇯🇵 日本（高校野球・甲子園 ➔ NPB／海外挑戦）</option>
-                <option value="KOR">🇰🇷 韓国（韓国野球 ➔ KBOドラフト／海外挑戦）</option>
-                <option value="TWN">🇹🇼 台湾（台湾野球 ➔ CPBLドラフト／海外挑戦）</option>
-                <option value="USA">🇺🇸 アメリカ（米国高校・NCAA ➔ MLBドラフト）</option>
-              </select>
-              <p class="create-help-line">国ごとに高校〜プロ・ドラフト環境が変化します。</p>
-            </div>
-
-            <div class="form-group">
-              <label for="inputName">📝 選手名</label>
-              <input type="text" id="inputName" placeholder="名前を入力（未入力ならランダム設定）">
-              <p class="create-help-line">未入力なら出身国に合わせて自動命名します。</p>
-            </div>
-          </div>
-        </section>
-
-        <!-- 2. 投打・守備 -->
-        <section class="create-step-card">
-          <div class="create-step-header">
-            <span class="create-step-badge">2</span>
-            <div>
-              <h3>2. 投打・守備</h3>
-              <p>利き腕・打席とメインポジションを選びます</p>
-            </div>
-          </div>
-          <div class="create-basic-row" style="margin-bottom: 12px;">
-            <div class="form-group">
-              <label for="inputThrows">🖐️ 投げ手（Throws）</label>
-              <select id="inputThrows" onchange="onThrowsOrBatsChange()">
-                <option value="R" selected>右投（Right）</option>
-                <option value="L">左投（Left）</option>
-              </select>
-              <p class="create-help-line">左投げは二塁・三塁・遊撃を守れません。</p>
-            </div>
-            <div class="form-group">
-              <label for="inputBats">🏏 打ち手（Bats）</label>
-              <select id="inputBats" onchange="onThrowsOrBatsChange()">
-                <option value="R" selected>右打（長打力◎）</option>
-                <option value="L">左打（安打・出塁◎／併殺減）</option>
-                <option value="S">両打（スイッチ・安定感◎）</option>
-              </select>
-              <p class="create-help-line">右は長打、左は出塁・内野安打、両打は安定感が強み。</p>
-            </div>
-          </div>
-
-          <div class="form-group" style="margin-bottom: 0;">
-            <label>🧤 守備位置（ポジション）</label>
-            <div id="leftThrowPosNotice" style="display:none; font-size:12px; color:#92400e; background:#fef3c7; border:1px solid #f59e0b66; padding:6px 10px; border-radius:6px; margin-bottom:8px;"></div>
-            <div id="posQuickCards" class="choice-chip-grid"></div>
-            <p class="create-help-line">アマ期のメイン守備です（プロ後のコンバートも可）。</p>
-            <select id="inputPosition" onchange="onPositionSelectChange()" class="sr-select-sync">
-              <optgroup label="野手">
-                <option value="C">捕手（キャッチャー）</option>
-                <option value="1B">一塁手（ファースト）</option>
-                <option value="2B">二塁手（セカンド）</option>
-                <option value="3B">三塁手（サード）</option>
-                <option value="SS" selected>遊撃手（ショート）</option>
-                <option value="OF">外野手（アウトフィルダー）</option>
-              </optgroup>
-              <optgroup label="投手">
-                <option value="SP">先発投手（スターター）</option>
-                <option value="RP">中継ぎ投手（リリーフ）</option>
-              </optgroup>
+        <div class="create-basic-row">
+          <div class="form-group">
+            <label for="inputNationality">🌍 出身国・スタート舞台</label>
+            <select id="inputNationality" onchange="onNationalitySelectChange()">
+              <option value="JPN" selected>🇯🇵 日本（高校野球・甲子園 ➔ NPB／海外挑戦）</option>
+              <option value="KOR">🇰🇷 韓国（韓国野球 ➔ KBOドラフト／海外挑戦）</option>
+              <option value="TWN">🇹🇼 台湾（台湾野球 ➔ CPBLドラフト／海外挑戦）</option>
+              <option value="USA">🇺🇸 アメリカ（米国高校・NCAA ➔ MLBドラフト）</option>
             </select>
           </div>
 
-          <div id="pitchFormGroup" class="form-group create-pitch-form-box" style="display: none;">
-            <label for="inputPitchForm" style="margin-bottom: 6px;">🌀 投げ方（投球フォーム）</label>
-            <select id="inputPitchForm" onchange="onPitchFormSelectChange()">
-              <option value="OVER">オーバースロー（本格派・剛速球＆奪三振型）</option>
-              <option value="THREE_QUARTER" selected>スリークォーター（標準・成長バランス最良）</option>
-              <option value="SIDE">サイドスロー（制球・ゴロ打ち◎／リリーフ適性）</option>
-              <option value="UNDER">アンダースロー（技巧派・被本塁打少＆初見殺し）</option>
-            </select>
-            <div id="pitchFormFeatureNote" class="create-help-line" style="margin-top:6px;">特徴：すべて標準（×1.00）、成長バランス最良</div>
+          <div class="form-group">
+            <label for="inputName">📝 選手名</label>
+            <input type="text" id="inputName" placeholder="名前を入力（未入力ならランダム設定）">
           </div>
-        </section>
+        </div>
 
-        <!-- 3. 素質・オプション -->
-        <section class="create-step-card">
-          <div class="create-step-header">
-            <span class="create-step-badge">3</span>
-            <div>
-              <h3>3. 素質・オプション</h3>
-              <p>成長タイプと契約・お題設定を調整します</p>
-            </div>
+        <div class="create-basic-row" style="margin-bottom: 12px;">
+          <div class="form-group">
+            <label for="inputThrows">🖐️ 投げ手（Throws）</label>
+            <select id="inputThrows" onchange="onThrowsOrBatsChange()">
+              <option value="R" selected>右投（Right）</option>
+              <option value="L">左投（Left）</option>
+            </select>
           </div>
-          <div class="type-weakness-row">
-            <div class="form-group">
-              <label>✨ アピールポイント（素質・成長タイプ）</label>
-              <p class="create-help-line" style="margin: -2px 0 8px 0;">初期能力とプロで伸びやすい長所が決まります。</p>
-              <div id="typeQuickCards" class="type-card-grid"></div>
-              <select id="inputType" onchange="onTypeSelectChange()" class="sr-select-sync">
-                <option value="slugger">スラッガー（パワー特化・長距離砲）</option>
-                <option value="contact">アベレージヒッター（ミート・選球眼重視）</option>
-                <option value="speedstar">スピードスター（走力特化・盗塁＆広い守備範囲）</option>
-                <option value="defender">守備職人（守備力・肩力特化）</option>
-                <option value="athlete">アスリート（身体能力重視・走攻守の素材型）</option>
-                <option value="allRounder">バランス型（弱点の少ない万能タイプ）</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label>🎭 弱点・クセ</label>
-              <p class="create-help-line" style="margin: -2px 0 8px 0;">標準以外は一部能力・故障率に個性が出ます。</p>
-              <div id="weaknessQuickCards" class="type-card-grid"></div>
-              <select id="inputWeakness" onchange="onWeaknessSelectChange()" class="sr-select-sync">
-                <option value="none">標準（弱点なし）</option>
-              </select>
-            </div>
+          <div class="form-group">
+            <label for="inputBats">🏏 打ち手（Bats）</label>
+            <select id="inputBats" onchange="onThrowsOrBatsChange()">
+              <option value="R" selected>右打（長打力◎）</option>
+              <option value="L">左打（安打・出塁◎／併殺減）</option>
+              <option value="S">両打（スイッチ・安定感◎）</option>
+            </select>
           </div>
-          <div id="createOptionsHost"></div>
-        </section>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 16px;">
+          <label>🧤 守備位置（ポジション）</label>
+          <div id="leftThrowPosNotice" style="display:none; font-size:12px; color:#92400e; background:#fef3c7; border:1px solid #f59e0b66; padding:6px 10px; border-radius:6px; margin-bottom:8px;"></div>
+          <div id="posQuickCards" class="choice-chip-grid"></div>
+          <select id="inputPosition" onchange="onPositionSelectChange()" class="sr-select-sync">
+            <optgroup label="野手">
+              <option value="C">捕手（キャッチャー）</option>
+              <option value="1B">一塁手（ファースト）</option>
+              <option value="2B">二塁手（セカンド）</option>
+              <option value="3B">三塁手（サード）</option>
+              <option value="SS" selected>遊撃手（ショート）</option>
+              <option value="OF">外野手（アウトフィルダー）</option>
+            </optgroup>
+            <optgroup label="投手">
+              <option value="SP">先発投手（スターター）</option>
+              <option value="RP">中継ぎ投手（リリーフ）</option>
+            </optgroup>
+          </select>
+        </div>
+
+        <div id="pitchFormGroup" class="form-group" style="margin-bottom: 16px; display: none; background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #2563eb; border-radius:8px; padding:10px 12px;">
+          <label for="inputPitchForm" style="margin-bottom: 6px;">🌀 投げ方（投球フォーム）</label>
+          <select id="inputPitchForm" onchange="onPitchFormSelectChange()">
+            <option value="OVER">オーバースロー（本格派・剛速球＆奪三振型）</option>
+            <option value="THREE_QUARTER" selected>スリークォーター（標準・成長バランス最良）</option>
+            <option value="SIDE">サイドスロー（制球・ゴロ打ち◎／リリーフ適性）</option>
+            <option value="UNDER">アンダースロー（技巧派・被本塁打少＆初見殺し）</option>
+          </select>
+          <div id="pitchFormFeatureNote" style="font-size:12px; color:#475569; margin-top:4px;">特徴：すべて標準（×1.00）、成長バランス最良</div>
+        </div>
+
+      <div class="type-weakness-row">
+        <div class="form-group">
+          <label>✨ アピールポイント（素質・成長タイプ）</label>
+          <div id="typeQuickCards" class="type-card-grid"></div>
+          <select id="inputType" onchange="onTypeSelectChange()" class="sr-select-sync">
+            <option value="slugger">スラッガー（パワー特化・長距離砲）</option>
+            <option value="contact">アベレージヒッター（ミート・選球眼重視）</option>
+            <option value="speedstar">スピードスター（走力特化・盗塁＆広い守備範囲）</option>
+            <option value="defender">守備職人（守備力・肩力特化）</option>
+            <option value="athlete">アスリート（身体能力重視・走攻守の素材型）</option>
+            <option value="allRounder">バランス型（弱点の少ない万能タイプ）</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>🎭 弱点・クセ</label>
+          <div id="weaknessQuickCards" class="type-card-grid"></div>
+          <select id="inputWeakness" onchange="onWeaknessSelectChange()" class="sr-select-sync">
+            <option value="none">標準（弱点なし）</option>
+          </select>
+        </div>
+      </div>
       </div>
 
       <div class="create-preview-panel">
@@ -173,10 +134,6 @@
           <span id="createPreviewNote" style="font-size: 12px; color: #64748b;">高校入学時点の基礎能力目安（※個人差・天才肌補正あり）</span>
         </div>
         <div id="createPreviewBars" class="preview-bars"></div>
-        <div class="create-mode-guide">
-          <strong>⚡ サクサク進行（右上）：</strong>
-          <span>単発通知を自動通過してテンポUP（重要選択では停止）。</span>
-        </div>
         <div class="create-cta-wrap">
           <button id="startCareerBtn" class="btn-primary-hero" onclick="startHighSchool()">🏫 高校に入学して野球人生を始める</button>
         </div>
@@ -249,8 +206,7 @@
     <div class="card pro-main-card">
       <div id="teamAccentBar" class="team-accent-bar"></div>
       <div id="proHeaderArea" class="header-area">
-        <!-- 上段：アイデンティティ -->
-        <div class="profile-row header-tier-identity">
+        <div class="profile-row">
           <div class="profile-main">
             <span id="playerTeamBadge" class="team-badge" onclick="openNpbStandingsAndColorsModal()" style="cursor:pointer;" title="クリックで順位表・球団情報を表示">球団</span>
             <span id="playerTeamIdentityBadge" class="team-identity-chip" style="display:none;" onclick="openNpbStandingsAndColorsModal()" title="クリックで順位表・球団情報を表示"></span>
@@ -263,14 +219,8 @@
           </div>
         </div>
 
-        <!-- 中段：契約＆KPIハイライト -->
-        <div class="header-tier-kpi">
-          <div id="quickSeasonStatsBar" class="quick-season-stats-bar"></div>
-        </div>
-
-        <!-- 下段：詳細ステータス＆FA進捗 -->
-        <div class="info-groups header-tier-details">
-          <!-- 左パネル：契約・資金・FA進捗（主役情報：年俸・FA到達） -->
+        <div class="info-groups">
+          <!-- 左パネル：契約・資金・FA進捗（バッジではなく整然としたステータス行） -->
           <div class="info-group info-group-structured">
             <div class="info-row-top">
               <div class="kv-item">
@@ -303,7 +253,7 @@
             </div>
           </div>
 
-          <!-- 右パネル：評価・状態（主役バッジ＋落ち着いたサブ項目） -->
+          <!-- 右パネル：評価・状態（主役バッジ3個＋サブ項目テーブル） -->
           <div class="info-group info-group-structured">
             <div class="info-row-top info-badges-primary">
               <span id="playerRankBadge" class="eval-badge" style="background: #475569;" title="実力・成績・通算実績・年俸から決まる球界内ランク">球界格: C</span>
@@ -314,11 +264,11 @@
             </div>
             <div class="info-row-sub info-sub-chips">
               <span id="managerTrustBadge" class="sub-stat-chip" title="監督の信頼度">🤝 信頼 50</span>
-              <span id="managerStyleBadge" class="sub-stat-chip" title="監督の起用方針">監督 ⚖️バランス</span>
+              <span id="managerStyleBadge" class="sub-stat-chip" title="監督の起用方針">監督: ⚖️バランス</span>
               <span id="fanSupportBadge" class="sub-stat-chip" title="ファン・メディア支持率">📣 支持 50</span>
               <span id="rivalBadge" class="sub-stat-chip" title="同ポジションのチーム内ライバル能力値">⚔️ 定位置 ---</span>
-              <span id="agePhaseBadge" class="sub-stat-chip">成長 ---</span>
-              <span id="resilienceBadge" class="sub-stat-chip">耐性 C</span>
+              <span id="agePhaseBadge" class="sub-stat-chip">状態: ---</span>
+              <span id="resilienceBadge" class="sub-stat-chip">ケガ耐性: C</span>
             </div>
           </div>
         </div>
@@ -335,46 +285,24 @@
             <div class="stat-box"><span id="proLabel5">守備力</span><br><span id="rankDefense" class="rank-badge"></span><b id="statDefense" class="stat-val">0</b><div class="stat-bar"><div class="stat-bar-fill"></div></div></div>
           </div>
 
+          <div id="quickSeasonStatsBar" class="quick-season-stats-bar"></div>
           <div id="milestoneBar" class="milestone-bar"></div>
           
           <div id="actionButtons" class="action-area">
             <div class="progress-header-row">
-              <div id="seasonProgress" class="progress-text">0 / 143試合</div>
+              <div id="seasonProgress" class="progress-text">チーム試合消化: 0 / 143試合</div>
               <span id="seasonProgressPct" class="progress-pct-pill">0%</span>
             </div>
             <div class="season-progress-bar"><div id="seasonProgressFill" class="season-progress-fill"></div></div>
             <div id="nextActionTicker" class="next-action-ticker" style="display:none;"></div>
             <div class="action-buttons-row">
               <div class="action-primary-group">
-                <button id="playMonthBtn" class="btn-cmd-month" onclick="playMonth()">▶ 1ヶ月進める（24試合）</button>
-                <button id="playSeasonBtn" class="btn-cmd-season" onclick="playSeason()">⏩ シーズン終了まで</button>
+                <button id="playMonthBtn" class="btn-cmd-month" onclick="playMonth()">▶ 1ヶ月（約24試合）進める</button>
+                <button id="playSeasonBtn" class="btn-cmd-season" onclick="playSeason()">⏩ シーズン残り全試合を一括進行</button>
               </div>
-              <div class="action-sub-bar">
-                <div class="action-secondary-group">
-                  <button type="button" id="npbStandingsBtn" onclick="openNpbStandingsAndColorsModal()" class="btn-cmd-sub">🏟️ 順位表</button>
-                  <button type="button" id="gameGuideBtn" onclick="openGameGuideModal()" class="btn-cmd-sub">📖 ガイド</button>
-                </div>
-                <div class="action-danger-row">
-                  <button type="button" id="retireBtn" onclick="retireVoluntarily()" class="btn-cmd-retire">現役引退</button>
-                </div>
-              </div>
-            </div>
-            <!-- スマホUI時（下部ドックから誤タップ防止のため分離したホーム内管理・補助枠） -->
-            <div id="mobileHomeLogPreview" class="mobile-home-log-preview" style="display:none;">
-              <div class="mobile-log-preview-head">
-                <span class="mobile-log-preview-title">📰 直近の動向</span>
-                <button type="button" class="mobile-log-jump-btn" onclick="switchMobileProTab('log')">📜 ログ一覧へ →</button>
-              </div>
-              <div id="mobileHomeLogPreviewList" class="mobile-log-preview-list" onclick="switchMobileProTab('log')" role="button" tabindex="0" title="タップしてすべてのログを見る"></div>
-            </div>
-            <div id="mobileHomeUtilityBar" class="mobile-home-utility">
-              <div class="mobile-utility-links">
-                <button type="button" class="btn-cmd-sub m-util-btn" onclick="openNpbStandingsAndColorsModal()">🏟️ 順位表</button>
-                <button type="button" class="btn-cmd-sub m-util-btn" onclick="openGameGuideModal()">📖 ガイド</button>
-              </div>
-              <div class="mobile-retire-manage">
-                <span class="mobile-manage-label">キャリア管理</span>
-                <button type="button" id="mobileRetireBtn" class="m-act-retire" onclick="retireVoluntarily()">引退</button>
+              <div class="action-secondary-group">
+                <button type="button" id="npbStandingsBtn" onclick="openNpbStandingsAndColorsModal()" class="btn-cmd-sub">🏟️ 12球団・順位表</button>
+                <button type="button" id="retireBtn" onclick="retireVoluntarily()" class="btn-cmd-retire">現役引退</button>
               </div>
             </div>
           </div>
@@ -396,36 +324,30 @@
 
       <div id="retirementScreen">
         <div id="retireCard">
-          <div class="retire-memorial-top">
-            <span class="retire-emblem-pill">HALL OF MEMORIES ・ CAREER CERTIFICATE</span>
-            <div class="retire-title">⚾ 現役引退・栄誉総括 ⚾</div>
-            <h2 id="retirePlayerName" class="retire-player-name"></h2>
-            <div class="retire-rank" id="retireRankTitle">肩書: プロ野球選手</div>
-            <div class="retire-score" id="retireScore">⭐ キャリアスコア: 0 pt</div>
+          <div class="retire-title">⚾ 現役引退 ⚾</div>
+          <h2 id="retirePlayerName" style="color: #2b6cb0; margin-top: 0; margin-bottom: 5px;"></h2>
+          <div class="retire-rank" id="retireRankTitle">肩書: プロ野球選手</div>
+          <div class="retire-score" id="retireScore">⭐ キャリアスコア: 0 pt</div>
+          
+          <div style="margin: 15px 0; font-size: 15px; color: #1a202c; background: white; padding: 15px; border-radius: 8px; border: 1px solid #cbd5e0; text-align: left; line-height: 1.8; display: inline-block; min-width: 80%;" id="retireStatsSummary">
           </div>
 
-          <div class="retire-card-body">
-            <div id="retireStatsSummary" class="retire-summary-card"></div>
-
-            <div id="retireCareerReport" class="retire-report-card" style="display: none;">
-              <div id="retireChartsSection">
-                <div class="retire-section-heading">📈 年俸推移グラフ（プロ入り〜引退）</div>
-                <div style="width: 100%; overflow-x: auto;">
-                  <canvas id="retireSalaryChart" width="740" height="220" style="width: 100%; max-width: 740px; height: auto; display: block; margin: 0 auto;"></canvas>
-                </div>
-                <div class="retire-section-heading" style="margin-top: 14px;">📊 能力推移グラフ（OVR・主要能力）</div>
-                <div style="width: 100%; overflow-x: auto;">
-                  <canvas id="retireAbilityChart" width="740" height="240" style="width: 100%; max-width: 740px; height: auto; display: block; margin: 0 auto;"></canvas>
-                </div>
+          <div id="retireCareerReport" style="margin: 12px auto; background: #ffffff; border: 1px solid #cbd5e0; border-radius: 8px; padding: 14px; text-align: left; max-width: 780px; display: none;">
+            <div id="retireChartsSection">
+              <div style="font-weight: 700; color: #1e3a8a; margin-bottom: 8px; font-size: 14px;">📈 年俸推移グラフ（プロ入り〜引退）</div>
+              <div style="width: 100%; overflow-x: auto;">
+                <canvas id="retireSalaryChart" width="740" height="220" style="width: 100%; max-width: 740px; height: auto; display: block; margin: 0 auto;"></canvas>
               </div>
-              <div class="retire-section-heading" style="margin-top: 14px;">📜 野球人生ハイライト年表</div>
-              <div id="retireTimelineList" class="retire-timeline-list"></div>
+              <div style="font-weight: 700; color: #1e3a8a; margin: 14px 0 8px 0; font-size: 14px;">📊 能力推移グラフ（OVR・主要能力）</div>
+              <div style="width: 100%; overflow-x: auto;">
+                <canvas id="retireAbilityChart" width="740" height="240" style="width: 100%; max-width: 740px; height: auto; display: block; margin: 0 auto;"></canvas>
+              </div>
             </div>
-
-            <div class="retire-desc" id="retireDescription">お疲れ様でした。</div>
+            <div style="font-weight: 700; color: #1e3a8a; margin: 14px 0 8px 0; font-size: 14px;">📜 野球人生ハイライト年表</div>
+            <div id="retireTimelineList" style="font-size: 13px; line-height: 1.75; color: #1e293b;"></div>
           </div>
-
-          <div class="retire-card-footer">BASEBALL LIFE SIMULATOR — OFFICIAL MEMORIAL RECORD</div>
+          
+          <div class="retire-desc" id="retireDescription">お疲れ様でした。</div>
         </div>
         <div class="retire-share-actions">
           <button onclick="startNewCareerFromRetirement()" style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); font-size: 15px; padding: 12px 22px; border-radius: 30px; font-weight: bold; box-shadow: 0 4px 10px rgba(217, 119, 6, 0.3);">🎲 次の選手で新しく始める</button>
@@ -436,21 +358,19 @@
     </div>
 
     <div id="proStatsCard" class="card">
-      <div class="stats-tab-header">
-        <div class="tab-container">
-          <button id="tab1軍" class="tab-btn active" onclick="switchTab('1軍')">1軍成績</button>
-          <button id="tab2軍" class="tab-btn" onclick="switchTab('2軍')">2軍（ファーム）成績</button>
-          <button id="tabPS" class="tab-btn" onclick="switchTab('ps')">🏆 PS成績</button>
-          <button id="tabWBC" class="tab-btn" onclick="switchTab('wbc')">🇯🇵 国際大会</button>
-          <button id="tabAmateur" class="tab-btn" onclick="switchTab('amateur')">🏫 アマ・独立L成績</button>
-          <button id="tabCareerSummary" class="tab-btn" onclick="switchTab('summary')">📈 年俸推移・年表</button>
-        </div>
-        <button id="leagueSplitToggleBtn" class="league-split-toggle-btn" onclick="toggleLeagueSplit()" style="display:none;">📊 リーグ別通算の内訳を表示</button>
+      <div class="tab-container" style="align-items: center;">
+        <button id="tab1軍" class="tab-btn active" onclick="switchTab('1軍')">1軍成績</button>
+        <button id="tab2軍" class="tab-btn" onclick="switchTab('2軍')">2軍（ファーム）成績</button>
+        <button id="tabPS" class="tab-btn" onclick="switchTab('ps')">🏆 PS成績</button>
+        <button id="tabWBC" class="tab-btn" onclick="switchTab('wbc')">🇯🇵 国際大会</button>
+        <button id="tabAmateur" class="tab-btn" onclick="switchTab('amateur')">🏫 アマ・独立L成績</button>
+        <button id="tabCareerSummary" class="tab-btn" onclick="switchTab('summary')">📈 年俸推移・年表</button>
+        <button id="leagueSplitToggleBtn" onclick="toggleLeagueSplit()" style="display:none; margin-left:auto; background:#1e3a8a; font-size:12px; padding:7px 12px; border-radius:8px; white-space:nowrap; flex-shrink:0; margin-bottom:0;">📊 リーグ別通算の内訳を表示</button>
       </div>
 
       <div id="tableTeam1" class="stat-table-wrap">
         <h3>1軍 年度別・通算成績</h3>
-        <table class="sticky-career-table pro-batter-table">
+        <table>
           <thead>
             <tr>
               <th>年度</th>
@@ -546,15 +466,15 @@
         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
           <h3 style="margin:0;">2軍（ファーム） 年度別・通算成績</h3>
         </div>
-        <div class="minor-level-filter-bar" style="display:none;">
-          <span class="minor-filter-label">マイナー階級表示:</span>
-          <button type="button" class="minor-lvl-btn active" data-level="ALL" onclick="setMinorLevelFilter('ALL')">すべて(合算)</button>
-          <button type="button" class="minor-lvl-btn" data-level="3A" onclick="setMinorLevelFilter('3A')">3A</button>
-          <button type="button" class="minor-lvl-btn" data-level="2A" onclick="setMinorLevelFilter('2A')">2A</button>
-          <button type="button" class="minor-lvl-btn" data-level="1A" onclick="setMinorLevelFilter('1A')">1A</button>
-          <button type="button" class="minor-lvl-btn" data-level="R" onclick="setMinorLevelFilter('R')">ルーキー(R)</button>
+        <div class="minor-level-filter-bar" style="display:none; gap:6px; margin-bottom:8px; flex-wrap:wrap; align-items:center;">
+          <span style="font-size:12px; font-weight:bold; color:#4a5568;">マイナー階級表示:</span>
+          <button type="button" class="minor-lvl-btn active" data-level="ALL" onclick="setMinorLevelFilter('ALL')" style="padding:4px 10px; font-size:12px; background:#1a365d; color:#fff; border:none; border-radius:4px; cursor:pointer;">すべて(合算)</button>
+          <button type="button" class="minor-lvl-btn" data-level="3A" onclick="setMinorLevelFilter('3A')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">3A</button>
+          <button type="button" class="minor-lvl-btn" data-level="2A" onclick="setMinorLevelFilter('2A')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">2A</button>
+          <button type="button" class="minor-lvl-btn" data-level="1A" onclick="setMinorLevelFilter('1A')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">1A</button>
+          <button type="button" class="minor-lvl-btn" data-level="R" onclick="setMinorLevelFilter('R')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">ルーキー(R)</button>
         </div>
-        <table class="sticky-career-table pro-farm-batter-table">
+        <table>
           <thead>
             <tr>
               <th>年度</th>
@@ -627,7 +547,7 @@
 
       <div id="tablePitcher1" class="stat-table-wrap" style="display: none;">
         <h3>1軍 年度別・通算成績（投手）</h3>
-        <table class="sticky-career-table pro-pitcher-table">
+        <table>
           <thead>
             <tr>
               <th>年度</th>
@@ -717,15 +637,15 @@
         <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
           <h3 style="margin:0;">2軍（ファーム） 年度別・通算成績（投手）</h3>
         </div>
-        <div class="minor-level-filter-bar" style="display:none;">
-          <span class="minor-filter-label">マイナー階級表示:</span>
-          <button type="button" class="minor-lvl-btn active" data-level="ALL" onclick="setMinorLevelFilter('ALL')">すべて(合算)</button>
-          <button type="button" class="minor-lvl-btn" data-level="3A" onclick="setMinorLevelFilter('3A')">3A</button>
-          <button type="button" class="minor-lvl-btn" data-level="2A" onclick="setMinorLevelFilter('2A')">2A</button>
-          <button type="button" class="minor-lvl-btn" data-level="1A" onclick="setMinorLevelFilter('1A')">1A</button>
-          <button type="button" class="minor-lvl-btn" data-level="R" onclick="setMinorLevelFilter('R')">ルーキー(R)</button>
+        <div class="minor-level-filter-bar" style="display:none; gap:6px; margin-bottom:8px; flex-wrap:wrap; align-items:center;">
+          <span style="font-size:12px; font-weight:bold; color:#4a5568;">マイナー階級表示:</span>
+          <button type="button" class="minor-lvl-btn active" data-level="ALL" onclick="setMinorLevelFilter('ALL')" style="padding:4px 10px; font-size:12px; background:#1a365d; color:#fff; border:none; border-radius:4px; cursor:pointer;">すべて(合算)</button>
+          <button type="button" class="minor-lvl-btn" data-level="3A" onclick="setMinorLevelFilter('3A')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">3A</button>
+          <button type="button" class="minor-lvl-btn" data-level="2A" onclick="setMinorLevelFilter('2A')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">2A</button>
+          <button type="button" class="minor-lvl-btn" data-level="1A" onclick="setMinorLevelFilter('1A')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">1A</button>
+          <button type="button" class="minor-lvl-btn" data-level="R" onclick="setMinorLevelFilter('R')" style="padding:4px 10px; font-size:12px; background:#e2e8f0; color:#2d3748; border:none; border-radius:4px; cursor:pointer;">ルーキー(R)</button>
         </div>
-        <table class="sticky-career-table pro-farm-pitcher-table">
+        <table>
           <thead>
             <tr>
               <th>年度</th>
@@ -825,8 +745,9 @@
     <div id="mobileBottomDock" class="mobile-bottom-dock">
       <div id="mobileNextActionTicker" class="mobile-next-action-ticker" style="display:none;"></div>
       <div id="mobileActionStrip" class="mobile-action-strip">
-        <button type="button" id="mobilePlayMonthBtn" class="m-act-btn m-act-month" onclick="playMonth()">▶ 1ヶ月</button>
-        <button type="button" id="mobilePlaySeasonBtn" class="m-act-btn m-act-season" onclick="playSeason()">⏩ シーズン終了まで</button>
+        <button type="button" id="mobilePlayMonthBtn" class="m-act-btn m-act-month" onclick="playMonth()">▶ 1ヶ月進める</button>
+        <button type="button" id="mobilePlaySeasonBtn" class="m-act-btn m-act-season" onclick="playSeason()">⏩ 一括進行</button>
+        <button type="button" id="mobileRetireBtn" class="m-act-btn m-act-retire" onclick="retireVoluntarily()">引退</button>
       </div>
       <div class="mobile-nav-tabs" role="tablist">
         <button type="button" class="mobile-nav-btn active" data-mtab="home" onclick="switchMobileProTab('home')">⚾ ホーム</button>
