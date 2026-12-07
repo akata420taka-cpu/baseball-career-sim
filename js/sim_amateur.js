@@ -2212,8 +2212,28 @@ async function resumeAmateurFromSavedStage() {
       return;
     }
     if (st === "LMB") {
-      await simulateMexicanLeague(player.age || Math.max(20, lastAge));
+      const lmbRes = await simulateMexicanLeague(player.age || Math.max(20, lastAge));
+      if (lmbRes && lmbRes.retired) {
+        player.isRetired = true;
+        if (typeof processRetirement === "function") processRetirement();
+        if (typeof saveGameState === "function") saveGameState("retired");
+      }
       return;
+    }
+    if (st === "LATAM_INTL") {
+      const hcLatam = (amateur && amateur.hsCountry) || (typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "DO");
+      await startLatamDoVeCareer(hcLatam === "VE" ? "VE" : "DO");
+      return;
+    }
+    if (st === "HS" || st === "US_HS" || st === "HS_DECISION" || st === "COLLEGE_DECISION") {
+      if (typeof renderAmateurUI === "function") renderAmateurUI();
+      return;
+    }
+    if (typeof amateur === "object" && amateur) {
+      amateur.stage = amateur.hsCountry === "US" ? "US_HS" : "HS";
+      if (!amateur.seasonStep) amateur.seasonStep = "SPRING_PRACTICE";
+      if (typeof renderAmateurUI === "function") renderAmateurUI();
+      if (typeof saveGameState === "function") saveGameState("amateur");
     }
   } finally {
     isProcessing = false;

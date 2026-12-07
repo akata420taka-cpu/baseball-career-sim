@@ -304,6 +304,14 @@ function getAgePhase(age, curveType) {
 }
 
 function updateCondition() {
+  if (player.conditionIdx === 0 && Math.random() < 0.28) {
+    player.conditionIdx = 1;
+    return;
+  }
+  if (player.conditionIdx === 4 && Math.random() < 0.28) {
+    player.conditionIdx = 3;
+    return;
+  }
   const roll = Math.random();
   if (roll < 0.15 && player.conditionIdx > 0) player.conditionIdx--; 
   else if (roll > 0.85 && player.conditionIdx < conditionData.length - 1) player.conditionIdx++; 
@@ -681,13 +689,13 @@ function checkGrowth(isFarmDay = false) {
     declineYears = player.age - curveInfo.declineStart;
 
     if (declineYears <= 2) {
-      baseDeclineProb = 1.85;
+      baseDeclineProb = 1.30;
       maxDropVal = 1;
     } else if (declineYears <= 5) {
-      baseDeclineProb = 4.0;
+      baseDeclineProb = 2.75;
       maxDropVal = 2;
     } else {
-      baseDeclineProb = 6.0;
+      baseDeclineProb = 4.20;
       maxDropVal = 2;
     }
   }
@@ -703,7 +711,7 @@ function checkGrowth(isFarmDay = false) {
       let lowStatBonus = player.stats[key] < 50 ? (50 - player.stats[key]) * 0.1 : 0; 
       let talentBonus = (player.potentials[key] - 50) * 0.03; 
       const speedMult = player.growthSpeedMult || 1.0;
-      let actualGrowthProb = (player.growthRates[key] + lowStatBonus + talentBonus) * phase.growthMulti * 0.84 * speedMult;
+      let actualGrowthProb = (player.growthRates[key] + lowStatBonus + talentBonus) * phase.growthMulti * 0.68 * speedMult;
       if (isP && key === "defense" && player.stats[key] >= 68) {
         actualGrowthProb *= 0.22;
       }
@@ -1424,13 +1432,15 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
   const pf = getMatchParkFactors(isFarm);
   const ballEnv = isFarm ? 1.0 : getLeagueBallEnvironment();
 
+  const effCondPit = 1.0 + (condMod - 1.0) * 0.40;
+
   // 投手総合力
-  const vel = (s.velocity || 40) * condMod;
-  const ctl = (s.control || 40) * condMod;
-  const sta = (s.stamina || 40) * condMod;
-  const brk = (s.breaking || 40) * condMod;
-  const rec = (s.recovery ?? 40) * condMod;
-  const def = (s.defense ?? 40) * condMod;
+  const vel = (s.velocity || 40) * effCondPit;
+  const ctl = (s.control || 40) * effCondPit;
+  const sta = (s.stamina || 40) * effCondPit;
+  const brk = (s.breaking || 40) * effCondPit;
+  const rec = (s.recovery ?? 40) * effCondPit;
+  const def = (s.defense ?? 40) * effCondPit;
   const avgRaw = (s.velocity + s.control + s.stamina + s.breaking + (s.recovery ?? 40) + (s.defense ?? 40)) / 6;
 
   const mLvlPit = (isFarm && player.leagueMode === "MLB") ? getMlbMinorLevel(player) : "3A";
@@ -1447,8 +1457,8 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
   }
 
   const bullpenTier = effectiveRole !== "SP" ? getBullpenTier(isFarm) : null;
-  // 勝ちパターン・抑え（1イニング全力投球）は球威・変化球が+6%アップ
-  const fullPowerReliefMult = (effectiveRole !== "SP" && (bullpenTier === "CLOSER" || bullpenTier === "SETUP")) ? 1.06 : 1.0;
+  // 勝ちパターン・抑え（1イニング全力投球）は球威・変化球が+3.5%アップ
+  const fullPowerReliefMult = (effectiveRole !== "SP" && (bullpenTier === "CLOSER" || bullpenTier === "SETUP")) ? 1.035 : 1.0;
 
   targetStats.g++;
   if (effectiveRole === "SP") targetStats.gs++;
@@ -1512,10 +1522,10 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const maxK = effectiveRole === "SP" ? (isJpIndieP ? 0.38 : 0.34) : (isJpIndieP ? 0.42 : 0.38);
     const kProb = Math.max(0.09, Math.min(maxK, (baseK + (effVel + effBrk - 100) * 0.00138) * doctorKMult * mlbKMod * formKMod * indPitKBoost));
     const lowCtlPenalty = effCtl < 48 ? (48 - effCtl) * 0.00110 : 0;
-    const bbProb = Math.max(isJpIndieP ? 0.018 : 0.028, Math.min(0.200, (0.075 - (effCtl - 50) * 0.00135 + lowCtlPenalty) * levelFactor * pf.bb * formBbMod));
+    const bbProb = Math.max(isJpIndieP ? 0.022 : 0.036, Math.min(0.200, (0.080 - (effCtl - 50) * 0.00110 + lowCtlPenalty) * levelFactor * pf.bb * formBbMod));
     const hbpProb = Math.max(0.003, 0.009 - effCtl * 0.0001);
-    const hrProb = Math.max(isJpIndieP ? 0.003 : 0.006, Math.min(0.060, (0.0185 - (effVel + rec - 100) * 0.00013) * levelFactor * pf.hr * ballEnv * pitHrLevelMod * formHrMod));
-    const bipHitProb = Math.max(isJpIndieP ? 0.085 : 0.120, Math.min(0.270, (0.178 - (effVel + effBrk - 100) * 0.00060 - (def - 50) * 0.00028) * levelFactor * pf.single * ballEnv * formBipMod));
+    const hrProb = Math.max(isJpIndieP ? 0.005 : 0.010, Math.min(0.065, (0.0215 - (effVel + rec - 100) * 0.00012) * levelFactor * pf.hr * ballEnv * pitHrLevelMod * formHrMod));
+    const bipHitProb = Math.max(isJpIndieP ? 0.105 : 0.148, Math.min(0.285, (0.202 - (effVel + effBrk - 100) * 0.00050 - (def - 50) * 0.00022) * levelFactor * pf.single * ballEnv * formBipMod));
 
     let innOuts = 0;
     let innH = 0, innHR = 0, innBB = 0, innHBP = 0, innSO = 0;
@@ -1575,9 +1585,9 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const nonHrRunners = (innH - innHR) + innBB + innHBP;
     let innR = innHR;
     if (nonHrRunners >= 1) {
-      const clutchResist = Math.max(0.72, Math.min(1.22, 0.96 - (effCtl + def - 100) * 0.0022));
+      const clutchResist = Math.max(0.88, Math.min(1.12, 1.00 - (effCtl + def - 100) * 0.0012));
       for (let idx = 0; idx < nonHrRunners; idx++) {
-        const scoreProb = idx === 0 ? 0.11 : (idx === 1 ? 0.42 : (idx === 2 ? 0.65 : 0.80));
+        const scoreProb = idx === 0 ? 0.12 : (idx === 1 ? 0.44 : (idx === 2 ? 0.67 : 0.82));
         if (Math.random() < scoreProb * clutchResist) innR++;
       }
     }
@@ -1671,7 +1681,7 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     }
   } else if (bullpenTier === "SETUP") {
     // セットアッパー（勝ちパターン）：高確率でホールド機会
-    if (gR === 0 && Math.random() < 0.78) {
+    if (gR === 0 && Math.random() < 0.64) {
       targetStats.hld++; gotHold = true;
     } else if (gR === 0 && Math.random() < 0.11) {
       targetStats.w++; gotWin = true;
@@ -2048,11 +2058,17 @@ function getRoleInfo(ab, bb, hbp, sf, isMLB = false, statsObj = null, lineupLabe
 }
 
 function checkSteal(targetStats, baseEventStr) {
+  const effSpeed = getEffectiveStats().speed ?? player.stats.speed ?? 50;
   let attemptProb = 0;
-  if (player.stats.speed > 40) attemptProb = Math.pow(player.stats.speed - 40, 1.5) * 0.095;
+  if (effSpeed > 40) attemptProb = Math.pow(effSpeed - 40, 1.38) * 0.075;
+  if (player.leagueMode === "MLB") attemptProb *= 1.12;
+  if ((player.stats.power || 0) >= 75) attemptProb *= (effSpeed >= 85 ? 0.85 : 0.72);
+  if ((player.age || 0) >= 33) attemptProb *= Math.max(0.55, 1.0 - (player.age - 32) * 0.06);
   if (player.posKey === "C") attemptProb *= 0.35;
+  const maxAttemptProb = player.leagueMode === "MLB" ? 24.5 : 22.0;
+  attemptProb = Math.min(maxAttemptProb, attemptProb);
   if (Math.random() * 100 < attemptProb) {
-    const successRate = Math.min(86, Math.max(55, 55 + (player.stats.speed - 40) * 0.55));
+    const successRate = Math.min(86, Math.max(55, 55 + (effSpeed - 40) * 0.55));
     if (Math.random() * 100 < successRate) {
       targetStats.sb++;
       player.managerTrust = Math.min(100, player.managerTrust + 0.2);
@@ -2217,42 +2233,45 @@ function processAtBat(targetStats, isFarm = false) {
   const effEye = s.eye || 50;
   const effSpeed = s.speed || 50;
 
+  const effCondBat = 1.0 + (condMod - 1.0) * 0.40;
+  const effCondBabip = 1.0 + (condMod - 1.0) * 0.30;
+
   // --- 【独立確率1】四球率（BB%）：NPB平均約8.2%（D50=8.2%, A80=13.0%, S90=14.6%）---
   const baseWalkPct = effEye < 50
     ? Math.max(1.2, 7.8 - (50 - effEye) * 0.21)
     : (7.8 + (effEye - 50) * 0.185);
   const isJpIndieB = player.leagueMode === "JP_INDIE";
   const maxWalkCap = isJpIndieB ? 26.0 : 20.0;
-  const maxBabipCap = isJpIndieB ? (batTierProf.tier === 1 ? 0.485 : 0.435) : 0.385;
+  const maxBabipCap = isJpIndieB ? (batTierProf.tier === 1 ? 0.485 : 0.435) : 0.355;
   const walkProb = Math.max(
     1.2,
-    Math.min(maxWalkCap, baseWalkPct * condMod * tierWalkMod * pf.bb * markBB * batWalkHandMod)
+    Math.min(maxWalkCap, baseWalkPct * effCondBat * tierWalkMod * pf.bb * markBB * batWalkHandMod)
   );
   const hbpProb = 0.9;
 
   // --- 【独立確率2】三振率（K%）：NPB平均約19.2%（D50=19.2%, S90=9.8%, 低ミート大砲=26〜29%）---
-  const sluggerKPenalty = Math.max(0, effPower - 62) * 0.11;
+  const sluggerKPenalty = Math.max(0, effPower - 55) * 0.16;
   const rawKProb = 31.0 - (effContact * 0.165) - (effEye * 0.07) + sluggerKPenalty;
   const strikeoutProb = Math.max(
     5.5,
-    Math.min(38.0, (rawKProb / condMod) * tierSoMod)
+    Math.min(38.0, (rawKProb / effCondBat) * tierSoMod)
   );
 
   // --- 【独立確率3】本塁打率（HR/PA）：NPB平均約1.8%（D50=1.3%, B70=3.1%, A80=4.8%, S90=6.8%）---
   const rawHrProb = effPower > 30
-    ? Math.pow(effPower - 30, 1.52) * 0.0132
+    ? Math.pow(effPower - 30, 1.45) * 0.0155
     : 0.15;
-  const hrProb = Math.max(
-    0.10,
-    rawHrProb * condMod * pf.hr * ballEnv * tierHrMod * markHR * batHrHandMod
-  );
+  const uncappedHrProb = rawHrProb * effCondBat * pf.hr * ballEnv * tierHrMod * markHR * batHrHandMod;
+  const hrProb = (!isJpIndieB && !isFarm)
+    ? Math.max(0.10, Math.min(isMLB ? 9.2 : 8.8, uncappedHrProb))
+    : Math.max(0.10, uncappedHrProb);
 
   // --- 【独立確率4】BABIP（本塁打を除くインプレー打率）：NPB平均 .288 ---
   // 三振・四死球・本塁打を除いた残りのインプレー打球（BIP）に対して適用
   const bipPool = Math.max(35.0, 100 - walkProb - hbpProb - strikeoutProb - hrProb);
   const babip = Math.max(
     0.205,
-    Math.min(maxBabipCap, (0.288 + (effContact - 50) * 0.00145 + (effSpeed - 50) * 0.00055) * condMod * pf.single * ballEnv * tierBabipMod + batBabipHandBonus + batAdaptPenalty)
+    Math.min(maxBabipCap, (0.288 + (effContact - 50) * 0.00105 + (effSpeed - 50) * 0.00045) * effCondBabip * pf.single * ballEnv * tierBabipMod + (batBabipHandBonus * 0.75) + batAdaptPenalty)
   );
   const nonHrHitProb = bipPool * babip;
 
@@ -2297,7 +2316,7 @@ function processAtBat(targetStats, isFarm = false) {
     player.fanSupport = Math.min(100, player.fanSupport + 0.06);
 
     const xbhRoll = Math.random() * 100;
-    const tripleShare = Math.max(0.4, (effSpeed - 48) * 0.15 * pf.xbh);
+    const tripleShare = Math.max(0.3, (effSpeed - 48) * 0.075 * pf.xbh);
     const doubleShare = Math.max(8.0, (11.5 + (effPower - 40) * 0.17 + (effSpeed - 40) * 0.07) * pf.xbh);
 
     if (xbhRoll < tripleShare) {
@@ -2738,7 +2757,7 @@ async function processMonthChunk(skipEvent = false) {
           player.fanSupport = Math.min(100, player.fanSupport + 15);
           player.managerTrust = Math.min(100, player.managerTrust + 15);
         }
-        player.conditionIdx = Math.max(0, player.conditionIdx - 1);
+        if (Math.random() < 0.50) player.conditionIdx = Math.max(0, player.conditionIdx - 1);
       } else if (mIP >= 15 && eraNum >= 5.50) {
         const importDrop = (player.leagueMode !== "MLB" && (typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, player.leagueMode) : (player.nationality === "USA" && !player.hasNpbDomesticForeignExempt))) ? 8 : 0;
         monthLog += `<span style="color: #3182ce; font-weight: bold;">🌧️【不調】痛打を浴びる登板が続き、首脳陣・ファンの信頼が揺らいでいます…。</span><br>`;
@@ -2798,7 +2817,7 @@ async function processMonthChunk(skipEvent = false) {
             player.fanSupport = Math.min(100, player.fanSupport + 15);
             player.managerTrust = Math.min(100, player.managerTrust + 15);
           }
-          player.conditionIdx = Math.max(0, player.conditionIdx - 1); 
+          if (Math.random() < 0.50) player.conditionIdx = Math.max(0, player.conditionIdx - 1); 
         } else if ((mH / mAB) < 0.200) {
           const importDropB = (player.leagueMode !== "MLB" && (typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, player.leagueMode) : (player.nationality === "USA" && !player.hasNpbDomesticForeignExempt))) ? 8 : 0;
           monthLog += `<span style="color: #3182ce; font-weight: bold;">🌧️【スランプ】極度の打撃不振…。首脳陣やファンからの評価が下がり始めています。</span><br>`;
@@ -3640,11 +3659,15 @@ async function checkJuneMinorOptOut() {
 
 async function playMonth() {
   if (isProcessing || player.isRetired) return;
-  if ((player.current1.teamG || 0) >= getSeasonGames()) return;
 
   isProcessing = true;
   setActionButtonsDisabled(true);
   try {
+    if ((player.current1.teamG || 0) >= getSeasonGames()) {
+      await wrapUpSeason(Boolean(player.retireAtSeasonEnd));
+      return;
+    }
+
     await processMonthChunk(false);
 
     if (player.asianMidSeasonReleased && !player.retireAtSeasonEnd) {
@@ -3661,6 +3684,18 @@ async function playMonth() {
     } else {
       updateUI();
       saveGameState("pro");
+    }
+  } catch (err) {
+    console.error("playMonth中にエラーが発生しました:", err);
+    if (player && typeof player === "object") {
+      delete player._inOffseasonWrap;
+    }
+    try { updateUI(); } catch (_) {}
+    if (!player?.isRetired && typeof saveGameState === "function") {
+      try { saveGameState("pro"); } catch (_) {}
+    }
+    if (typeof pushGameToast === "function") {
+      pushGameToast("⚠️ 進行エラー", "処理中にエラーが発生しました。もう一度進行ボタンを押してください。");
     }
   } finally {
     isProcessing = false;
@@ -4943,12 +4978,16 @@ function queuePlaySeasonAlert(title, text, btn = "確認する") {
 
 async function playSeason() {
   if (isProcessing || player.isRetired) return;
-  if ((player.current1.teamG || 0) >= getSeasonGames()) return;
 
   isProcessing = true;
   setActionButtonsDisabled(true);
   player._pendingPlaySeasonAlerts = [];
   try {
+    if ((player.current1.teamG || 0) >= getSeasonGames()) {
+      await wrapUpSeason(Boolean(player.retireAtSeasonEnd));
+      return;
+    }
+
     let safetyIter = 0;
     while ((player.current1.teamG || 0) < getSeasonGames() && !player.isRetired && safetyIter < 12) {
       safetyIter++;
@@ -4998,9 +5037,22 @@ async function playSeason() {
       }
 
       await wrapUpSeason(Boolean(player.retireAtSeasonEnd));
+    } else {
+      updateUI();
+      saveGameState("pro");
     }
   } catch (err) {
     console.error("playSeason中にエラーが発生しました:", err);
+    if (player && typeof player === "object") {
+      delete player._inOffseasonWrap;
+    }
+    try { updateUI(); } catch (_) {}
+    if (!player?.isRetired && typeof saveGameState === "function") {
+      try { saveGameState("pro"); } catch (_) {}
+    }
+    if (typeof pushGameToast === "function") {
+      pushGameToast("⚠️ 一括進行エラー", "処理中にエラーが発生しました。もう一度進行ボタンを押してください。");
+    }
   } finally {
     delete player._pendingPlaySeasonAlerts;
     isProcessing = false;

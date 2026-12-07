@@ -19,7 +19,9 @@ function buildOffseasonTransferChoices(context = {}, offers = [], extraChoices =
   const scoutReason = context.scoutReason || (typeof getPlayerScoutReason === "function" ? getPlayerScoutReason(player) : "");
   const formatted = sliced.map(o => {
     const rawLbl = String(o.label || "");
-    if (rawLbl.includes("\n")) return { label: rawLbl, value: o };
+    const hasCardTags = rawLbl.includes("\nTAGS:") || rawLbl.startsWith("[[CARD]]") || rawLbl.includes("[[BG:");
+    if (rawLbl.includes("\n") && !hasCardTags) return { label: rawLbl, value: o };
+    if (rawLbl.includes("💬")) return { label: rawLbl, value: o };
     const sub = scoutReason ? `💬「${scoutReason}」` : "";
     return { label: sub ? `${rawLbl}\n${sub}` : rawLbl, value: o };
   });
@@ -33,20 +35,20 @@ function getOfferValuationLabel(offerSalary, currentSalary = 0, targetLeague = "
   const offer = Number(offerSalary) || 0;
   const cur = Number(currentSalary) || 0;
   if (cur <= 0 || offer >= cur * 1.1) {
-    return "破格の契約（大幅昇給）";
+    return "破格（大幅昇給）";
   }
   if (offer >= cur * 0.9) {
-    return "現年俸に見合う大型契約";
+    return "現年俸相当の大型契約";
   }
   if (targetLeague === "NPB") {
     return offer >= 25000
-      ? "NPB復帰にあたり球界トップクラスの大型条件（※MLB時代からは減額）"
-      : "日本球界での再起を期すオファー";
+      ? "NPBトップ級条件（MLB比減額）"
+      : "日本球界再起オファー";
   }
   if ((targetLeague === "KBO" && offer >= 10000) || (targetLeague === "CPBL" && offer >= 7000)) {
-    return "母国球界復帰にあたり球界最高峰の大型条件（※MLB時代からは減額）";
+    return "母国最高峰条件（MLB比減額）";
   }
-  return "新天地での再起を期すオファー（前年比減額提示）";
+  return "再起オファー（減額）";
 }
 
 /**
@@ -1488,12 +1490,12 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
   }
 
   // MLB通常査定プレビュー
-  const c = player.current1;
-  const c2 = player.current2;
+  const c = player.current1 || createStatObject(Boolean(player.isPitcher));
+  const c2 = player.current2 || createStatObject(Boolean(player.isPitcher));
   const evalCur = calcSingleSeasonEvaluation(c, c2, titles, teamRank, true);
   const hist = Array.isArray(player.history) ? player.history : [];
-  const prev1 = hist.length >= 2 ? hist[hist.length - 2] : null;
-  const prev2 = hist.length >= 3 ? hist[hist.length - 3] : null;
+  const prev1 = hist.length >= 2 && hist[hist.length - 2]?.stats1 ? hist[hist.length - 2] : null;
+  const prev2 = hist.length >= 3 && hist[hist.length - 3]?.stats1 ? hist[hist.length - 3] : null;
   let evaluation = evalCur;
   if (prev1 && prev2) {
     evaluation = evalCur * 0.60
@@ -1586,16 +1588,16 @@ function buildSalaryEvalReason(playerObj, stats1, titles, salaryDiff) {
 }
 
 async function negotiateSalary(titles, teamRank = 4, options = {}) {
-  const c = player.current1;
-  const c2 = player.current2;
+  const c = player.current1 || createStatObject(Boolean(player.isPitcher));
+  const c2 = player.current2 || createStatObject(Boolean(player.isPitcher));
   const isMLB = player.leagueMode === "MLB";
 
   // 単年評価に加えて直近3年（今季60% / 1年前25% / 2年前15%）の成績を加重評価
   const evalCur = calcSingleSeasonEvaluation(c, c2, titles, teamRank, isMLB);
   const hist = Array.isArray(player.history) ? player.history : [];
   // player.history の末尾は今季分がpush済みのため、その1つ前・2つ前を参照
-  const prev1 = hist.length >= 2 ? hist[hist.length - 2] : null;
-  const prev2 = hist.length >= 3 ? hist[hist.length - 3] : null;
+  const prev1 = hist.length >= 2 && hist[hist.length - 2]?.stats1 ? hist[hist.length - 2] : null;
+  const prev2 = hist.length >= 3 && hist[hist.length - 3]?.stats1 ? hist[hist.length - 3] : null;
 
   let evaluation = evalCur;
   if (prev1 && prev2) {
@@ -1641,6 +1643,55 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
   }
 
   const curSal = player.salary;
+  const escContractHtml = (v) => (typeof escapeModalHtml === "function" ? escapeModalHtml(v) : String(v == null ? "" : v));
+  const buildSalarySpecCardHtml = ({
+    leftLabel = "現行年俸",
+    leftVal = "",
+    leftSub = "",
+    rightLabel = "提示年俸",
+    rightVal = "",
+    rightSub = "",
+    arrowSymbol = "➔",
+    diffText = "",
+    diffTone = "flat",
+    rows = [],
+    banners = [],
+    note = ""
+  }) => {
+    const toneClass = diffTone === "up" ? "is-up" : (diffTone === "down" ? "is-down" : "is-flat");
+    const rowsHtml = rows.filter(r => r && r.value).map(r => `
+      <div class="salary-eval-row">
+        <span class="salary-eval-label">${escContractHtml(r.label)}</span>
+        <span class="salary-eval-val">${escContractHtml(r.value)}</span>
+      </div>
+    `).join("");
+    const bannersHtml = banners.filter(Boolean).map(b => `
+      <div class="salary-banner ${b.tone === "milestone" ? "is-milestone" : (b.tone === "warn" ? "is-warn" : "is-title")}">${escContractHtml(b.text)}</div>
+    `).join("");
+    return `
+      <div class="salary-spec-card">
+        <div class="salary-compare-grid">
+          <div class="salary-box is-current">
+            <div class="salary-box-label">${escContractHtml(leftLabel)}</div>
+            <div class="salary-box-amount">${escContractHtml(leftVal)}</div>
+            ${leftSub ? `<div class="salary-box-sub">${escContractHtml(leftSub)}</div>` : ""}
+          </div>
+          <div class="salary-arrow-col">
+            <span class="salary-arrow">${escContractHtml(arrowSymbol)}</span>
+          </div>
+          <div class="salary-box is-offer ${toneClass}">
+            <div class="salary-box-label">${escContractHtml(rightLabel)}</div>
+            <div class="salary-box-amount">${escContractHtml(rightVal)}</div>
+            ${rightSub ? `<div class="salary-box-sub">${escContractHtml(rightSub)}</div>` : ""}
+            ${diffText ? `<div class="salary-diff-badge ${toneClass}">${escContractHtml(diffText)}</div>` : ""}
+          </div>
+        </div>
+        ${rowsHtml ? `<div class="salary-eval-box">${rowsHtml}</div>` : ""}
+        ${bannersHtml ? `<div class="salary-banners">${bannersHtml}</div>` : ""}
+        ${note ? `<div class="salary-note">${escContractHtml(note)}</div>` : ""}
+      </div>
+    `;
+  };
   let newSalary = curSal;
   const diff = evaluation - curSal;
   let logEventStr = "";
@@ -1710,7 +1761,22 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
             const winProbH = Math.max(0.15, Math.min(0.85, 0.50 + (w0H - w1H) * 0.05 + tBonusH - injPenH));
             const arbChoice = await triggerEvent({
               title: "⚖️ 【MLB】年俸調停公聴会（Arbitration Hearing）",
-              text: `📊 年俸調停（${arbRes.arbStep}回目・加重WAR ${(arbRes.wWAR || 0).toFixed(1)}）：市場価値換算${formatMoney(arbRes.marketVal || 0)}円 × ${Math.round((arbRes.arbRatio || 0.3) * 100)}% ➔ 基準額${formatMoney(newSalary)}円\n\n・球団提示額：${formatMoney(clubOffer)}円\n・選手希望額：${formatMoney(playerAsk)}円\n\n※公聴会（完全二者択一）に持ち込むと、第三者パネルがどちらか一方の額のみを裁定します。`,
+              html: buildSalarySpecCardHtml({
+                leftLabel: "球団提示額",
+                leftVal: `${formatMoney(clubOffer)}円`,
+                leftSub: `現行年俸: ${formatMoney(curSal)}円`,
+                rightLabel: "選手希望額",
+                rightVal: `${formatMoney(playerAsk)}円`,
+                rightSub: `調停基準額: ${formatMoney(newSalary)}円`,
+                arrowSymbol: "VS",
+                diffText: `提示差 +${formatMoney(playerAsk - clubOffer)}円`,
+                diffTone: "up",
+                rows: [
+                  { label: "調停対象", value: `年俸調停（${arbRes.arbStep}回目・加重WAR ${(arbRes.wWAR || 0).toFixed(1)}）` },
+                  { label: "査定根拠", value: `市場価値換算${formatMoney(arbRes.marketVal || 0)}円 × ${Math.round((arbRes.arbRatio || 0.3) * 100)}% ➔ 基準額${formatMoney(newSalary)}円` }
+                ],
+                note: "※公聴会（完全二者択一）に持ち込むと、第三者パネルがどちらか一方の額のみを裁定します。"
+              }),
               choices: [
                 { label: `🤝 球団提示額（${formatMoney(clubOffer)}円）で公聴会を回避し合意する`, value: "settle" },
                 { label: `⚖️ 公聴会（Arbitration Hearing）で勝負する（勝てば ${formatMoney(playerAsk)}円 / 負ければ ${formatMoney(clubOffer)}円）`, value: "hearing" }
@@ -1722,11 +1788,29 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
               hearingNote = wonHearing
                 ? ` ⚖️【調停公聴会 勝利！】希望額 ${formatMoney(playerAsk)}円が認められました！`
                 : ` ⚖️【調停公聴会 敗戦】球団提示額 ${formatMoney(clubOffer)}円で裁定されました。`;
-              await showAlertModal(
-                "⚖️ 年俸調停（公聴会）結果",
-                `${wonHearing ? "🎉 選手側の提示額が認められました！（勝訴）" : "📉 球団側の提示額で裁定されました。（敗訴）"}\n\n・選手側提示額：${formatMoney(playerAsk)}円\n・球団側提示額：${formatMoney(clubOffer)}円\n・勝敗：${wonHearing ? "勝利（選手主張採用）" : "敗戦（球団提示採用）"}\n・確定年俸：${formatMoney(newSalary)}円`,
-                "結果を確認して進む"
-              );
+              await triggerEvent({
+                title: "⚖️ 年俸調停（公聴会）結果",
+                html: buildSalarySpecCardHtml({
+                  leftLabel: "球団側提示額",
+                  leftVal: `${formatMoney(clubOffer)}円`,
+                  rightLabel: "選手側提示額",
+                  rightVal: `${formatMoney(playerAsk)}円`,
+                  arrowSymbol: "⚖️",
+                  diffText: `確定年俸 ${formatMoney(newSalary)}円`,
+                  diffTone: wonHearing ? "up" : "down",
+                  banners: [
+                    {
+                      tone: wonHearing ? "milestone" : "warn",
+                      text: wonHearing ? "🎉 選手側の提示額が認められました！（勝訴）" : "📉 球団側の提示額で裁定されました。（敗訴）"
+                    }
+                  ],
+                  rows: [
+                    { label: "裁定結果", value: wonHearing ? "勝利（選手主張採用）" : "敗戦（球団提示採用）" },
+                    { label: "確定年俸", value: `${formatMoney(newSalary)}円` }
+                  ]
+                }),
+                choices: [{ label: "結果を確認して進む", value: true }]
+              });
             } else {
               newSalary = clubOffer;
               hearingNote = ` 🤝【調停回避合意】${formatMoney(clubOffer)}円で合意。`;
@@ -1785,7 +1869,20 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       const actualCutPct = curSal > 0 ? Math.round(((curSal - renewal.newSalary) / curSal) * 100) : limitPct;
       const cutDecision = await triggerEvent({
         title: `📉 減額制限（${limitPct}%）超えのダウン提示`,
-        text: `【現行】${formatMoney(curSal)}円 ➔ 【提示】${formatMoney(renewal.newSalary)}円（-${actualCutPct}%）\n【市場評価】${formatMoney(renewal.marketValue)}円${warEvalLine ? `\n${warEvalLine}` : ""}\n減額制限を超える提示を受け入れて残留するか、自由契約を選べます。`,
+        html: buildSalarySpecCardHtml({
+          leftLabel: "現行年俸",
+          leftVal: `${formatMoney(curSal)}円`,
+          rightLabel: "提示年俸",
+          rightVal: `${formatMoney(renewal.newSalary)}円`,
+          diffText: `▼ ${formatMoney(Math.max(0, curSal - renewal.newSalary))}円（-${actualCutPct}%）`,
+          diffTone: "down",
+          rows: [
+            { label: "市場評価", value: `${formatMoney(renewal.marketValue)}円` },
+            warEvalLine ? { label: "WAR評価", value: warEvalLine.replace(/^📊\s*査定評価：/, "") } : null,
+            { label: "減額制限", value: `野球協約の制限（${limitPct}%）を超える大幅ダウン提示` }
+          ],
+          note: "減額制限を超える提示を受け入れて残留するか、自由契約を選べます。"
+        }),
         choices: [
           { label: `🤝 提示（${formatMoney(renewal.newSalary)}円 / -${actualCutPct}%）で残留する`, value: "stay" },
           { label: "🚪 拒否して自由契約を選ぶ", value: "free_agent" }
@@ -1852,12 +1949,33 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       const isNearFA = player.leagueMode === "NPB" && (player.hasDomesticFA || ((player.faRequirementDays || 1160) - (player.faTotalDays || 0)) <= 290);
       const singleBtnLabel = isNearFA ? "🔥 単年勝負で来オフFA市場に賭ける" : "🔥 単年契約にする";
       const multiLockNote = player.leagueMode === "NPB" ? "※契約期間中はFA・ポスティング移籍不可" : "※契約期間中はFA・他球団移籍不可";
-      const acceptMulti = await showConfirmModal(
-        "🎉 複数年契約オファー",
-        `【${mo.years}年・年俸${formatMoney(mo.annualSalary)}円（総額${formatMoney(mo.annualSalary * mo.years)}円）】\n（単年契約の場合：年俸${formatMoney(renewal.newSalary)}円）\n\n${faStatusText}\n${multiLockNote}`,
-        `📝 ${mo.years}年契約を結ぶ`,
-        singleBtnLabel
-      );
+      const multiDiff = mo.annualSalary - renewal.newSalary;
+      const multiDiffPct = renewal.newSalary > 0 ? Math.round((multiDiff / renewal.newSalary) * 100) : 0;
+      const multiDiffTxt = multiDiff > 0
+        ? `単年比 +${formatMoney(multiDiff)}円/年（+${multiDiffPct}%）`
+        : (multiDiff < 0 ? `単年比 -${formatMoney(Math.abs(multiDiff))}円/年（${multiDiffPct}%）` : "単年提示と同額");
+      const acceptMulti = await triggerEvent({
+        title: "🎉 複数年契約オファー",
+        html: buildSalarySpecCardHtml({
+          leftLabel: "単年契約の場合",
+          leftVal: `${formatMoney(renewal.newSalary)}円`,
+          leftSub: `現行年俸: ${formatMoney(curSal)}円`,
+          rightLabel: `${mo.years}年契約オファー`,
+          rightVal: `${formatMoney(mo.annualSalary)}円/年`,
+          rightSub: `総額 ${formatMoney(mo.annualSalary * mo.years)}円`,
+          diffText: multiDiffTxt,
+          diffTone: multiDiff >= 0 ? "up" : "down",
+          rows: [
+            { label: "FA状況", value: faStatusText },
+            { label: "契約条件", value: multiLockNote.replace(/^※/, "") }
+          ],
+          note: multiLockNote
+        }),
+        choices: [
+          { label: `📝 ${mo.years}年契約を結ぶ`, value: true },
+          { label: singleBtnLabel, value: false }
+        ]
+      });
       if (acceptMulti) {
         newSalary = mo.annualSalary;
         player.contractYearsLeft = mo.years;
@@ -1892,13 +2010,11 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       const diffLabel = salaryDiff > 0
         ? `▲ ${formatMoney(salaryDiff)} アップ`
         : (salaryDiff < 0 ? `▼ ${formatMoney(Math.abs(salaryDiff))} ダウン` : "現状維持");
+      const diffPct = curSal > 0 ? Math.round((salaryDiff / curSal) * 100) : 0;
+      const diffPctStr = salaryDiff > 0 ? `+${diffPct}%` : (salaryDiff < 0 ? `${diffPct}%` : "±0%");
+      const diffTone = salaryDiff > 0 ? "up" : (salaryDiff < 0 ? "down" : "flat");
       const milestonePreview = getMilestoneHit(newSalary);
-      const titleBonusBanner = titles.length > 0
-        ? `\n👑 【タイトル特別査定】 ${titles.map(t => t.name).join("・")} の実績が評価に反映！`
-        : "";
-      const milestoneBanner = milestonePreview
-        ? `\n🎉 【大台突破！】 初の年俸 ${milestonePreview.label} プレーヤー到達の提示です！`
-        : "";
+      const warClean = warEvalLine ? warEvalLine.replace(/^📊\s*査定評価：/, "") : "";
       const contractChoices = [
         { label: `🤝 サインする（${formatMoney(newSalary)}円）`, value: "sign" },
         { label: "🔥 保留して再交渉する", value: "holdout" }
@@ -1915,7 +2031,22 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
 
       const holdoutChoice = await triggerEvent({
         title: milestonePreview ? `🎉 契約更改（${milestonePreview.label}突破提示）` : "💼 契約更改",
-        text: `現行：${formatMoney(curSal)}円 ➔ 提示：${formatMoney(newSalary)}円（${diffLabel}）\n査定：${evalReasonText}${warEvalLine ? `\n${warEvalLine}` : ""}${titleBonusBanner}${milestoneBanner}`,
+        html: buildSalarySpecCardHtml({
+          leftLabel: "現行年俸",
+          leftVal: `${formatMoney(curSal)}円`,
+          rightLabel: "提示年俸",
+          rightVal: `${formatMoney(newSalary)}円`,
+          diffText: `${diffLabel}（${diffPctStr}）`,
+          diffTone,
+          rows: [
+            { label: "査定理由", value: evalReasonText },
+            warClean ? { label: "WAR評価", value: warClean } : null
+          ],
+          banners: [
+            titles.length > 0 ? { tone: "title", text: `👑 【タイトル特別査定】 ${titles.map(t => t.name).join("・")} の実績が評価に反映！` } : null,
+            milestonePreview ? { tone: "milestone", text: `🎉 【大台突破！】 初の年俸 ${milestonePreview.label} プレーヤー到達の提示です！` } : null
+          ]
+        }),
         choices: contractChoices
       });
 
@@ -2015,12 +2146,32 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
         const offeredAnnual = Math.round(newSalary / 10) * 10;
         const restrictNote = isMLB ? "FA移籍・NPB復帰" : "FA・ポスティング移籍";
         const faStatusText = formatFAStatusForMultiYearOffer();
-        const acceptMulti = await showConfirmModal(
-          "🎉 複数年契約オファー",
-          `【${years}年・年俸${formatMoney(offeredAnnual)}円（総額${formatMoney(offeredAnnual * years)}円）】\n\n${faStatusText}\n※契約期間中は${restrictNote}不可`,
-          `📝 ${years}年契約を結ぶ`,
-          "🔥 単年契約にする"
-        );
+        const curDiff2 = offeredAnnual - curSal;
+        const curDiffPct2 = curSal > 0 ? Math.round((curDiff2 / curSal) * 100) : 0;
+        const curDiffStr2 = curDiff2 > 0
+          ? `▲ ${formatMoney(curDiff2)} アップ（+${curDiffPct2}%）`
+          : (curDiff2 < 0 ? `▼ ${formatMoney(Math.abs(curDiff2))} ダウン（${curDiffPct2}%）` : "現状維持（±0%）");
+        const acceptMulti = await triggerEvent({
+          title: "🎉 複数年契約オファー",
+          html: buildSalarySpecCardHtml({
+            leftLabel: "現行年俸",
+            leftVal: `${formatMoney(curSal)}円`,
+            rightLabel: `${years}年契約オファー`,
+            rightVal: `${formatMoney(offeredAnnual)}円/年`,
+            rightSub: `総額 ${formatMoney(offeredAnnual * years)}円`,
+            diffText: curDiffStr2,
+            diffTone: curDiff2 > 0 ? "up" : (curDiff2 < 0 ? "down" : "flat"),
+            rows: [
+              { label: "FA状況", value: faStatusText },
+              { label: "契約制限", value: `契約期間中は${restrictNote}不可` }
+            ],
+            note: `※契約期間中は${restrictNote}不可`
+          }),
+          choices: [
+            { label: `📝 ${years}年契約を結ぶ`, value: true },
+            { label: "🔥 単年契約にする", value: false }
+          ]
+        });
         if (acceptMulti) {
           player.contractYearsLeft = years;
           player.contractAnnualSalary = offeredAnnual;
@@ -2043,9 +2194,23 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
         const limitSalary = Math.round(newSalary / 10) * 10;
         const uncappedSalary = Math.max(minSal, Math.round((curSal - desiredDown) / 10) * 10);
         const limitPct = curSal > 10000 ? 40 : 25;
+        const cutDiff2 = Math.max(0, curSal - limitSalary);
+        const cutPct2 = curSal > 0 ? Math.round((cutDiff2 / curSal) * 100) : limitPct;
         const cutDecision = await triggerEvent({
           title: `📉 契約更改：減額制限（${limitPct}%）超えの大幅ダウン提示`,
-          text: `今季の成績を踏まえ、球団から野球協約の減額制限（${limitPct}%）を超える大幅減俸の査定が示されました。\n\n【現行年俸】 ${formatMoney(curSal)}円\n【減額制限いっぱいの提示】 ${formatMoney(limitSalary)}円（-${limitPct}%）\n【球団の制限超え査定目安】 ${formatMoney(uncappedSalary)}円\n\n減額制限いっぱいの提示で残留するか、提示を拒否して自由契約（他球団移籍・トライアウト）を選ぶことができます。`,
+          html: buildSalarySpecCardHtml({
+            leftLabel: "現行年俸",
+            leftVal: `${formatMoney(curSal)}円`,
+            rightLabel: "減額制限いっぱいの提示",
+            rightVal: `${formatMoney(limitSalary)}円`,
+            diffText: `▼ ${formatMoney(cutDiff2)}円（-${cutPct2}%）`,
+            diffTone: "down",
+            rows: [
+              { label: "査定目安", value: `球団の制限超え査定目安 ${formatMoney(uncappedSalary)}円` },
+              { label: "査定理由", value: `今季の成績を踏まえ、野球協約の減額制限（${limitPct}%）を超える大幅減俸が示されました` }
+            ],
+            note: "減額制限いっぱいの提示で残留するか、提示を拒否して自由契約（他球団移籍・トライアウト）を選ぶことができます。"
+          }),
           choices: [
             { label: `🤝 減額制限いっぱいの提示（${formatMoney(limitSalary)}円）で残留する`, value: "stay" },
             { label: "🚪 提示を拒否して自由契約を選ぶ", value: "free_agent" }
@@ -3021,8 +3186,8 @@ async function chooseNpbStayOfferTerms(stayOffer, contextTitle = "残留契約�
     title: `📝 ${contextTitle}`,
     text: "現球団から単年契約・複数年契約の両方が提示されました。\n来季の契約形態を選択してください。\n（※複数年契約中は年俸が保証されますが、期間中のポスティング・FA移籍は不可になります）",
     choices: [
-      { label: `🛡️ 複数年契約で残留する（${stayOffer.multiOffer.label}）`, value: stayOffer.multiOffer },
-      { label: `✍️ 単年契約で残留する（${stayOffer.singleOffer.label} / 来季もFA・ポスティング可）`, value: stayOffer.singleOffer }
+      { label: `🛡️ 複数年契約で残留する\n${stayOffer.multiOffer.label}`, value: stayOffer.multiOffer },
+      { label: `✍️ 単年契約で残留する\n${stayOffer.singleOffer.label} ・ 来季もFA/ポスティング可`, value: stayOffer.singleOffer }
     ]
   });
   return chosen || stayOffer.singleOffer;
@@ -3474,8 +3639,12 @@ async function openUnifiedOfferBoard(config = {}) {
         const singleLabel = grp.singlePrefix ? `${grp.singlePrefix}${single.label}` : single.label;
         boardChoices.push({ label: singleLabel, value: single.value });
       } else {
+        const rawSum = String(grp.summaryLabel || "");
+        const sumParts = rawSum.split("｜").map(s => s.trim()).filter(Boolean);
+        const sumLeft = sumParts[0] || rawSum;
+        const sumSub = sumParts.slice(1).join("｜");
         boardChoices.push({
-          label: `${grp.summaryLabel} ➔ 詳細（${grp.offers.length}件）を見る`,
+          label: `[[CARD]]${sumLeft}｜詳細（${grp.offers.length}件）➔` + (sumSub ? `\nTAGS:${sumSub}` : ""),
           value: { __unifiedGroupIdx: idx }
         });
       }
@@ -3483,6 +3652,10 @@ async function openUnifiedOfferBoard(config = {}) {
 
     if (Array.isArray(directActionsBottom) && directActionsBottom.length > 0) {
       boardChoices.push(...directActionsBottom);
+    }
+
+    if (boardChoices.length === 0) {
+      boardChoices.push({ label: "🚪 閉じる（次へ進む）", value: null });
     }
 
     const picked = await triggerEvent({

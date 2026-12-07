@@ -109,7 +109,7 @@ function evaluateTitles() {
     const winPct = (c1.w + c1.l) > 0 ? (c1.w / (c1.w + c1.l)) : 0;
     const hp = c1.hld + (player.pitcherRole !== "SP" ? c1.w : 0);
 
-    const topERA = isMLB ? (2.15 + Math.random() * 0.45) : (isKBO ? (2.15 + Math.random() * 0.50) : (isCPBL ? (1.85 + Math.random() * 0.45) : (1.75 + Math.random() * 0.45)));
+    const topERA = isMLB ? (2.45 + Math.random() * 0.50) : (isKBO ? (2.50 + Math.random() * 0.55) : (isCPBL ? (2.15 + Math.random() * 0.50) : (1.95 + Math.random() * 0.50)));
     const topW   = isMLB ? Math.floor(16 + Math.random() * 5) : (isKBO ? Math.floor(15 + Math.random() * 4) : (isCPBL ? Math.floor(12 + Math.random() * 4) : Math.floor(14 + Math.random() * 4)));
     const topSO  = isMLB ? Math.floor(215 + Math.random() * 45) : (isKBO ? Math.floor(180 + Math.random() * 45) : (isCPBL ? Math.floor(135 + Math.random() * 35) : Math.floor(165 + Math.random() * 40)));
     const topSV  = isMLB ? Math.floor(35 + Math.random() * 9) : (isKBO ? Math.floor(33 + Math.random() * 9) : (isCPBL ? Math.floor(26 + Math.random() * 8) : Math.floor(31 + Math.random() * 9)));
@@ -286,9 +286,10 @@ function evaluateTitles() {
   const pa = player.current1.ab + player.current1.bb + player.current1.hbp + player.current1.sf;
   const isRegPA = pa >= regPA;
   
-  const topAVG = isMLB ? (0.305 + Math.random() * 0.035) : (isKBO ? (0.328 + Math.random() * 0.032) : (isCPBL ? (0.315 + Math.random() * 0.030) : (0.310 + Math.random() * 0.035)));
-  const topHR  = isMLB ? Math.floor(40 + Math.random() * 14) : (isKBO ? Math.floor(33 + Math.random() * 13) : (isCPBL ? Math.floor(20 + Math.random() * 8) : Math.floor(30 + Math.random() * 15)));
-  const topRBI = isMLB ? Math.floor(108 + Math.random() * 28) : (isKBO ? Math.floor(105 + Math.random() * 27) : (isCPBL ? Math.floor(78 + Math.random() * 20) : Math.floor(90 + Math.random() * 30)));
+  const env = typeof getLeagueBallEnvironment === "function" ? getLeagueBallEnvironment() : 1.0;
+  const topAVG = (isMLB ? (0.305 + Math.random() * 0.035) : (isKBO ? (0.328 + Math.random() * 0.032) : (isCPBL ? (0.315 + Math.random() * 0.030) : (0.310 + Math.random() * 0.035)))) * (1 + (env - 1) * 0.35);
+  const topHR  = Math.round((isMLB ? Math.floor(40 + Math.random() * 14) : (isKBO ? Math.floor(33 + Math.random() * 13) : (isCPBL ? Math.floor(20 + Math.random() * 8) : Math.floor(30 + Math.random() * 15)))) * (1 + (env - 1) * 0.8));
+  const topRBI = Math.round((isMLB ? Math.floor(108 + Math.random() * 28) : (isKBO ? Math.floor(105 + Math.random() * 27) : (isCPBL ? Math.floor(78 + Math.random() * 20) : Math.floor(90 + Math.random() * 30)))) * (1 + (env - 1) * 0.8));
   const topSB  = isMLB ? Math.floor(38 + Math.random() * 20) : (isKBO ? Math.floor(34 + Math.random() * 15) : (isCPBL ? Math.floor(24 + Math.random() * 12) : Math.floor(30 + Math.random() * 15)));
   const topOBP = isMLB ? (0.385 + Math.random() * 0.040) : (isKBO ? (0.410 + Math.random() * 0.035) : (isCPBL ? (0.390 + Math.random() * 0.035) : (0.390 + Math.random() * 0.040)));
   const topH   = isKBO ? Math.floor(175 + Math.random() * 24) : (isCPBL ? Math.floor(142 + Math.random() * 22) : (!isMLB ? Math.floor(158 + Math.random() * 24) : 999));

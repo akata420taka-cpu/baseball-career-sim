@@ -465,9 +465,9 @@ async function runNpbForeignFreeAgentOffseason({ isReleased = false, lastSeasonS
       title: `🤝 【11月・保留者名簿締切前】${curNpbTeamName}との残留交渉`,
       text: `${curNpbTeamName}から来季の残留契約条件（単年 年俸${formatMoney(staySalNpb)}円）が提示されました。\n※外国人選手契約（11月末・保留者名簿締切前）の交渉です。合意すればそのまま残留確定となりますが、交渉決裂または自由契約申し入れの場合は12月の自由契約市場へ進みます。`,
       choices: [
-        { label: `✍️ 提示条件（年俸${formatMoney(staySalNpb)}円）でサインして残留する（保留者名簿掲載）`, value: "sign_stay" },
-        { label: "🔥 強気に年俸上乗せ（+10〜20%）を要求する（成功で残留確定／決裂時は保留者名簿外へ）", value: "push_raise" },
-        { label: "🚪 保留者名簿から外して自由契約公示を申し入れる（退団・市場テスト）", value: "request_release" }
+        { label: `✍️ 提示条件でサインして残留する\n年俸${formatMoney(staySalNpb)}円・保留者名簿掲載`, value: "sign_stay" },
+        { label: "🔥 強気に年俸上乗せ（+10〜20%）を要求する\n成功で残留確定／決裂時は保留者名簿外へ", value: "push_raise" },
+        { label: "🚪 自由契約公示を申し入れる\n保留者名簿から外れて市場テストへ", value: "request_release" }
       ]
     });
     if (stayStep1Choice === "sign_stay") {
@@ -536,9 +536,11 @@ async function runNpbForeignFreeAgentOffseason({ isReleased = false, lastSeasonS
     const sal = Math.max(minSalF, Math.min(maxSalF, Math.round((rawAnchorF * bidMultF * discAppliedF) / 500) * 500));
     const rr = generateRivalRating(false);
     const ageRiskNote = ageF >= 35 ? `\n💬「実績は十分だが年齢面のリスクを考慮し、単年・抑えめの条件で提示」` : "";
+    const yrDispF = yrs === 1 ? "単年" : `${yrs}年`;
+    const totLineF = yrs >= 2 ? `｜総額${formatMoney(sal * yrs)}円` : "";
     return {
       salary: sal,
-      label: `🇯🇵 【NPB移籍】 ${t.name}（${t.league === "P" ? "パ" : "セ"} / ${yrs}年 年俸${formatMoney(sal)}円）${ageRiskNote}`,
+      label: `🇯🇵 ${t.name}｜${yrDispF}・年俸${formatMoney(sal)}円${totLineF}\nTAGS:NPB移籍｜${t.league === "P" ? "パ・リーグ" : "セ・リーグ"}｜${getRivalLabel(rr, false)}${ageRiskNote}`,
       value: { type: "npb_move", teamKey: tk, teamName: t.name, years: yrs, salary: sal, rivalRating: rr }
     };
   });
@@ -600,7 +602,7 @@ async function runNpbForeignFreeAgentOffseason({ isReleased = false, lastSeasonS
   const makeAsianDirectGroup = (prev, isHome) => ({
     id: prev.targetMode,
     offers: [{
-      label: `${prev.flag} 【${isHome ? "母国復帰" : "海外移籍"}】 ${prev.targetMode}・${prev.teamName}（${prev.shortSlot} / 単年 年俸${formatMoney(prev.salary)}円）`,
+      label: `${prev.flag} ${prev.targetMode}・${prev.teamName}｜単年・年俸${formatMoney(prev.salary)}円\nTAGS:${isHome ? "母国復帰" : "海外移籍"}｜${prev.shortSlot}`,
       value: { type: prev.targetMode, prebuiltOffer: prev }
     }]
   });
@@ -612,7 +614,7 @@ async function runNpbForeignFreeAgentOffseason({ isReleased = false, lastSeasonS
       boardGroups.push({
         id: "KBO_HOME_DRAFT",
         offers: [{
-          label: "🇰🇷 【母国復帰】 KBO新人ドラフトにエントリーする（韓国ローカル枠）",
+          label: "🇰🇷 KBO新人ドラフトにエントリーする\nTAGS:母国復帰｜韓国ローカル枠",
           value: { type: "home_asian_draft" }
         }]
       });
@@ -624,7 +626,7 @@ async function runNpbForeignFreeAgentOffseason({ isReleased = false, lastSeasonS
       boardGroups.push({
         id: "CPBL_HOME_DRAFT",
         offers: [{
-          label: "🇹🇼 【母国復帰】 CPBL季中選秀會（7月ドラフト）にエントリーする（台湾ローカル枠）",
+          label: "🇹🇼 CPBL季中選秀會（7月ドラフト）にエントリーする\nTAGS:母国復帰｜台湾ローカル枠",
           value: { type: "home_asian_draft" }
         }]
       });
@@ -1040,6 +1042,29 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
     }
 
     const valLblMlb = getOfferValuationLabel(terms.annualSalary, player.salary || 0, "MLB");
+    const cleanBadgeMlb = String(terms.contractBadge || "").replace(/[\[\]]/g, "").trim();
+    const promoTag = promoHint ? promoHint.replace(/^\s*\/\s*/, "").trim() : "";
+    const yrDispMlb = terms.years === 1 ? "単年" : `${terms.years}年`;
+    let mlbTermsHead = "";
+    let mlbTotalSub = "";
+    if (terms.contractType === "MAJOR_GUARANTEED") {
+      mlbTermsHead = `${yrDispMlb}・年俸${formatMoney(terms.majorSalary)}円`;
+      mlbTotalSub = `総額${formatMoney(terms.majorSalary * terms.years)}円` + (terms.signingBonus ? `＋契約金${formatMoney(terms.signingBonus)}円` : "");
+    } else if (terms.startStatus === "MAJOR") {
+      mlbTermsHead = `${yrDispMlb}・メジャー時${formatMoney(terms.majorSalary)}円`;
+      mlbTotalSub = `${offLvl}時${formatMoney(terms.minorSalary)}円`;
+    } else {
+      mlbTermsHead = `${yrDispMlb}・${offLvl}時${formatMoney(terms.minorSalary)}円`;
+      mlbTotalSub = `昇格時${formatMoney(terms.majorSalary)}円` + (terms.signingBonus ? `＋契約金${formatMoney(terms.signingBonus)}円` : "");
+    }
+    const cardTagsMlb = [
+      cleanBadgeMlb,
+      `${tmProfOff.phaseShort}・${tmProfOff.marketLabel}`,
+      hrLabel,
+      getRivalLabel(rivalRating, true),
+      promoTag,
+      valLblMlb
+    ].filter(Boolean).join("｜");
     return {
       teamKey,
       years: terms.years,
@@ -1055,7 +1080,7 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
       contractType: terms.contractType,
       startStatus: terms.startStatus,
       offeredMinorLevel: offLvl,
-      label: `🇺🇸 ${t.name} [${tmProfOff.phaseShort}・${tmProfOff.marketLabel}] ${terms.contractBadge}（${hrLabel} / ${getRivalLabel(rivalRating, true)}${promoHint}）｜ ${terms.salDisp}｜ ${valLblMlb}`
+      label: `🇺🇸 ${t.name}｜${mlbTermsHead}｜${mlbTotalSub}\nTAGS:${cardTagsMlb}`
     };
   });
 
@@ -1083,7 +1108,7 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
       deferredTotal: defPerYr * bonusYears
     };
     choices.push({
-      label: `💎 【後払い契約】 ${megaTeamName} ${bonusYears}年（即時年俸${formatMoney(immSal)}円＋後払い総額${formatMoney(defOffer.deferredTotal)}円）`,
+      label: `💎 ${megaTeamName}【後払い契約】｜${bonusYears}年・即時年俸${formatMoney(immSal)}円｜後払い総額${formatMoney(defOffer.deferredTotal)}円\nTAGS:後払い(Deferred)｜${megaOffer.years}年→${bonusYears}年延長｜強豪球団特別条件\nNOTE:年俸の一部を将来受取に回し契約年数を延長した特別オファー`,
       value: defOffer
     });
   }
@@ -1091,16 +1116,16 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
     && !options.isReleased
     && !(routeLabel && /ノンテンダー|リリース|DFA|戦力外|自由契約/.test(routeLabel));
   if (!allowStay) {
-    choices.push({ label: "📭 オファーを見送る（自由契約のまま他リーグ・引退へ進む）", value: null });
+    choices.push({ label: "📭 オファーを見送る\n自由契約のまま他リーグ・引退へ進む", value: null });
   } else if (routeLabel && routeLabel.includes("マイナーFA")) {
-    choices.push({ label: `🤝 オファーを見送り、現球団傘下（${getMlbMinorLevel(player)}）との再契約交渉へ戻る`, value: null });
+    choices.push({ label: `🤝 オファーを見送り現球団傘下に戻る\n${getMlbMinorLevel(player)}との再契約交渉へ`, value: null });
   } else {
     const stayPreviewText = options.stayPreviewLabel
       ? options.stayPreviewLabel
       : (player.leagueMode === "MLB"
         ? buildMlbOfferTerms(lastSeasonStats, lastTitles, 1.0, "MLB残留").salDisp
         : buildNpbStayOffer(lastSeasonStats, lastTitles).label);
-    choices.push({ label: `🤝 オファーを見送り現在の球団に残る（${stayPreviewText}）`, value: null });
+    choices.push({ label: `🤝 オファーを見送り現在の球団に残る\n${stayPreviewText}`, value: null });
   }
 
   const hasGuaranteed = offers.some(o => o.contractType === "MAJOR_GUARANTEED");
@@ -1849,11 +1874,18 @@ async function returnToNPBFromMLB(isFromDFA = false, opts = {}) {
               ? "外国人枠・育成契約"
               : (o.league === "KBO" && o.kboSlotType === "ASIA_QUARTER" ? "アジアクォーター枠" : "外国人枠");
             const origTag = (hasAsianOriginUs && o.league === originLgUs) ? "【元所属】" : "";
-            const valLblUs = typeof getOfferValuationLabel === "function"
-              ? ` / ${getOfferValuationLabel(o.salary, player.salary || 0, o.league)}`
+            const valTagUs = typeof getOfferValuationLabel === "function"
+              ? getOfferValuationLabel(o.salary, player.salary || 0, o.league)
               : "";
+            const yrDispUs = o.years === 1 ? "単年" : `${o.years}年`;
+            const totUs = o.years >= 2 ? `｜総額${formatMoney(o.salary * o.years)}円` : "";
+            const tagsUs = [
+              (hasAsianOriginUs && o.league === originLgUs) ? "元所属" : "",
+              slotTxt,
+              valTagUs
+            ].filter(Boolean).join("｜");
             return {
-              label: `${fg} ${origTag}${o.league}・${o.name}（${slotTxt} / ${o.years}年 年俸${formatMoney(o.salary)}円${valLblUs}）`,
+              label: `${fg} ${o.league}・${o.name}｜${yrDispUs}・年俸${formatMoney(o.salary)}円${totUs}\nTAGS:${tagsUs}`,
               value: o
             };
           })
@@ -2168,14 +2200,22 @@ async function returnToNPBFromMLB(isFromDFA = false, opts = {}) {
     const rivalRating = generateRivalRating(false);
     const valLbl = getOfferValuationLabel(annualSalary, player.salary || 0, "NPB");
     const yrDisp = years === 1 ? "単年" : `${years}年`;
+    const retTags = [
+      isOldTeam ? "古巣" : "",
+      t.league === "P" ? "パ・リーグ" : "セ・リーグ",
+      getRivalLabel(rivalRating, false),
+      isIkuseiOffer ? "育成契約" : "",
+      valLbl
+    ].filter(Boolean).join("｜");
     if (isIkuseiOffer) {
       return {
-        label: `🌱 ${oldTag}${t.name}（${t.league === "P" ? "パ" : "セ"} / ${getRivalLabel(rivalRating, false)}）｜ 育成契約 年俸${formatMoney(annualSalary)}円｜ ${valLbl}`,
+        label: `🌱 ${t.name}｜育成・年俸${formatMoney(annualSalary)}円\nTAGS:${retTags}`,
         value: { teamKey, years: 1, annualSalary, rivalRating, isIkuseiOffer: true }
       };
     }
+    const totDispRet = years >= 2 ? `｜総額${formatMoney(annualSalary * years)}円` : "";
     return {
-      label: `🇯🇵 ${oldTag}${t.name}（${t.league === "P" ? "パ" : "セ"} / ${getRivalLabel(rivalRating, false)}）｜ ${yrDisp} 年俸${formatMoney(annualSalary)}円（総額${formatMoney(annualSalary * years)}円）｜ ${valLbl}`,
+      label: `🇯🇵 ${t.name}｜${yrDisp}・年俸${formatMoney(annualSalary)}円${totDispRet}\nTAGS:${retTags}`,
       value: { teamKey, years, annualSalary, rivalRating, isIkuseiOffer: false }
     };
   });
