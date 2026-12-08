@@ -860,12 +860,43 @@ function formatPlayerThrowsBats(p = player) {
   return `${tLbl}${bLbl}`;
 }
 
+function getPitchFormCardEntries() {
+  return [
+    { value: "OVER",          title: "🔥 オーバースロー",   desc: "本格派・剛速球＆奪三振型" },
+    { value: "THREE_QUARTER", title: "⚖️ スリークォーター", desc: "標準・成長バランス最良" },
+    { value: "SIDE",          title: "🌀 サイドスロー",     desc: "制球・ゴロ打ち◎／リリーフ適性" },
+    { value: "UNDER",         title: "🪄 アンダースロー",   desc: "技巧派・被本塁打少＆初見殺し" }
+  ];
+}
+
+function renderCreatePitchFormCards() {
+  const pfEl = document.getElementById("inputPitchForm");
+  const container = document.getElementById("pitchFormQuickCards");
+  if (!pfEl || !container) return;
+  const curVal = pfEl.value || "THREE_QUARTER";
+  const entries = getPitchFormCardEntries();
+  container.innerHTML = entries.map(e => `
+    <button type="button" class="type-select-card ${e.value === curVal ? "selected" : ""}" onclick="selectCreatePitchForm('${e.value}')">
+      <span class="t-title">${e.title}</span>
+      <span class="t-desc">${e.desc}</span>
+    </button>
+  `).join("");
+}
+
+function selectCreatePitchForm(formCode) {
+  const pfEl = document.getElementById("inputPitchForm");
+  if (!pfEl) return;
+  pfEl.value = formCode;
+  onPitchFormSelectChange();
+}
+
 function onPitchFormSelectChange() {
   const pfEl = document.getElementById("inputPitchForm");
   const noteEl = document.getElementById("pitchFormFeatureNote");
   if (!pfEl || !noteEl) return;
   const info = PITCH_FORM_FEATURES[pfEl.value] || PITCH_FORM_FEATURES.THREE_QUARTER;
   noteEl.innerText = `特徴：${info.desc}`;
+  renderCreatePitchFormCards();
   if (typeof renderCreatePreview === "function") renderCreatePreview();
 }
 
@@ -1140,6 +1171,7 @@ function ensureCreateScreenExtensions() {
 function initCreateScreenCards() {
   ensureCreateScreenExtensions();
   renderCreatePosCards();
+  renderCreatePitchFormCards();
   const posSelect = document.getElementById("inputPosition");
   const pData = posSelect ? posData[posSelect.value] : null;
   const isP = Boolean(pData && pData.isPitcher);
@@ -1242,6 +1274,7 @@ function onPositionSelectChange() {
     pfGroup.style.display = isP ? "block" : "none";
   }
   renderCreatePosCards();
+  renderCreatePitchFormCards();
   renderCreateTypeCards(isP);
   renderCreateWeaknessCards(isP);
   renderCreatePreview();

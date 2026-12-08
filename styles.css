@@ -1,4 +1,4 @@
-﻿* { box-sizing: border-box; }
+* { box-sizing: border-box; }
 
 :root {
   --bg-page-top: #dce6f2;
@@ -241,7 +241,8 @@ button:disabled {
   margin-bottom: 16px;
 }
 @media (max-width: 640px) {
-  .create-basic-row {
+  .create-basic-row,
+  .type-weakness-row {
     grid-template-columns: 1fr;
   }
 }
@@ -438,36 +439,16 @@ input:focus, select:focus {
   box-shadow: 0 4px 0 #1e3a8a, 0 6px 16px rgba(29, 78, 216, 0.28);
 }
 
-/* 新規作成画面：シンプルな縦1カラムフォーム構成 */
-#createScreen .create-layout {
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
+/* 新規作成画面：アピール/弱点横並び */
 #createScreen .type-weakness-row {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
-#createScreen #posQuickCards,
-#createScreen #typeQuickCards,
-#createScreen #weaknessQuickCards {
-  display: none !important;
-}
-#createScreen .sr-select-sync {
-  display: block;
-}
-#createScreen .create-preview-panel {
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  padding: 0;
-  box-shadow: none;
-  position: static;
-  top: auto;
-}
-#createScreen .preview-header,
-#createScreen #createPreviewBars {
-  display: none;
+@media (max-width: 640px) {
+  #createScreen .type-weakness-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 .resume-banner {

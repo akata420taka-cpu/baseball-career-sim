@@ -95,7 +95,8 @@
 
         <div id="pitchFormGroup" class="form-group" style="margin-bottom: 16px; display: none; background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #2563eb; border-radius:8px; padding:10px 12px;">
           <label for="inputPitchForm" style="margin-bottom: 6px;">🌀 投げ方（投球フォーム）</label>
-          <select id="inputPitchForm" onchange="onPitchFormSelectChange()">
+          <div id="pitchFormQuickCards" class="type-card-grid"></div>
+          <select id="inputPitchForm" onchange="onPitchFormSelectChange()" class="sr-select-sync">
             <option value="OVER">オーバースロー（本格派・剛速球＆奪三振型）</option>
             <option value="THREE_QUARTER" selected>スリークォーター（標準・成長バランス最良）</option>
             <option value="SIDE">サイドスロー（制球・ゴロ打ち◎／リリーフ適性）</option>
