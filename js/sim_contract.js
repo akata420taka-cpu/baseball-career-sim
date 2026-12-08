@@ -136,7 +136,8 @@ function evaluateRecentMinorPerfAndPedigree(p = player) {
   const career1IpOuts = p.career1?.ipOuts || 0;
   const totalTitles = (p.totalTitles || 0) + (p.mlbTitlesCount || 0) + (p.mlbMvpCount || 0);
 
-  const isMinorJourneyWithoutTopTier = (mlbCareerG < 20 && mlbCareerIP < 20)
+  const isMinorJourneyWithoutTopTier = !mlbPed.hasMlbPedigree
+    && (mlbCareerG < 20 && mlbCareerIP < 20)
     && (career1G < 40 && career1IpOuts < 90 && totalTitles === 0);
 
   return {
@@ -147,6 +148,273 @@ function evaluateRecentMinorPerfAndPedigree(p = player) {
     mlbCareerG,
     mlbCareerIP,
     isMinorJourneyWithoutTopTier
+  };
+}
+
+/**
+ * MLBキャリアの実績グレード（LEGEND / PROVEN / THIN）と直近不振/低WAR状態を共通判定する。
+ * - LEGEND: MLB通算WAR 15.0以上、またはMLB通算800試合以上（投手140試合以上または500回以上）、またはタイトル/MVP/サイ・ヤング賞等の主要実績あり
+ * - PROVEN: MLB通算WAR 5.0〜14.9、またはMLB通算350〜799試合（投手70〜139試合または250〜499回）
+ * - THIN: 上記に満たない場合
+ */
+function getMlbVeteranLegacyTier(p = player) {
+  if (!p) {
+    return {
+      tier: "THIN",
+      isLegend: false,
+      isProven: false,
+      isThin: true,
+      age: 25,
+      ovr: 50,
+      mlbCareerG: 0,
+      mlbCareerIP: 0,
+      mlbCareerWar: 0,
+      effMlbMvp: 0,
+      effMlbTitles: 0,
+      recentWar: 0,
+      recentG: 0,
+      isRecentSlumpOrLowWar: false,
+      isStrongRecentForm: false
+    };
+  }
+
+  const age = p.age || 25;
+  const ovr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : 50;
+  const isP = Boolean(p.isPitcher);
+  const mlbPed = typeof getMlbPedigreeForNpb === "function"
+    ? getMlbPedigreeForNpb(p)
+    : { mlbCareerG: 0, mlbCareerIpOuts: 0, mlbCareerIP: 0, mlbCareerWar: 0, hasMlbPedigree: false, lastMlbStats1: null };
+  const mlbCareerG = Math.max(
+    typeof getMlbCareerGames === "function" ? getMlbCareerGames(p) : 0,
+    mlbPed.mlbCareerG || 0
+  );
+  const mlbCareerIP = mlbPed.mlbCareerIP || ((mlbPed.mlbCareerIpOuts || 0) / 3);
+  const warSummary = typeof getCareerWARSummary === "function"
+    ? getCareerWARSummary(p)
+    : { total: 0, byLeague: { NPB: 0, MLB: 0, KBO: 0, CPBL: 0 } };
+  const mlbCareerWar = Math.max(
+    mlbPed.mlbCareerWar || 0,
+    (warSummary && warSummary.byLeague && warSummary.byLeague.MLB) || 0
+  );
+
+  let mlbMajorAwardsHist = 0;
+  let mlbSeasonTitlesHist = 0;
+  let latestMlbHist = null;
+  let latestAnyHist = null;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  hist.forEach(h => {
+    if (!h) return;
+    latestAnyHist = h;
+    if (h.leagueMode === "MLB") {
+      latestMlbHist = h;
+      const tList = Array.isArray(h.titles) ? h.titles : [];
+      const nonMonthly = tList.filter(t => t && t.name && (typeof isMonthlyMvpTitleName !== "function" || !isMonthlyMvpTitleName(t.name)));
+      const majorCnt = nonMonthly.filter(t => (typeof isSeasonMajorAwardTitleName === "function"
+        ? isSeasonMajorAwardTitleName(t.name)
+        : /^MVP|沢村賞|サイ・ヤング/.test(t.name))).length;
+      mlbMajorAwardsHist += majorCnt;
+      mlbSeasonTitlesHist += nonMonthly.length;
+    }
+  });
+
+  const effMlbMvp = Math.max(p.mlbMvpCount || 0, mlbMajorAwardsHist);
+  const effMlbTitles = Math.max(p.mlbTitlesCount || 0, mlbSeasonTitlesHist);
+
+  const isLegend = mlbCareerWar >= 15.0
+    || effMlbMvp >= 1
+    || effMlbTitles >= 1
+    || (!isP && mlbCareerG >= 800)
+    || (isP && (mlbCareerG >= 140 || mlbCareerIP >= 500));
+
+  const isProven = !isLegend && (
+    mlbCareerWar >= 5.0
+    || (!isP && mlbCareerG >= 350)
+    || (isP && (mlbCareerG >= 70 || mlbCareerIP >= 250))
+  );
+
+  const tier = isLegend ? "LEGEND" : (isProven ? "PROVEN" : "THIN");
+
+  // 直近成績・WARの低調判定（例：49試合・打率.250・WARマイナス等を捕捉）
+  const curHasActivity = p.current1 && ((p.current1.g || 0) >= 5 || (p.current1.ipOuts || 0) >= 15 || (p.current1.ab || 0) >= 15);
+  const refEntry = !curHasActivity ? (latestAnyHist || latestMlbHist) : null;
+  const refStats = curHasActivity
+    ? p.current1
+    : ((refEntry && refEntry.stats1) || mlbPed.lastMlbStats1 || p.current1 || {});
+  const refLg = curHasActivity
+    ? (p.leagueMode || "MLB")
+    : ((refEntry && refEntry.leagueMode) || (p.hasPlayedMLB ? "MLB" : (p.leagueMode || "NPB")));
+  const refYr = curHasActivity
+    ? (p.calendarYear || null)
+    : ((refEntry && refEntry.year) || null);
+
+  let recentWar = 0;
+  if (refEntry && typeof refEntry.war === "number") {
+    recentWar = refEntry.war;
+  } else if (typeof getSeasonTotalWAR === "function" && refStats) {
+    recentWar = getSeasonTotalWAR(p, refYr, refLg, refStats);
+  }
+
+  let recentG = refStats ? (refStats.g || 0) : 0;
+  let isRecentSlumpOrLowWar = false;
+  let isStrongRecentForm = false;
+
+  if (!refStats || (isP ? ((refStats.ipOuts || 0) < 15 && recentG < 5) : ((refStats.ab || 0) < 15 && recentG < 5))) {
+    isRecentSlumpOrLowWar = true;
+  } else if (isP) {
+    const ipR = (refStats.ipOuts || 0) / 3;
+    const eraR = typeof calcPitcherRates === "function" ? parseFloat(calcPitcherRates(refStats).era) : 4.50;
+    const isRelR = typeof isPrimaryReliever === "function" ? isPrimaryReliever(p) : ((p.pitcherRole || "SP") !== "SP");
+    const lowUsageP = isRelR ? (recentG < 30 && ipR < 28) : (ipR < 65 && recentG < 14);
+    isRecentSlumpOrLowWar = recentWar <= 0.25 || lowUsageP || (!isNaN(eraR) && eraR >= 4.20);
+    isStrongRecentForm = !isRecentSlumpOrLowWar && recentWar >= 1.8 && !isNaN(eraR) && eraR <= 3.55;
+  } else {
+    const paR = (refStats.ab || 0) + (refStats.bb || 0) + (refStats.hbp || 0) + (refStats.sf || 0);
+    const brR = typeof calcRates === "function" ? calcRates(refStats) : { avg: ".000", ops: "0.000" };
+    const avgR = parseFloat(brR.avg) || 0;
+    const opsR = parseFloat(brR.ops) || 0;
+    const lowUsageB = recentG < 70 || paR < 220;
+    isRecentSlumpOrLowWar = recentWar <= 0.25 || lowUsageB || opsR < 0.725 || (avgR <= 0.255 && opsR < 0.750);
+    isStrongRecentForm = !isRecentSlumpOrLowWar && recentWar >= 1.8 && paR >= 300 && opsR >= 0.785;
+  }
+
+  return {
+    tier,
+    isLegend,
+    isProven,
+    isThin: tier === "THIN",
+    age,
+    ovr,
+    mlbCareerG,
+    mlbCareerIP,
+    mlbCareerWar,
+    effMlbMvp,
+    effMlbTitles,
+    recentWar,
+    recentG,
+    isRecentSlumpOrLowWar,
+    isStrongRecentForm
+  };
+}
+
+/**
+ * 上位リーグ（MLB / NPB）での通算実績・タイトル・WARから、実績抜群ベテラン判定を共通化する。
+ * 直近不振や高齢（34〜38歳前後）でも一律で大きく削らない保護枠と、実績乏しい高齢選手抑制の両立に使用する。
+ */
+function getTopLeagueVeteranPedigree(p = player) {
+  if (!p) {
+    return {
+      age: 25,
+      ovr: 50,
+      mlbCareerG: 0,
+      mlbCareerIP: 0,
+      mlbCareerWar: 0,
+      npbCareerWar: 0,
+      effMlbMvp: 0,
+      effMlbTitles: 0,
+      npbMajorAwards: 0,
+      npbSeasonTitles: 0,
+      isMlbLegendTier: false,
+      hasStrongMlbPedigree: false,
+      isNpbLegendTier: false,
+      hasStrongNpbPedigree: false,
+      isTopLeagueLegendTier: false,
+      hasEliteTopLeaguePedigree: false,
+      isTopLeagueVeteran: false,
+      isProtectedVeteranWindow: false,
+      mlbLegacyTier: "THIN",
+      mlbLegacy: getMlbVeteranLegacyTier(null),
+      pedigreeTier: "NONE"
+    };
+  }
+  const mlbLegacy = getMlbVeteranLegacyTier(p);
+  const age = mlbLegacy.age;
+  const ovr = mlbLegacy.ovr;
+  const isP = Boolean(p.isPitcher);
+  const isRel = typeof isPrimaryReliever === "function"
+    ? isPrimaryReliever(p)
+    : (isP && (p.pitcherRole || "SP") !== "SP");
+
+  const mlbPed = typeof getMlbPedigreeForNpb === "function"
+    ? getMlbPedigreeForNpb(p)
+    : { mlbCareerG: 0, mlbCareerIpOuts: 0, mlbCareerIP: 0, mlbCareerWar: 0, hasMlbPedigree: false };
+  const mlbCareerG = mlbLegacy.mlbCareerG;
+  const mlbCareerIP = mlbLegacy.mlbCareerIP;
+  const mlbCareerWar = mlbLegacy.mlbCareerWar;
+  const warSummary = typeof getCareerWARSummary === "function"
+    ? getCareerWARSummary(p)
+    : { total: 0, byLeague: { NPB: 0, MLB: 0, KBO: 0, CPBL: 0 } };
+  const npbCareerWar = (warSummary && warSummary.byLeague && warSummary.byLeague.NPB) || 0;
+
+  let npbMajorAwards = 0;
+  let npbSeasonTitles = 0;
+  let npbGamesHist = 0;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  hist.forEach(h => {
+    if (!h) return;
+    const lg = h.leagueMode || "NPB";
+    if (lg === "NPB") {
+      const tList = Array.isArray(h.titles) ? h.titles : [];
+      const nonMonthly = tList.filter(t => t && t.name && (typeof isMonthlyMvpTitleName !== "function" || !isMonthlyMvpTitleName(t.name)));
+      const majorCnt = nonMonthly.filter(t => (typeof isSeasonMajorAwardTitleName === "function"
+        ? isSeasonMajorAwardTitleName(t.name)
+        : /^MVP|沢村賞|サイ・ヤング/.test(t.name))).length;
+      npbMajorAwards += majorCnt;
+      npbSeasonTitles += nonMonthly.length;
+      npbGamesHist += (h.stats1 && h.stats1.g) || 0;
+    }
+  });
+
+  const effMlbMvp = mlbLegacy.effMlbMvp;
+  const effMlbTitles = mlbLegacy.effMlbTitles;
+  const rankTier = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(p).tier : "C";
+  const regLevel = typeof getEstablishedFirstTeamRegularLevel === "function" ? getEstablishedFirstTeamRegularLevel(p) : 0;
+  const c1 = p.career1 || {};
+
+  const isMlbLegendTier = mlbLegacy.isLegend;
+  const hasStrongMlbPedigree = mlbLegacy.isLegend || mlbLegacy.isProven;
+
+  const isNpbLegendTier = (npbMajorAwards >= 1 && (isRel ? npbCareerWar >= 5.5 : npbCareerWar >= 12.0))
+    || (isRel ? npbCareerWar >= 12.0 : npbCareerWar >= 28.0)
+    || (npbSeasonTitles >= 3 && (isRel ? npbCareerWar >= 6.0 : npbCareerWar >= 14.0))
+    || (Boolean(p.hasPlayedNPB) && rankTier === "SS" && (npbGamesHist >= 800 || (c1.g || 0) >= 800 || (c1.ipOuts || 0) >= 3600));
+
+  const hasStrongNpbPedigree = isNpbLegendTier
+    || npbMajorAwards >= 1
+    || (isRel ? npbCareerWar >= 6.0 : npbCareerWar >= 15.0)
+    || (npbSeasonTitles >= 2 && regLevel >= 2)
+    || (Boolean(p.hasPlayedNPB) && (rankTier === "SS" || rankTier === "S") && regLevel >= 2
+      && ((c1.h || 0) >= 900 || (c1.ipOuts || 0) >= 2400 || ((c1.sv || 0) + (c1.hld || 0)) >= 120));
+
+  const isTopLeagueLegendTier = isMlbLegendTier || isNpbLegendTier;
+  const hasEliteTopLeaguePedigree = hasStrongMlbPedigree || hasStrongNpbPedigree;
+  const isTopLeagueVeteran = age >= 33 && hasEliteTopLeaguePedigree;
+  const isProtectedVeteranWindow = age >= 33 && age <= 38 && hasEliteTopLeaguePedigree;
+  const pedigreeTier = isTopLeagueLegendTier
+    ? "LEGEND"
+    : (hasEliteTopLeaguePedigree ? "STAR" : (mlbPed.hasMlbPedigree ? "MLB_EXP" : "NONE"));
+
+  return {
+    age,
+    ovr,
+    mlbCareerG,
+    mlbCareerIP,
+    mlbCareerWar,
+    npbCareerWar,
+    effMlbMvp,
+    effMlbTitles,
+    npbMajorAwards,
+    npbSeasonTitles,
+    isMlbLegendTier,
+    hasStrongMlbPedigree,
+    isNpbLegendTier,
+    hasStrongNpbPedigree,
+    isTopLeagueLegendTier,
+    hasEliteTopLeaguePedigree,
+    isTopLeagueVeteran,
+    isProtectedVeteranWindow,
+    mlbLegacyTier: mlbLegacy.tier,
+    mlbLegacy,
+    pedigreeTier
   };
 }
 
@@ -282,7 +550,8 @@ function evaluateUnifiedMarketOffers(p = player, opts = {}) {
   }
   const hasTitles = (p.totalTitles || 0) > 0;
   const mlbPedU = getMlbPedigreeForNpb(p);
-  const forbidIkuseiU = mlbPedU.forbidNpbIkusei;
+  const vetPedU = getTopLeagueVeteranPedigree(p);
+  const forbidIkuseiU = mlbPedU.forbidNpbIkusei || vetPedU.hasStrongMlbPedigree;
   const blockAsianHighInDslR = isDslOrRookieMinor(p);
   const isCuLocked = Boolean(p.cuGovDispatch && !p.cuDefected);
   const isMlbMinorsBelow3A = p.leagueMode === "MLB" && p.mlbRosterStatus === "MINORS" && !mlbPedU.hasMlbPedigree
@@ -308,13 +577,13 @@ function evaluateUnifiedMarketOffers(p = player, opts = {}) {
         : (isNpbUnprovenForMlb3A(p) ? "NPB1軍実績不足のため1A〜2Aスタートに制限" : "MLB 3A招待基準（OVR62+または1軍実績）に届かず")
     },
     npbLocalReg: {
-      eligible: !blockAsianHighInDslR && (ovr >= 54 || has1stExp || goodFarm || Boolean(p.hasPlayedMLB) || mlbPedU.hasMlbPedigree),
+      eligible: !blockAsianHighInDslR && (ovr >= 54 || has1stExp || goodFarm || Boolean(p.hasPlayedMLB) || mlbPedU.hasMlbPedigree || vetPedU.hasEliteTopLeaguePedigree),
       reason: blockAsianHighInDslR
         ? "DSL・ルーキーリーグ在籍中のためNPB支配下オファー不可"
         : (!hasRecent1st && !goodFarm ? "直近2年の1軍出場・2軍アピールが僅少のため" : `OVR(${ovr})が支配下基準未達のため`)
     },
     npbForeignReg: {
-      eligible: !blockAsianHighInDslR && (mlbPedU.hasMlbPedigree || (ovr >= 60 && (Boolean(opts.isGood3AOrAsian) || ovr >= 63))),
+      eligible: !blockAsianHighInDslR && (mlbPedU.hasMlbPedigree || vetPedU.hasEliteTopLeaguePedigree || (ovr >= 60 && (Boolean(opts.isGood3AOrAsian) || ovr >= 63))),
       reason: blockAsianHighInDslR
         ? "DSL・ルーキーリーグ在籍中のためNPB支配下高額オファー不可"
         : (ovr < 60 ? `助っ人外国人枠基準（OVR60+）未達のため` : "直近3A/海外実績が不足のため")
@@ -327,19 +596,19 @@ function evaluateUnifiedMarketOffers(p = player, opts = {}) {
         : (isMlbMinorsBelow3A ? "R〜2A育成基準（24歳以下・OVR52+または一芸・好成績）未達" : (age >= 27 ? "年齢面と育成枠優先度により見送り" : "能力評価が育成基準に届かず"))
     },
     kboForeign: {
-      eligible: !blockAsianHighInDslR && ovr >= 60,
+      eligible: !blockAsianHighInDslR && (ovr >= 60 || vetPedU.hasStrongMlbPedigree || vetPedU.hasStrongNpbPedigree),
       maxSalary: 15000,
       reason: blockAsianHighInDslR ? "DSL・ルーキーリーグ在籍中のためKBO支配下オファー不可" : "KBO一般外国人枠基準（OVR60+）未達のため"
     },
     kboAsiaQuota: {
-      eligible: !blockAsianHighInDslR && ovr >= 52 && (has1stExp || (opts.indieTitleCount || 0) >= 1 || ovr >= 58),
+      eligible: !blockAsianHighInDslR && (vetPedU.hasEliteTopLeaguePedigree || (ovr >= 52 && (has1stExp || (opts.indieTitleCount || 0) >= 1 || ovr >= 58))),
       maxSalary: 3000,
       reason: blockAsianHighInDslR
         ? "DSL・ルーキーリーグ在籍中のためKBOオファー不可"
         : (ovr < 52 ? "KBOアジア枠基準（OVR52+）未達のため" : "1軍実績・独立Lタイトル実績不足のため")
     },
     cpblForeign: {
-      eligible: !blockAsianHighInDslR && ovr >= 50 && (has1stExp || Boolean(opts.is2A3A) || Boolean(opts.isGoodIndie) || ovr >= 54),
+      eligible: !blockAsianHighInDslR && (vetPedU.hasStrongMlbPedigree || vetPedU.hasStrongNpbPedigree || (ovr >= 50 && (has1stExp || Boolean(opts.is2A3A) || Boolean(opts.isGoodIndie) || ovr >= 54))),
       minSalary: 1500,
       maxSalary: 5000,
       reason: blockAsianHighInDslR
@@ -372,13 +641,14 @@ function buildAsianLeagueOfferPreview(routeType) {
   const keys = getStatKeys(player.isPitcher);
   const avgStat = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
   const rankTier = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(player).tier : "C";
+  const vetPedPrev = getTopLeagueVeteranPedigree(player);
   const isForeignTarget = typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, targetMode);
   const isBfaAsiaCountry = hcAsian === "JP" || hcAsian === "TW" || hcAsian === "KR";
-  const isProvenStarForKbo = (player.salary || 0) >= 10000 || ["A", "S", "SS"].includes(rankTier);
+  const isProvenStarForKbo = (player.salary || 0) >= 10000 || ["A", "S", "SS"].includes(rankTier) || vetPedPrev.hasEliteTopLeaguePedigree;
   const isStarForeignTier = isKBO && isForeignTarget && (!isBfaAsiaCountry || player.nationality === "USA" || isProvenStarForKbo);
   const kboSlotType = (isKBO && isForeignTarget) ? (isStarForeignTier ? "FOREIGN" : "ASIA_QUARTER") : null;
 
-  const isCpblIkuseiForeign = !isKBO && isForeignTarget && !player.hasPlayedMLB && player.leagueMode !== "MLB" && !isNpbIkuseiForbiddenByMlbPedigree(player) && (player.age || 25) <= 27 && avgStat < 54 && rankTier !== "SS" && rankTier !== "S";
+  const isCpblIkuseiForeign = !isKBO && isForeignTarget && !player.hasPlayedMLB && player.leagueMode !== "MLB" && !isNpbIkuseiForbiddenByMlbPedigree(player) && !vetPedPrev.hasEliteTopLeaguePedigree && (player.age || 25) <= 27 && avgStat < 54 && rankTier !== "SS" && rankTier !== "S";
 
   let offeredSal = 1500;
   if (isKBO) {
@@ -400,19 +670,39 @@ function buildAsianLeagueOfferPreview(routeType) {
       offeredSal = cpblCalc.salary || 3600;
     } else if (isCpblIkuseiForeign) {
       offeredSal = Math.max(500, Math.min(900, Math.round((550 + Math.max(0, avgStat - 42) * 25) / 50) * 50));
-    } else if (rankTier === "SS" || rankTier === "S" || (rankTier === "A" && avgStat >= 58)) {
-      offeredSal = Math.max(3600, Math.min(6000, Math.round((3600 + Math.max(0, avgStat - 54) * 220) / 100) * 100));
+    } else if (rankTier === "SS" || rankTier === "S" || (rankTier === "A" && avgStat >= 58) || vetPedPrev.hasEliteTopLeaguePedigree) {
+      offeredSal = Math.max(3600, Math.min(7500, Math.round((4200 + Math.max(0, avgStat - 52) * 220) / 100) * 100));
     } else {
       offeredSal = Math.max(1800, Math.min(3600, Math.round((2000 + Math.max(0, avgStat - 44) * 140) / 100) * 100));
     }
   }
 
   if (isForeignTarget && !(typeof calculateKboReturnOffer === "function" && (player.leagueMode === "MLB" || player.hasPlayedMLB))) {
-    const fAgeDiscAsian = getForeignAgeDiscount(player.age || 25, rankTier === "SS" || rankTier === "S");
-    const minAsianSal = isKBO ? (kboSlotType === "FOREIGN" ? 10000 : 2200) : (isCpblIkuseiForeign ? 500 : 1800);
+    const mlbLegPrev = vetPedPrev.mlbLegacy || getMlbVeteranLegacyTier(player);
+    const agePrevA = player.age || 25;
+    const rawAgeDiscAsian = getForeignAgeDiscount(agePrevA, rankTier === "SS" || rankTier === "S" || vetPedPrev.hasEliteTopLeaguePedigree);
+    const fAgeDiscAsian = (vetPedPrev.hasEliteTopLeaguePedigree && agePrevA <= 38)
+      ? Math.max(vetPedPrev.isTopLeagueLegendTier ? 0.88 : 0.78, rawAgeDiscAsian)
+      : rawAgeDiscAsian;
+    const eliteMinAsianSal = (vetPedPrev.hasEliteTopLeaguePedigree && agePrevA <= 38)
+      ? (isKBO ? (kboSlotType === "FOREIGN" ? (vetPedPrev.isTopLeagueLegendTier ? 12000 : 8500) : 2600) : (vetPedPrev.isTopLeagueLegendTier ? 5500 : 4000))
+      : 0;
+    const isThinSlumpAsian = mlbLegPrev.isThin && !vetPedPrev.hasStrongNpbPedigree && agePrevA >= 35 && mlbLegPrev.isRecentSlumpOrLowWar;
+    const minAsianSal = Math.max(
+      eliteMinAsianSal,
+      isKBO ? (kboSlotType === "FOREIGN" ? (isThinSlumpAsian ? 4000 : 10000) : 2200) : (isCpblIkuseiForeign ? 500 : 1800)
+    );
     offeredSal = Math.max(minAsianSal, Math.round((offeredSal * fAgeDiscAsian) / 100) * 100);
+    if (isThinSlumpAsian) {
+      if (isKBO && kboSlotType === "FOREIGN") offeredSal = Math.max(4000, Math.min(8000, offeredSal));
+      if (!isKBO && !isCpblIkuseiForeign) offeredSal = Math.max(2000, Math.min(4500, offeredSal));
+    } else if (mlbLegPrev.isProven && agePrevA >= 35 && mlbLegPrev.isRecentSlumpOrLowWar) {
+      if (isKBO && kboSlotType === "FOREIGN") offeredSal = Math.max(7500, Math.min(12500, offeredSal));
+      if (!isKBO && !isCpblIkuseiForeign) offeredSal = Math.max(3500, Math.min(6000, offeredSal));
+    }
     if (isKBO && kboSlotType === "FOREIGN") offeredSal = Math.min(15000, offeredSal);
     if (isKBO && kboSlotType === "ASIA_QUARTER") offeredSal = Math.min(3000, offeredSal);
+    if (!isKBO) offeredSal = Math.min(9000, offeredSal);
   }
 
   const flag = isKBO ? "🇰🇷" : "🇹🇼";
@@ -609,8 +899,13 @@ function calcMlbMarketAnnualSalary(seasonStats1, titles = []) {
   if (player && player.agentPolicy !== "MONEY") player.hadNonMoneyAgent = true;
   evaluation = (evaluation + abilityBonus) * abilityMult * getAgentSalaryMultiplier(player);
   let ageEvalMult = 1.0;
+  const vetPedMkt = getTopLeagueVeteranPedigree(player);
   if (player && player.age <= 24) ageEvalMult = 1.03;
-  else if (player && player.age >= 35) ageEvalMult = Math.max(0.85, 1.0 - (player.age - 34) * 0.03);
+  else if (player && player.age >= 35) {
+    ageEvalMult = (vetPedMkt.isMlbLegendTier && player.age <= 38)
+      ? Math.max(0.92, 1.0 - (player.age - 34) * 0.02)
+      : Math.max(0.85, 1.0 - (player.age - 34) * 0.03);
+  }
   return applyMlbSuperstarScale(evaluation * ageEvalMult * 2.65);
 }
 
@@ -1074,13 +1369,19 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       marketWeight = Math.max(marketWeight, 0.41);
     }
   }
-  // 球界格（SS/S/A）が高い選手は単年のスランプや怪我で年俸が急落しにくい「格のクッション」を持たせる
-  // ただし複数年契約満了時に成績が年俸に見合っていない場合はクッションを外す
-  if (marketValue < prevSalary && !(justExpiredMultiYear && marketValue < prevSalary * 0.72)) {
+  const vetPedR = getTopLeagueVeteranPedigree(playerObj);
+  // 球界格（SS/S/A）が高い選手、または上位リーグ実績抜群ベテランは単年のスランプや怪我で年俸が急落しにくい「格のクッション」を持たせる
+  // ただし複数年契約満了時に成績が年俸に見合っていない場合はクッションを外す（レジェンド特例時は緩和）
+  if (marketValue < prevSalary && (!(justExpiredMultiYear && marketValue < prevSalary * 0.72) || (vetPedR.isTopLeagueLegendTier && (playerObj.age || 25) <= 38))) {
     const rankTier = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(playerObj).tier : "C";
-    if (rankTier === "SS") marketWeight *= 0.62;
-    else if (rankTier === "S") marketWeight *= 0.75;
-    else if (rankTier === "A") marketWeight *= 0.88;
+    let cushion = 1.0;
+    if (rankTier === "SS") cushion = 0.62;
+    else if (rankTier === "S") cushion = 0.75;
+    else if (rankTier === "A") cushion = 0.88;
+    if (vetPedR.hasEliteTopLeaguePedigree && (playerObj.age || 25) <= 38) {
+      cushion = Math.min(cushion, vetPedR.isTopLeagueLegendTier ? 0.62 : 0.75);
+    }
+    marketWeight *= cushion;
   }
   let rawProposed = Math.round(prevSalary * (1 - marketWeight) + marketValue * marketWeight);
 
@@ -1214,10 +1515,32 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
   const isYoungEra = isHighSchool ? (age <= 25) : (proYr <= 4);
 
   if (rawProposed < prevSalary) {
+    const mlbLegR = vetPedR.mlbLegacy || getMlbVeteranLegacyTier(playerObj);
+    const isSlumpOrLowWarR = mlbLegR.isRecentSlumpOrLowWar || w0 < 0.8;
     if (isAnyForeignRenewal && !justExpiredMultiYear) {
-      // 外国人枠は減額制限なし・単年査定（WAR 0.5〜1.9は現状維持〜微減、0.5未満は大幅減俸）
+      // 外国人枠は減額制限なし・単年査定（実績グレード×年齢×直近不振に応じて現実的に保護／抑制）
       if (isNpbForeign && !isSolidGoodSeason && !isOutstandingSeason && !isForeignWarSaved) {
-        if (w0 >= 0.5) {
+        if (mlbLegR.isLegend && age <= 38) {
+          const softCutMinP = Math.round(prevSalary * 0.74);
+          const softCutMaxP = Math.round(prevSalary * 0.96);
+          const legCap = isSlumpOrLowWarR ? 30000 : 60000;
+          rawProposed = Math.max(leagueMinFloor, Math.min(legCap, softCutMaxP, Math.max(softCutMinP, rawProposed)));
+          if (mlbLegR.ovr >= 50) {
+            rawProposed = Math.max(rawProposed, Math.min(prevSalary, 12000));
+          }
+        } else if (mlbLegR.isProven && age <= 38) {
+          const softCutMinP = Math.round(prevSalary * 0.65);
+          const softCutMaxP = Math.round(prevSalary * 0.95);
+          const provCap = (age >= 35 && isSlumpOrLowWarR) ? 13000 : 28000;
+          rawProposed = Math.max(leagueMinFloor, Math.min(provCap, softCutMaxP, Math.max(softCutMinP, rawProposed)));
+          if (mlbLegR.ovr >= 50) {
+            rawProposed = Math.max(rawProposed, Math.min(prevSalary, age >= 35 ? 6000 : 8000));
+          }
+        } else if (mlbLegR.isThin && !vetPedR.hasStrongNpbPedigree && age >= 35 && isSlumpOrLowWarR) {
+          const thinCapNpb = age >= 36 ? 6000 : 7000;
+          const thinFloorNpb = age >= 36 ? 3000 : 2500;
+          rawProposed = Math.max(leagueMinFloor, Math.min(thinCapNpb, Math.max(Math.min(prevSalary, thinFloorNpb), Math.round(rawProposed * 0.75))));
+        } else if (w0 >= 0.5) {
           const softCutMin = Math.round(prevSalary * 0.78);
           const softCutMax = Math.round(prevSalary * 0.96);
           rawProposed = Math.max(leagueMinFloor, Math.min(softCutMax, Math.max(softCutMin, rawProposed)));
@@ -1235,8 +1558,14 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
 
     if (!isAnyForeignRenewal && age >= 35 && marketValue < prevSalary * 0.80 && !isSolidGoodSeason && !isOutstandingSeason) {
       // 35歳以上のベテランローカル選手で前年から成績が大きく落ちた場合は年齢減衰を強く反映
-      const vetDecay = age >= 38 ? 0.85 : 0.92;
-      rawProposed = Math.round(rawProposed * vetDecay);
+      // ただし上位リーグ実績抜群のベテラン（38歳以下）は大幅減衰を緩和する
+      if (vetPedR.hasEliteTopLeaguePedigree && age <= 38) {
+        const eliteDecay = vetPedR.isTopLeagueLegendTier && age <= 37 ? 1.00 : 0.96;
+        rawProposed = Math.round(rawProposed * eliteDecay);
+      } else {
+        const vetDecay = age >= 38 ? 0.85 : 0.92;
+        rawProposed = Math.round(rawProposed * vetDecay);
+      }
     }
 
     let canTriggerOverLimitCut = false;
@@ -1244,6 +1573,9 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       // KBO（最大45%減まで直接査定）・CPBL（同意なし30%超減俸禁止）・外国人枠はNPB減額制限超過拒否イベントを出さない
       canTriggerOverLimitCut = false;
     } else if (proYr <= 2 && !justExpiredMultiYear) {
+      canTriggerOverLimitCut = false;
+    } else if (vetPedR.hasEliteTopLeaguePedigree && age <= 38 && ((seasonStats1?.g || 0) >= 15 || (seasonStats1?.ipOuts || 0) >= 30 || vetPedR.ovr >= 50)) {
+      // 上位リーグ実績抜群のベテラン（38歳以下）は極端な未出場・能力崩壊でない限り減額制限超え提示を出さない
       canTriggerOverLimitCut = false;
     } else if (isYoungEra) {
       // 若手時代は減額制限超え提示をほとんど出さない（高年俸かつ極端な不振・未出場時のみ低確率）
@@ -1263,13 +1595,64 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
     } else {
       rawProposed = Math.max(legalFloor, rawProposed);
     }
+
+    if (!isAnyForeignRenewal && !isKboLeague && !isCpblLeague && vetPedR.hasEliteTopLeaguePedigree && age <= 38 && vetPedR.ovr >= 50) {
+      const localPedFloor = Math.min(prevSalary, vetPedR.isTopLeagueLegendTier ? 12000 : 8000);
+      if (!(justExpiredMultiYear && marketValue < prevSalary * 0.45)) {
+        rawProposed = Math.max(rawProposed, Math.max(legalFloor, localPedFloor));
+      }
+    }
   }
 
   const unit = rawProposed < 1000 ? 50 : 100;
   let discountedProposed = rawProposed;
   if (isAnyForeignRenewal) {
-    const fDisc = getForeignAgeDiscount(age, isOutstandingSeason || titlesCount >= 1);
+    const mlbLegDisc = vetPedR.mlbLegacy || getMlbVeteranLegacyTier(playerObj);
+    const isSlumpDisc = (!isSolidGoodSeason && !isOutstandingSeason && !isForeignWarSaved) && (mlbLegDisc.isRecentSlumpOrLowWar || w0 < 0.8);
+    const rawFDisc = getForeignAgeDiscount(age, isOutstandingSeason || titlesCount >= 1 || vetPedR.isTopLeagueLegendTier);
+    const fDisc = (vetPedR.hasEliteTopLeaguePedigree && age <= 38)
+      ? Math.max(vetPedR.isTopLeagueLegendTier ? (age <= 36 ? 0.90 : 0.84) : (age <= 36 ? 0.84 : 0.76), rawFDisc)
+      : rawFDisc;
     discountedProposed = Math.max(leagueMinFloor, Math.round((rawProposed * fDisc) / unit) * unit);
+    if (mlbLegDisc.isLegend && age <= 38 && mlbLegDisc.ovr >= 50) {
+      if (isNpbForeign) {
+        const legFloorNpb = Math.min(prevSalary, 12000);
+        discountedProposed = Math.max(discountedProposed, legFloorNpb);
+        if (age >= 34 && isSlumpDisc) discountedProposed = Math.min(30000, Math.max(12000, discountedProposed));
+      } else if (isKboForeign && playerObj.kboSlotType === "FOREIGN") {
+        discountedProposed = Math.max(discountedProposed, Math.min(kboCap, Math.min(prevSalary, 12000)));
+      } else if (isCpblForeign) {
+        discountedProposed = Math.max(discountedProposed, Math.min(11000, Math.min(prevSalary, 5500)));
+        if (age >= 34 && isSlumpDisc) discountedProposed = Math.min(8500, Math.max(4500, discountedProposed));
+      }
+    } else if (mlbLegDisc.isProven && age <= 38 && mlbLegDisc.ovr >= 50) {
+      if (isNpbForeign) {
+        if (age >= 35 && isSlumpDisc) discountedProposed = Math.min(13000, Math.max(Math.min(prevSalary, 6000), discountedProposed));
+        else discountedProposed = Math.max(discountedProposed, Math.min(prevSalary, 8000));
+      } else if (isKboForeign && playerObj.kboSlotType === "FOREIGN") {
+        if (age >= 35 && isSlumpDisc) discountedProposed = Math.min(12500, Math.max(Math.min(prevSalary, 7500), discountedProposed));
+        else discountedProposed = Math.max(discountedProposed, Math.min(kboCap, Math.min(prevSalary, 9500)));
+      } else if (isCpblForeign) {
+        if (age >= 35 && isSlumpDisc) discountedProposed = Math.min(6000, Math.max(Math.min(prevSalary, 3500), discountedProposed));
+        else discountedProposed = Math.max(discountedProposed, Math.min(11000, Math.min(prevSalary, 5000)));
+      }
+    } else if (mlbLegDisc.isThin && !vetPedR.hasStrongNpbPedigree && age >= 35 && isSlumpDisc) {
+      if (isNpbForeign) {
+        discountedProposed = Math.min(age >= 36 ? 6000 : 7000, discountedProposed);
+      } else if (isKboForeign && playerObj.kboSlotType === "FOREIGN") {
+        discountedProposed = Math.min(8000, discountedProposed);
+      } else if (isCpblForeign) {
+        discountedProposed = Math.min(4500, discountedProposed);
+      }
+    } else if (vetPedR.hasStrongNpbPedigree && age <= 38 && vetPedR.ovr >= 50) {
+      if (isNpbForeign) {
+        discountedProposed = Math.max(discountedProposed, Math.min(prevSalary, vetPedR.isTopLeagueLegendTier ? 15000 : 10000));
+      } else if (isKboForeign && playerObj.kboSlotType === "FOREIGN") {
+        discountedProposed = Math.max(discountedProposed, Math.min(kboCap, Math.min(prevSalary, vetPedR.isTopLeagueLegendTier ? 13000 : 10000)));
+      } else if (isCpblForeign) {
+        discountedProposed = Math.max(discountedProposed, Math.min(11000, Math.min(prevSalary, vetPedR.isTopLeagueLegendTier ? 7500 : 5500)));
+      }
+    }
   }
   const finalSalary = Math.max(420, Math.round(discountedProposed / unit) * unit);
   if (finalSalary >= legalFloor) {
@@ -1510,8 +1893,13 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
   if (player && player.agentPolicy !== "MONEY") player.hadNonMoneyAgent = true;
   evaluation = (evaluation + abilityBonus) * abilityMult * getAgentSalaryMultiplier(player);
   let ageEvalMult = 1.0;
+  const vetPedPrevMlb = getTopLeagueVeteranPedigree(player);
   if (player.age <= 24) ageEvalMult = 1.03;
-  else if (player.age >= 35) ageEvalMult = Math.max(0.85, 1.0 - (player.age - 34) * 0.03);
+  else if (player.age >= 35) {
+    ageEvalMult = (vetPedPrevMlb.isMlbLegendTier && player.age <= 38)
+      ? Math.max(0.92, 1.0 - (player.age - 34) * 0.02)
+      : Math.max(0.85, 1.0 - (player.age - 34) * 0.03);
+  }
   evaluation = applyMlbSuperstarScale(evaluation * ageEvalMult * 3.8);
 
   const diffEval = evaluation - curSal;
@@ -1522,8 +1910,14 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
     if (titles.length > 0) raiseRatio = Math.min(0.85, raiseRatio + 0.10);
     newSal = curSal + diffEval * raiseRatio;
   } else {
-    const maxDownRatio = curSal > 10000 ? 0.40 : 0.25;
-    newSal = Math.max(10000, curSal - Math.min(Math.abs(diffEval) * 0.45, curSal * maxDownRatio));
+    const isProtectedVetMlb = vetPedPrevMlb.hasStrongMlbPedigree && (player.age || 25) <= 38 && avgAbility >= 52;
+    const maxDownRatio = isProtectedVetMlb
+      ? (vetPedPrevMlb.isMlbLegendTier ? 0.25 : 0.32)
+      : (curSal > 10000 ? 0.40 : 0.25);
+    const vetFloorPrev = isProtectedVetMlb
+      ? Math.min(curSal, vetPedPrevMlb.isMlbLegendTier ? ((player.age || 25) <= 36 ? 45000 : 30000) : ((player.age || 25) <= 36 ? 25000 : 18000))
+      : 10000;
+    newSal = Math.max(10000, vetFloorPrev, curSal - Math.min(Math.abs(diffEval) * 0.45, curSal * maxDownRatio));
   }
   newSal = Math.round(newSal / 10) * 10;
   const diff = newSal - curSal;
@@ -1617,8 +2011,13 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
 
   // 年齢による年俸評価補正（マイルドな影響に調整）
   let ageEvalMult = 1.0;
+  const vetPedNeg = getTopLeagueVeteranPedigree(player);
   if (player.age <= 24) ageEvalMult = 1.03;
-  else if (player.age >= 35) ageEvalMult = Math.max(0.85, 1.0 - (player.age - 34) * 0.03);
+  else if (player.age >= 35) {
+    ageEvalMult = (vetPedNeg.isMlbLegendTier && player.age <= 38)
+      ? Math.max(0.92, 1.0 - (player.age - 34) * 0.02)
+      : Math.max(0.85, 1.0 - (player.age - 34) * 0.03);
+  }
   evaluation *= ageEvalMult;
 
   if (isMLB) {
@@ -2032,12 +2431,18 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       }
     } else {
       const minSal = isMLB ? 10000 : 500;
-      const maxDownRatio = curSal > 10000 ? 0.40 : 0.25;
+      const isProtectedVetNeg = isMLB && vetPedNeg.hasStrongMlbPedigree && (player.age || 25) <= 38 && avgAbility >= 52;
+      const maxDownRatio = isProtectedVetNeg
+        ? (vetPedNeg.isMlbLegendTier ? 0.25 : 0.32)
+        : (curSal > 10000 ? 0.40 : 0.25);
       const desiredDown = Math.abs(diff) * 0.45;
       const limitDown = curSal * maxDownRatio;
       const exceedsReductionLimit = !isMLB && curSal >= 2000 && desiredDown > limitDown;
       const actualDown = Math.min(desiredDown, limitDown);
-      newSalary = Math.max(minSal, curSal - actualDown);
+      const vetFloorNeg = isProtectedVetNeg
+        ? Math.min(curSal, vetPedNeg.isMlbLegendTier ? ((player.age || 25) <= 36 ? 45000 : 30000) : ((player.age || 25) <= 36 ? 25000 : 18000))
+        : minSal;
+      newSalary = Math.max(minSal, vetFloorNeg, curSal - actualDown);
 
       if (exceedsReductionLimit) {
         const limitSalary = Math.round(newSalary / 10) * 10;
@@ -2499,16 +2904,25 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     const stayFloor = Math.round(((player.mlbMajorSalary || player.salary || 0) * (perfBonus >= 0 ? 1.03 : 0.85)) / 100) * 100;
     rawEstSalary = Math.max(rawEstSalary, stayFloor);
   }
+  const vetPedMlbOffer = getTopLeagueVeteranPedigree(player);
   if (isMlbStayOffer && (player.age || 25) >= 33) {
     const ageCurMlb = player.age || 33;
-    const vetDecay = ageCurMlb >= 36
-      ? Math.max(0.45, 0.60 - (ageCurMlb - 36) * 0.05)
-      : Math.max(0.70, 0.80 - (ageCurMlb - 33) * 0.05);
+    const isStrongMlbVetStay = vetPedMlbOffer.hasStrongMlbPedigree && ageCurMlb <= 38;
+    const vetDecay = isStrongMlbVetStay
+      ? (vetPedMlbOffer.isMlbLegendTier ? (ageCurMlb >= 36 ? 0.78 : 0.88) : (ageCurMlb >= 36 ? 0.68 : 0.80))
+      : (ageCurMlb >= 36
+        ? Math.max(0.45, 0.60 - (ageCurMlb - 36) * 0.05)
+        : Math.max(0.70, 0.80 - (ageCurMlb - 33) * 0.05));
     rawEstSalary = Math.round((rawEstSalary * vetDecay) / 100) * 100;
-    const vetStayCap = ageCurMlb >= 36
-      ? (hasRecentTitles ? 280000 : (avgAbility >= 64 && !hasSlumpOrLowSample ? 180000 : 100000))
-      : (hasRecentTitles ? 420000 : (avgAbility >= 64 && !hasSlumpOrLowSample ? 280000 : 180000));
-    rawEstSalary = Math.max(15000, Math.min(rawEstSalary, vetStayCap));
+    const vetStayCap = isStrongMlbVetStay && vetPedMlbOffer.isMlbLegendTier
+      ? (ageCurMlb >= 36 ? 260000 : 380000)
+      : (ageCurMlb >= 36
+        ? (hasRecentTitles ? 280000 : (avgAbility >= 64 && !hasSlumpOrLowSample ? 180000 : 100000))
+        : (hasRecentTitles ? 420000 : (avgAbility >= 64 && !hasSlumpOrLowSample ? 280000 : 180000)));
+    const vetStayFloor = (isStrongMlbVetStay && avgAbility >= 52)
+      ? (vetPedMlbOffer.isMlbLegendTier ? (ageCurMlb <= 36 ? 80000 : 50000) : (ageCurMlb <= 36 ? 40000 : 28000))
+      : 15000;
+    rawEstSalary = Math.max(15000, vetStayFloor, Math.min(rawEstSalary, vetStayCap));
   }
 
   let contractType = "MINOR_INVITE";
@@ -2704,7 +3118,7 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     if (player.agentPolicy !== "MONEY") player.hadNonMoneyAgent = true;
     const agentFaMult = getAgentSalaryMultiplier(player);
 
-    if (projWAR <= 0.15 && avgAbility < 57) {
+    if (projWAR <= 0.15 && avgAbility < 57 && !(vetPedMlbOffer.hasStrongMlbPedigree && faAgeM <= 38 && avgAbility >= 51)) {
       const isSplitM = projWAR >= -0.25;
       const majSalM = Math.max(12000, Math.min(24000, Math.round((14000 + Math.max(0, avgAbility - 50) * 1200) / 500) * 500));
       const minSalM = isSplitM ? 2400 : 1400;
@@ -2780,6 +3194,23 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     const computedFa = rawFaCenter * roleFactorFa * ageFaFactor * ovrFactorFa * lowOpsMlbMult * mVar * styleFaMult * qoAavMult * agentFaMult;
     let faAav = Math.max(minAav, Math.min(maxAav, Math.round(computedFa / 1000) * 1000));
     let faYears = Math.max(1, minYrsFa + Math.floor(Math.random() * (maxYrsFa - minYrsFa + 1)) + qoYearMod);
+
+    if (vetPedMlbOffer.hasStrongMlbPedigree && faAgeM <= 38 && avgAbility >= 51) {
+      const relVetScale = isRelieverMlb ? 0.75 : 1.00;
+      const rawPedFloorAav = vetPedMlbOffer.isMlbLegendTier
+        ? (faAgeM <= 35 ? 110000 : (faAgeM <= 37 ? 75000 : 50000))
+        : (faAgeM <= 35 ? 60000 : (faAgeM <= 37 ? 40000 : 28000));
+      const pedFloorAav = Math.round((rawPedFloorAav * relVetScale * mVar) / 1000) * 1000;
+      if (pedFloorAav > faAav) {
+        faAav = Math.min(maxAav > pedFloorAav ? maxAav : Math.max(150000, pedFloorAav), pedFloorAav);
+      }
+      if (faAav >= 50000 && (badgeFa.includes("控え") || badgeFa.includes("単年"))) {
+        badgeFa = vetPedMlbOffer.isMlbLegendTier ? "👑 [レジェンド・ベテランFA契約]" : "📝 [実績ベテラン・主力FA契約]";
+      }
+      if (vetPedMlbOffer.isMlbLegendTier && faAgeM <= 36 && faYears < 2 && offerStyle !== "SHORT_HIGH" && Math.random() < 0.45) {
+        faYears = 2;
+      }
+    }
 
     let faHasOptOut = false;
     let faOptOutYr = 0;
@@ -3195,6 +3626,8 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
   const ovrNorm = Math.max(0, Math.min(1, (ovr - 48) / 24));
   let baseProb = 0;
 
+  const vetPedC = getTopLeagueVeteranPedigree(p);
+  const mlbLegC = vetPedC.mlbLegacy || getMlbVeteranLegacyTier(p);
   if (eventType === "BUYOUT") {
     if (isHomeTarget) {
       baseProb = 0.45 + ovrNorm * 0.30;
@@ -3207,6 +3640,10 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
     } else if (targetLeague === "CPBL") {
       baseProb = 0.40 + ovrNorm * 0.28;
     }
+    if (fromLeague === "MLB" && (targetLeague === "NPB" || targetLeague === "KBO" || targetLeague === "CPBL")) {
+      if (mlbLegC.isLegend) baseProb = Math.max(baseProb, targetLeague === "NPB" ? 0.85 : 0.80);
+      else if (mlbLegC.isProven) baseProb = Math.max(baseProb, 0.65);
+    }
   } else if (eventType === "MIDSEASON_DFA") {
     if (isHomeTarget) {
       baseProb = 0.55 + ovrNorm * 0.30;
@@ -3216,6 +3653,10 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
       baseProb = 0.30 + ovrNorm * 0.25;
     } else if (targetLeague === "CPBL") {
       baseProb = 0.35 + ovrNorm * 0.25;
+    }
+    if (fromLeague === "MLB" && (targetLeague === "NPB" || targetLeague === "KBO" || targetLeague === "CPBL")) {
+      if (mlbLegC.isLegend) baseProb = Math.max(baseProb, 0.86);
+      else if (mlbLegC.isProven) baseProb = Math.max(baseProb, 0.68);
     }
   } else if (eventType === "MINOR_FA") {
     if (isHomeTarget) {
@@ -3228,6 +3669,10 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
       baseProb = 0.35 + ovrNorm * 0.30;
     } else if (targetLeague === "CPBL") {
       baseProb = 0.50 + ovrNorm * 0.28;
+    }
+    if (fromLeague === "MLB" && (targetLeague === "NPB" || targetLeague === "KBO" || targetLeague === "CPBL")) {
+      if (mlbLegC.isLegend) baseProb = Math.max(baseProb, targetLeague === "NPB" ? 0.88 : 0.82);
+      else if (mlbLegC.isProven) baseProb = Math.max(baseProb, 0.70);
     }
   } else if (eventType === "RELEASE") {
     const has1stExp = (p.career1?.g || 0) >= 20 || (p.current1?.g || 0) >= 10 || (p.career1?.ipOuts || 0) >= 60;
@@ -3244,6 +3689,16 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
       } else {
         baseProb = targetLeague === "KBO" ? (ovrNorm * 0.10) : (targetLeague === "CPBL" ? (0.08 + ovrNorm * 0.14) : 0);
       }
+    } else if (fromLeague === "MLB") {
+      if (isHomeTarget) {
+        baseProb = 0.65 + ovrNorm * 0.25;
+      } else if (targetLeague === "NPB") {
+        baseProb = mlbLegC.isLegend ? 0.88 : (mlbLegC.isProven ? 0.72 : (ovr >= 56 ? (0.25 + ovrNorm * 0.25) : 0.12));
+      } else if (targetLeague === "KBO") {
+        baseProb = mlbLegC.isLegend ? 0.84 : (mlbLegC.isProven ? 0.68 : (0.32 + ovrNorm * 0.25));
+      } else if (targetLeague === "CPBL") {
+        baseProb = mlbLegC.isLegend ? 0.80 : (mlbLegC.isProven ? 0.66 : (0.42 + ovrNorm * 0.25));
+      }
     } else if (fromLeague === "KBO") {
       if (targetLeague === "CPBL") baseProb = 0.25 + ovrNorm * 0.25;
       else if (targetLeague === "NPB" && hasPlayedHomeTarget) baseProb = 0.15 + ovrNorm * 0.15;
@@ -3257,6 +3712,10 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
   } else if (eventType === "MAJOR_FA" || eventType === "POSTING") {
     if (fromLeague === "MLB") {
       baseProb = targetLeague === "NPB" ? (0.45 + ovrNorm * 0.30) : (targetLeague === "KBO" ? (0.50 + ovrNorm * 0.28) : (0.60 + ovrNorm * 0.25));
+      if (targetLeague === "NPB" || targetLeague === "KBO" || targetLeague === "CPBL") {
+        if (mlbLegC.isLegend) baseProb = Math.max(baseProb, targetLeague === "NPB" ? 0.92 : (targetLeague === "KBO" ? 0.86 : 0.84));
+        else if (mlbLegC.isProven) baseProb = Math.max(baseProb, 0.74);
+      }
       if (isHomeTarget) baseProb += 0.20;
     } else if (fromLeague === "NPB" && targetLeague === "MLB") {
       baseProb = ovr >= 66 ? (0.65 + ovrNorm * 0.30) : (0.20 + ovrNorm * 0.25);
@@ -3282,7 +3741,33 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
   const isForeignSlotTarget = targetLeague !== homeLg && !(targetLeague === "NPB" && p.studyAbroadLocalLeague === "NPB");
   const hasRecentTitle = (p.mlbTitlesCount || 0) > 0 || (p.totalTitles || 0) > 0;
   let ageMult = 1.00;
-  if (isForeignSlotTarget) {
+  if (mlbLegC.isLegend || (vetPedC.isTopLeagueLegendTier && (targetLeague === "NPB" || targetLeague === "KBO" || targetLeague === "CPBL"))) {
+    if (isForeignSlotTarget) {
+      if (age <= 33) ageMult = 1.00;
+      else if (age <= 35) ageMult = 0.96;
+      else if (age <= 37) ageMult = 0.90;
+      else if (age === 38) ageMult = 0.80;
+      else ageMult = 0.45;
+    } else {
+      if (age <= 35) ageMult = 1.00;
+      else if (age <= 37) ageMult = 0.92;
+      else if (age === 38) ageMult = 0.82;
+      else ageMult = 0.50;
+    }
+  } else if (mlbLegC.isProven || vetPedC.hasEliteTopLeaguePedigree) {
+    if (isForeignSlotTarget) {
+      if (age <= 33) ageMult = 0.96;
+      else if (age <= 35) ageMult = 0.86;
+      else if (age <= 37) ageMult = 0.72;
+      else if (age === 38) ageMult = 0.54;
+      else ageMult = 0.22;
+    } else {
+      if (age <= 35) ageMult = 0.96;
+      else if (age <= 37) ageMult = 0.80;
+      else if (age === 38) ageMult = 0.62;
+      else ageMult = 0.32;
+    }
+  } else if (isForeignSlotTarget) {
     if (age <= 31) ageMult = 1.00;
     else if (age <= 33) ageMult = 0.82;
     else if (age <= 35) ageMult = 0.50;
@@ -3310,15 +3795,26 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
     if ((c1.ab || 0) >= 40 && ops1 >= 0.800) perfMult = 1.25;
     else if ((c1.ab || 0) === 0 && (c2.ab || 0) >= 30 && ops2 < 0.650) perfMult = 0.22;
   }
+  if ((mlbLegC.isLegend || vetPedC.isTopLeagueLegendTier) && age <= 38) {
+    perfMult = Math.max(0.90, perfMult);
+  } else if ((mlbLegC.isProven || vetPedC.hasEliteTopLeaguePedigree) && age <= 38) {
+    perfMult = Math.max(0.76, perfMult);
+  }
 
   // 連続戦力外（たらい回し）ペナルティ
   const curYr = p.calendarYear || 2026;
   const relCnt = Array.isArray(p.recentReleaseYears)
     ? p.recentReleaseYears.filter(y => y >= curYr - 3).length
     : 0;
-  const releaseMult = relCnt === 0 ? 1.00 : (relCnt === 1 ? 0.65 : (relCnt === 2 ? 0.28 : 0.08));
+  let releaseMult = relCnt === 0 ? 1.00 : (relCnt === 1 ? 0.65 : (relCnt === 2 ? 0.28 : 0.08));
+  if ((mlbLegC.isLegend || mlbLegC.isProven) && age <= 38 && relCnt === 1) {
+    releaseMult = Math.max(mlbLegC.isLegend ? 0.92 : 0.84, releaseMult);
+  }
 
   let finalProb = baseProb * slotMult * ageMult * perfMult * releaseMult;
+  if (mlbLegC.isThin && !vetPedC.hasStrongNpbPedigree && isForeignSlotTarget && age >= 35 && mlbLegC.isRecentSlumpOrLowWar) {
+    finalProb = Math.min(age >= 36 ? 0.18 : 0.28, finalProb);
+  }
   if (isYouthStepUpException) finalProb = Math.min(0.08, finalProb);
   return Math.max(0, Math.min(0.98, finalProb));
 }
@@ -3564,10 +4060,13 @@ function calculateNpbReturnOffer(p = player, opts = {}) {
   }
 
   const isJp = hc === "JP";
-  const isVeteran = age >= 36;
-  const isPrimeJp = isJp && !isVeteran && age >= 26 && age <= 34 && hasPlayedNpb
+  const isVeteran = age >= 35;
+  const vetPedNpb = getTopLeagueVeteranPedigree(p);
+  const mlbLegNpb = vetPedNpb.mlbLegacy || getMlbVeteranLegacyTier(p);
+  const isSlumpOrLowWarNpb = mlbLegNpb.isRecentSlumpOrLowWar;
+  const isPrimeJp = isJp && age >= 26 && age <= 34 && hasPlayedNpb
     && has40ManOrMajor && (ovr >= 72 || mlbGames >= 250 || mlbPed.mlbCareerWar >= 4.0 || (p.mlbTitlesCount || 0) > 0 || (p.mlbMvpCount || 0) > 0);
-  const isPrimeForeign = !isJp && !isVeteran && age <= 34 && hasPlayedNpb
+  const isPrimeForeign = !isJp && age <= 33 && hasPlayedNpb
     && (npbTitles > 0 || npbHistYears >= 2 || ovr >= 64);
 
   let tier = "MINOR_ONLY";
@@ -3583,7 +4082,7 @@ function calculateNpbReturnOffer(p = player, opts = {}) {
 
   const minorEval = evaluateRecentMinorPerfAndPedigree(p);
 
-  if (minorEval.isMinorJourneyWithoutTopTier) {
+  if (minorEval.isMinorJourneyWithoutTopTier && !vetPedNpb.hasEliteTopLeaguePedigree && mlbLegNpb.isThin) {
     tier = "MINOR_JOURNEY_REBUILD";
     tierLabel = "マイナー帰り・再起枠";
     minYears = 1;
@@ -3611,13 +4110,64 @@ function calculateNpbReturnOffer(p = player, opts = {}) {
       ikuseiSalary = Math.max(350, Math.min(450, Math.round((360 + Math.max(0, ovr - 42) * 5) / 10) * 10));
     }
   } else if (isJp) {
-    if (isVeteran) {
+    if (mlbLegNpb.isLegend && age >= 34 && age <= 38) {
       tier = "VETERAN_RETURN";
-      tierLabel = "ベテラン帰り（36歳以上）";
-      minSal = 5000;
-      maxSal = 15000;
-      salary = Math.max(minSal, Math.min(maxSal, Math.round((5000 + Math.max(0, ovr - 50) * 380 + Math.min(2500, mlbGames * 5)) / 100) * 100));
-      minYears = 1; maxYears = 1; years = 1;
+      if (isSlumpOrLowWarNpb) {
+        tierLabel = "MLBレジェンド大物復帰（不振緩和）";
+        minSal = 12000;
+        maxSal = 30000;
+        const rawLegJpS = 16000 + Math.max(0, ovr - 50) * 650 + Math.min(6000, mlbLegNpb.mlbCareerWar * 250);
+        const discLegJpS = age <= 35 ? 0.94 : (age <= 37 ? 0.88 : 0.82);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((rawLegJpS * discLegJpS) / 500) * 500));
+        minYears = 1; maxYears = 1; years = 1;
+      } else {
+        tierLabel = "MLBレジェンド大物復帰";
+        minSal = 20000;
+        maxSal = 45000;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((24000 + Math.max(0, ovr - 52) * 900 + Math.min(10000, mlbLegNpb.mlbCareerWar * 400)) / 500) * 500));
+        minYears = 1; maxYears = age <= 36 ? 2 : 1; years = age <= 36 ? 2 : 1;
+      }
+      isBiddingWar = true;
+    } else if (mlbLegNpb.isProven && age >= 34 && age <= 38) {
+      tier = "VETERAN_RETURN";
+      if (age >= 35 && isSlumpOrLowWarNpb) {
+        tierLabel = "MLB主力実績ベテラン復帰（中堅再起）";
+        minSal = 6000;
+        maxSal = 13000;
+        const rawProvJpS = 7500 + Math.max(0, ovr - 50) * 400 + Math.min(2500, mlbLegNpb.mlbCareerWar * 220);
+        const discProvJpS = age <= 35 ? 0.92 : (age <= 37 ? 0.84 : 0.76);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((rawProvJpS * discProvJpS) / 500) * 500));
+        minYears = 1; maxYears = 1; years = 1;
+      } else {
+        tierLabel = "MLB主力実績ベテラン復帰";
+        minSal = 12000;
+        maxSal = age >= 36 ? 20000 : 25000;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((13000 + Math.max(0, ovr - 52) * 600 + Math.min(4000, mlbLegNpb.mlbCareerWar * 300)) / 500) * 500));
+        minYears = 1; maxYears = 1; years = 1;
+      }
+    } else if (isVeteran) {
+      if (vetPedNpb.hasStrongNpbPedigree && age <= 38) {
+        tier = "VETERAN_RETURN";
+        tierLabel = "上位リーグ主力実績ベテラン復帰";
+        minSal = 10000;
+        maxSal = isSlumpOrLowWarNpb ? 16000 : 26000;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((11000 + Math.max(0, ovr - 52) * 550 + Math.min(4000, vetPedNpb.npbCareerWar * 180)) / 500) * 500));
+        minYears = 1; maxYears = 1; years = 1;
+      } else if (mlbLegNpb.isThin && isSlumpOrLowWarNpb) {
+        tier = "VETERAN_RETURN";
+        tierLabel = "ベテラン復帰（実績薄・再起査定）";
+        minSal = age >= 36 ? 3000 : 2500;
+        maxSal = age >= 36 ? 6000 : 7000;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((minSal + Math.max(0, ovr - 48) * 180 + Math.min(800, mlbGames * 3)) / 100) * 100));
+        minYears = 1; maxYears = 1; years = 1;
+      } else {
+        tier = "VETERAN_RETURN";
+        tierLabel = "ベテラン帰り（35歳以上）";
+        minSal = 4500;
+        maxSal = 12000;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((4500 + Math.max(0, ovr - 50) * 320 + Math.min(2000, mlbGames * 5)) / 100) * 100));
+        minYears = 1; maxYears = 1; years = 1;
+      }
     } else if (isPrimeJp) {
       tier = "PRIME_RETURN";
       tierLabel = "全盛期帰り";
@@ -3648,15 +4198,64 @@ function calculateNpbReturnOffer(p = player, opts = {}) {
       minYears = 1; maxYears = 1; years = 1;
     }
   } else {
-    if (isVeteran) {
+    if (mlbLegNpb.isLegend && age >= 34 && age <= 38) {
       tier = "VETERAN_RETURN";
-      tierLabel = "ベテラン外国人（36歳以上）";
-      minSal = 5000;
-      maxSal = 13000;
-      const rawVetF = 7500 + Math.max(0, ovr - 52) * 380 + Math.min(2000, mlbGames * 5);
-      const discVetF = getForeignAgeDiscount(age, (p.mlbTitlesCount || 0) > 0 || npbTitles > 0);
-      salary = Math.max(minSal, Math.min(maxSal, Math.round((rawVetF * discVetF) / 100) * 100));
-      minYears = 1; maxYears = 1; years = 1;
+      if (isSlumpOrLowWarNpb) {
+        tierLabel = "大物MLBレジェンド助っ人（不振緩和・大型枠）";
+        minSal = 12000;
+        maxSal = 30000;
+        const rawLegFS = 17000 + Math.max(0, ovr - 50) * 650 + Math.min(6000, mlbLegNpb.mlbCareerWar * 250);
+        const discLegFS = age <= 35 ? 0.94 : (age <= 37 ? 0.88 : 0.82);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((rawLegFS * discLegFS) / 500) * 500));
+        minYears = 1; maxYears = 1; years = 1;
+      } else {
+        tierLabel = "大物MLBレジェンド助っ人";
+        minSal = 20000;
+        maxSal = 45000;
+        const rawLegF = 24000 + Math.max(0, ovr - 54) * 850 + Math.min(9000, mlbLegNpb.mlbCareerWar * 400);
+        const discLegF = age <= 36 ? 0.92 : (age === 37 ? 0.85 : 0.78);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((rawLegF * discLegF) / 500) * 500));
+        minYears = 1; maxYears = age <= 36 ? 2 : 1; years = age <= 36 ? 2 : 1;
+      }
+      isBiddingWar = true;
+    } else if (mlbLegNpb.isProven && age >= 34 && age <= 38) {
+      tier = "VETERAN_RETURN";
+      if (age >= 35 && isSlumpOrLowWarNpb) {
+        tierLabel = "MLB主力実績ベテラン助っ人（中堅〜準大型）";
+        minSal = 6000;
+        maxSal = 13000;
+        const rawProvFS = 7500 + Math.max(0, ovr - 50) * 400 + Math.min(3000, mlbLegNpb.mlbCareerWar * 250);
+        const discProvFS = age <= 35 ? 0.92 : (age <= 37 ? 0.84 : 0.76);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((rawProvFS * discProvFS) / 500) * 500));
+        minYears = 1; maxYears = 1; years = 1;
+      } else {
+        tierLabel = "MLB主力実績ベテラン助っ人";
+        minSal = 11000;
+        maxSal = age >= 36 ? 19000 : 24000;
+        const rawStarF = 13500 + Math.max(0, ovr - 52) * 550 + Math.min(4000, mlbLegNpb.mlbCareerWar * 300);
+        const discStarF = age <= 35 ? 0.92 : (age <= 37 ? 0.84 : 0.74);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((rawStarF * discStarF) / 500) * 500));
+        minYears = 1; maxYears = 1; years = 1;
+      }
+    } else if (isVeteran) {
+      if (mlbLegNpb.isThin && isSlumpOrLowWarNpb) {
+        tier = "VETERAN_RETURN";
+        tierLabel = "ベテラン外国人・実績薄（再起査定）";
+        minSal = age >= 36 ? 3000 : 2500;
+        maxSal = age >= 36 ? 6000 : 7000;
+        const rawThinF = (age >= 36 ? 3200 : 2800) + Math.max(0, ovr - 48) * 180 + Math.min(800, mlbGames * 3);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round(rawThinF / 100) * 100));
+        minYears = 1; maxYears = 1; years = 1;
+      } else {
+        tier = "VETERAN_RETURN";
+        tierLabel = "ベテラン外国人（35歳以上）";
+        minSal = 4500;
+        maxSal = 10000;
+        const rawVetF = 6500 + Math.max(0, ovr - 52) * 300 + Math.min(1800, mlbGames * 5);
+        const discVetF = getForeignAgeDiscount(age, (p.mlbTitlesCount || 0) > 0 || npbTitles > 0);
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((rawVetF * discVetF) / 100) * 100));
+        minYears = 1; maxYears = 1; years = 1;
+      }
     } else if (isPrimeForeign) {
       tier = "PRIME_RETURN";
       tierLabel = "NPB実績あり再復帰";
@@ -3666,23 +4265,23 @@ function calculateNpbReturnOffer(p = player, opts = {}) {
       minYears = 1; maxYears = 2;
       years = (ovr >= 68 || npbTitles >= 1) ? 2 : 1;
       isBiddingWar = true;
-    } else if (has40ManOrMajor) {
+    } else if (has40ManOrMajor || mlbLegNpb.isLegend || mlbLegNpb.isProven) {
       tier = "MLB_40MAN";
-      const isSuperMlbForeign = (ovr >= 72 && mlbGames >= 200) || mlbPed.mlbCareerWar >= 5.0 || (p.mlbTitlesCount || 0) > 0;
-      const isMlbSemiRegForeign = mlbPed.hasMlbPedigree || mlbGames >= 60;
+      const isSuperMlbForeign = mlbLegNpb.isLegend || (ovr >= 72 && mlbGames >= 200) || mlbPed.mlbCareerWar >= 5.0 || (p.mlbTitlesCount || 0) > 0;
+      const isMlbSemiRegForeign = mlbLegNpb.isProven || mlbPed.hasMlbPedigree || mlbGames >= 60;
       if (isSuperMlbForeign) {
         tierLabel = "大物MLBスター級（40人枠）";
         minSal = 20000;
-        maxSal = 35000;
-        salary = Math.max(minSal, Math.min(maxSal, Math.round((22000 + Math.max(0, ovr - 66) * 800 + Math.min(6000, mlbPed.mlbCareerWar * 700)) / 500) * 500));
+        maxSal = 38000;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((22000 + Math.max(0, ovr - 64) * 800 + Math.min(8000, mlbPed.mlbCareerWar * 650)) / 500) * 500));
         minYears = 1; maxYears = 2;
-        years = age <= 31 ? 2 : 1;
+        years = age <= 33 ? 2 : 1;
         isBiddingWar = true;
       } else if (isMlbSemiRegForeign) {
         tierLabel = "MLB準レギュラー〜主力級助っ人";
         minSal = 8000;
         maxSal = 25000;
-        const warScoreF = Math.max(0, Math.min(3.5, mlbPed.mlbCareerWar)) * 2800;
+        const warScoreF = Math.max(0, Math.min(4.5, mlbPed.mlbCareerWar)) * 2600;
         const gameScoreF = Math.min(4000, mlbGames * 18);
         const ovrScoreF = Math.max(0, ovr - 52) * 550;
         salary = Math.max(minSal, Math.min(maxSal, Math.round((8500 + warScoreF + gameScoreF + ovrScoreF) / 500) * 500));
@@ -3740,6 +4339,8 @@ function calculateKboReturnOffer(p = player, opts = {}) {
   const mlbGames = getMlbCareerGames(p);
   const age = p.age || 25;
   const minorEvalK = evaluateRecentMinorPerfAndPedigree(p);
+  const vetPedK = getTopLeagueVeteranPedigree(p);
+  const mlbLegK = vetPedK.mlbLegacy || getMlbVeteranLegacyTier(p);
 
   if (hc === "KR") {
     const hasPlayedKbo = typeof hasPlayedHomeLeague === "function"
@@ -3769,7 +4370,7 @@ function calculateKboReturnOffer(p = player, opts = {}) {
     let tier = "MINOR_ONLY";
     let tierLabel = "マイナーのみ帰り";
 
-    if (minorEvalK.isMinorJourneyWithoutTopTier) {
+    if (minorEvalK.isMinorJourneyWithoutTopTier && !vetPedK.hasEliteTopLeaguePedigree) {
       years = 1;
       tier = "MINOR_JOURNEY_REBUILD";
       tierLabel = "マイナー帰り・再起枠";
@@ -3782,14 +4383,20 @@ function calculateKboReturnOffer(p = player, opts = {}) {
       } else {
         salary = Math.max(600, Math.min(1150, Math.round((650 + Math.max(0, ovr - 46) * 28) / 50) * 50));
       }
-    } else if (ovr >= 72 || (mlbGames >= 250 && ovr >= 66) || (p.mlbMvpCount || 0) > 0 || (p.mlbTitlesCount || 0) > 0) {
-      salary = Math.max(20000, Math.min(30000, Math.round((20000 + Math.max(0, ovr - 68) * 1100 + Math.min(4000, mlbGames * 8)) / 500) * 500));
+    } else if (vetPedK.isMlbLegendTier || (vetPedK.hasStrongMlbPedigree && ovr >= 62) || ovr >= 72 || (mlbGames >= 250 && ovr >= 66) || (p.mlbMvpCount || 0) > 0 || (p.mlbTitlesCount || 0) > 0) {
+      salary = Math.max(20000, Math.min(30000, Math.round((20000 + Math.max(0, ovr - 64) * 900 + Math.min(4000, mlbGames * 8) + Math.min(4000, vetPedK.mlbCareerWar * 250)) / 500) * 500));
       years = (ovr >= 78 || (p.mlbMvpCount || 0) > 0) ? 6 : (ovr >= 74 ? 5 : 4);
+      if (age >= 38) years = 1;
+      else if (age >= 36) years = Math.min(2, years);
+      else if (age >= 35) years = Math.min(3, years);
       tier = "MLB_LEGEND";
       tierLabel = "MLBレジェンド帰り";
-    } else if (mlbGames > 0 || p.mlbHasReached40Man) {
-      salary = Math.max(10000, Math.min(18000, Math.round((10000 + Math.max(0, ovr - 55) * 450 + Math.min(3500, mlbGames * 25)) / 500) * 500));
+    } else if (mlbGames > 0 || p.mlbHasReached40Man || vetPedK.hasStrongMlbPedigree) {
+      const strongFloorKr = (vetPedK.hasStrongMlbPedigree && age <= 38) ? 13000 : 10000;
+      salary = Math.max(strongFloorKr, Math.min(18000, Math.round((10000 + Math.max(0, ovr - 55) * 450 + Math.min(3500, mlbGames * 25)) / 500) * 500));
       years = ovr >= 66 ? 4 : ((mlbGames >= 60 || ovr >= 61) ? 3 : ((mlbGames >= 15 || ovr >= 57) ? 2 : 1));
+      if (age >= 37) years = 1;
+      else if (age >= 35) years = Math.min(2, years);
       tier = "MLB_40MAN";
       tierLabel = "MLB 40人枠経験帰り";
     } else {
@@ -3825,7 +4432,7 @@ function calculateKboReturnOffer(p = player, opts = {}) {
   let salary = 3000;
   let tier = slotType;
   let tierLabel = "";
-  if (minorEvalK.isMinorJourneyWithoutTopTier) {
+  if (minorEvalK.isMinorJourneyWithoutTopTier && !vetPedK.hasEliteTopLeaguePedigree && mlbLegK.isThin) {
     if (age >= 35 || minorEvalK.minorRank === "POOR") {
       salary = Math.max(330, Math.min(600, Math.round((330 + Math.max(0, ovr - 44) * 14) / 10) * 10));
     } else if (minorEvalK.minorRank === "AVERAGE") {
@@ -3838,18 +4445,44 @@ function calculateKboReturnOffer(p = player, opts = {}) {
     tierLabel = slotType === "ASIA_QUARTER" ? "アジアクォーター枠（マイナー再起）" : "外国人枠（マイナー再起）";
   } else if (slotType === "ASIA_QUARTER") {
     salary = Math.max(2200, Math.min(3000, Math.round((2200 + Math.max(0, ovr - 48) * 60 + (mlbGames > 0 ? 300 : 0)) / 100) * 100));
-    if (age >= 35) {
-      const disc = getForeignAgeDiscount(age, false);
-      salary = Math.max(1800, Math.min(3000, Math.round((salary * disc) / 100) * 100));
+    if ((mlbLegK.isLegend || mlbLegK.isProven) && age <= 38) {
+      salary = Math.max(mlbLegK.isLegend ? 2700 : 2500, Math.min(3000, salary));
+      tierLabel = "アジアクォーター枠・上位実績特例（上限20万ドル）";
+    } else if (mlbLegK.isThin && age >= 35 && mlbLegK.isRecentSlumpOrLowWar) {
+      salary = Math.max(1500, Math.min(2400, Math.round((salary * 0.72) / 100) * 100));
+      tierLabel = "アジアクォーター枠（ベテラン再起）";
+    } else {
+      if (age >= 35) {
+        const disc = getForeignAgeDiscount(age, false);
+        salary = Math.max(1800, Math.min(3000, Math.round((salary * disc) / 100) * 100));
+      }
+      tierLabel = "アジアクォーター枠（上限20万ドル）";
     }
-    tierLabel = "アジアクォーター枠（上限20万ドル）";
   } else {
     salary = Math.max(10000, Math.min(15000, Math.round((10000 + Math.max(0, ovr - 55) * 320 + Math.min(2000, mlbGames * 15)) / 100) * 100));
-    if (age >= 35) {
-      const disc = getForeignAgeDiscount(age, ovr >= 68);
-      salary = Math.max(4500, Math.min(15000, Math.round((salary * disc) / 100) * 100));
+    if (mlbLegK.isLegend && age <= 38) {
+      const kboLegFloor = mlbLegK.isRecentSlumpOrLowWar ? 11500 : 13000;
+      const kboLegCeil = mlbLegK.isRecentSlumpOrLowWar ? 14500 : 15000;
+      salary = Math.max(kboLegFloor, Math.min(kboLegCeil, Math.round((12000 + Math.max(0, ovr - 50) * 120) / 100) * 100));
+      tierLabel = "一般外国人枠・大物MLBレジェンド（初年度上限100万ドル）";
+    } else if (mlbLegK.isProven && age <= 38) {
+      if (age >= 35 && mlbLegK.isRecentSlumpOrLowWar) {
+        salary = Math.max(7500, Math.min(12500, Math.round((8500 + Math.max(0, ovr - 50) * 160) / 100) * 100));
+        tierLabel = "一般外国人枠・MLB実績ベテラン（中堅査定）";
+      } else {
+        salary = Math.max(10500, Math.min(15000, Math.round((10500 + Math.max(0, ovr - 52) * 200) / 100) * 100));
+        tierLabel = "一般外国人枠・MLB実績ベテラン（初年度上限100万ドル）";
+      }
+    } else if (mlbLegK.isThin && age >= 35 && mlbLegK.isRecentSlumpOrLowWar) {
+      salary = Math.max(4000, Math.min(8000, Math.round((4500 + Math.max(0, ovr - 48) * 150) / 100) * 100));
+      tierLabel = "一般外国人枠・ベテラン実績薄（再起査定）";
+    } else {
+      if (age >= 35) {
+        const disc = getForeignAgeDiscount(age, ovr >= 68);
+        salary = Math.max(4500, Math.min(15000, Math.round((salary * disc) / 100) * 100));
+      }
+      tierLabel = "一般外国人枠（初年度上限100万ドル）";
     }
-    tierLabel = "一般外国人枠（初年度上限100万ドル）";
   }
 
   return {
@@ -3876,6 +4509,8 @@ function calculateCpblReturnOffer(p = player, opts = {}) {
   const mlbYearsWithGames = getMlbYearsWithGames(p);
   const age = p.age || 25;
   const minorEvalC = evaluateRecentMinorPerfAndPedigree(p);
+  const vetPedC = getTopLeagueVeteranPedigree(p);
+  const mlbLegC = vetPedC.mlbLegacy || getMlbVeteranLegacyTier(p);
 
   if (hc === "TW") {
     const hasPlayedCpbl = typeof hasPlayedHomeLeague === "function"
@@ -3889,7 +4524,7 @@ function calculateCpblReturnOffer(p = player, opts = {}) {
     let tier = "MINOR_ONLY";
     let tierLabel = "マイナーのみ組";
 
-    if (minorEvalC.isMinorJourneyWithoutTopTier) {
+    if (minorEvalC.isMinorJourneyWithoutTopTier && !vetPedC.hasEliteTopLeaguePedigree) {
       years = 1;
       tier = "MINOR_JOURNEY_REBUILD";
       tierLabel = "マイナー帰り・再起枠";
@@ -3902,14 +4537,15 @@ function calculateCpblReturnOffer(p = player, opts = {}) {
       } else {
         salary = Math.max(480, Math.min(900, Math.round((520 + Math.max(0, ovr - 46) * 22) / 50) * 50));
       }
-    } else if ((mlbYearsWithGames >= 2 || mlbGames >= 120) && ovr >= 70) {
-      salary = Math.max(10000, Math.min(13000, Math.round((10000 + Math.max(0, ovr - 68) * 350 + Math.min(1200, mlbGames * 4)) / 100) * 100));
-      years = 3;
+    } else if (vetPedC.isMlbLegendTier || (vetPedC.hasStrongMlbPedigree && ovr >= 60) || ((mlbYearsWithGames >= 2 || mlbGames >= 120) && ovr >= 70)) {
+      salary = Math.max(9500, Math.min(13000, Math.round((10000 + Math.max(0, ovr - 64) * 320 + Math.min(1200, mlbGames * 4)) / 100) * 100));
+      years = age >= 37 ? 1 : (age >= 35 ? 2 : 3);
       tier = "MLB_STAR";
       tierLabel = "MLB主力実績組";
-    } else if (mlbGames > 0 || p.mlbHasReached40Man) {
-      salary = Math.max(4500, Math.min(7500, Math.round((4500 + Math.max(0, ovr - 55) * 200 + Math.min(1200, mlbGames * 15)) / 100) * 100));
-      years = (ovr >= 62 || mlbGames >= 40) ? 3 : 2;
+    } else if (mlbGames > 0 || p.mlbHasReached40Man || vetPedC.hasStrongMlbPedigree) {
+      const strongFloorTw = (vetPedC.hasStrongMlbPedigree && age <= 38) ? 6500 : 4500;
+      salary = Math.max(strongFloorTw, Math.min(7500, Math.round((4500 + Math.max(0, ovr - 55) * 200 + Math.min(1200, mlbGames * 15)) / 100) * 100));
+      years = (age >= 36) ? 1 : ((ovr >= 62 || mlbGames >= 40) ? 3 : 2);
       tier = "MLB_40MAN";
       tierLabel = "MLB 40人枠経験組";
     } else if (age <= 23 || ovr < 48) {
@@ -3941,7 +4577,7 @@ function calculateCpblReturnOffer(p = player, opts = {}) {
   let salary = 4500;
   let tier = "FOREIGN_3A";
   let tierLabel = "洋將枠（3A・マイナー）";
-  if (minorEvalC.isMinorJourneyWithoutTopTier) {
+  if (minorEvalC.isMinorJourneyWithoutTopTier && !vetPedC.hasEliteTopLeaguePedigree && mlbLegC.isThin) {
     tier = "MINOR_JOURNEY_REBUILD";
     tierLabel = "洋將枠（マイナー再起）";
     if (age >= 35 || minorEvalC.minorRank === "POOR") {
@@ -3953,6 +4589,28 @@ function calculateCpblReturnOffer(p = player, opts = {}) {
     } else {
       salary = Math.max(480, Math.min(900, Math.round((520 + Math.max(0, ovr - 46) * 22) / 50) * 50));
     }
+  } else if (mlbLegC.isLegend && age <= 38) {
+    if (mlbLegC.isRecentSlumpOrLowWar) {
+      salary = Math.max(4500, Math.min(8500, Math.round((5500 + Math.max(0, ovr - 50) * 130) / 100) * 100));
+      tierLabel = "洋將枠（大物MLBレジェンド・不振緩和）";
+    } else {
+      salary = Math.max(7500, Math.min(9000, Math.round((7800 + Math.max(0, ovr - 52) * 100) / 100) * 100));
+      tierLabel = "洋將枠（大物MLBレジェンド級）";
+    }
+    tier = "FOREIGN_MLB_STAR";
+  } else if (mlbLegC.isProven && age <= 38) {
+    if (age >= 35 && mlbLegC.isRecentSlumpOrLowWar) {
+      salary = Math.max(3500, Math.min(6000, Math.round((4000 + Math.max(0, ovr - 50) * 100) / 100) * 100));
+      tierLabel = "洋將枠（MLB実績ベテラン・中堅査定）";
+    } else {
+      salary = Math.max(5500, Math.min(8500, Math.round((6000 + Math.max(0, ovr - 52) * 140) / 100) * 100));
+      tierLabel = "洋將枠（MLB主力実績ベテラン）";
+    }
+    tier = "FOREIGN_MLB_STAR";
+  } else if (mlbLegC.isThin && age >= 35 && mlbLegC.isRecentSlumpOrLowWar) {
+    salary = Math.max(2000, Math.min(4500, Math.round((2400 + Math.max(0, ovr - 48) * 100) / 100) * 100));
+    tier = "FOREIGN_3A";
+    tierLabel = "洋將枠（ベテラン実績薄・再起査定）";
   } else {
     if (mlbGames >= 50 || ovr >= 64) {
       salary = Math.max(7000, Math.min(9000, Math.round((7000 + Math.max(0, ovr - 60) * 200 + Math.min(800, mlbGames * 5)) / 100) * 100));
@@ -4075,27 +4733,42 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
     if (avgStat >= 53) kboScore += 1.2;
     if (avgStat >= 48) cpblScore += 1.2;
   }
-  if (mlbPed.hasMlbPedigree) {
-    npbScore += 1.6;
-    kboScore += 1.2;
-    cpblScore += 1.0;
+  const vetPedImp = getTopLeagueVeteranPedigree(p);
+  const mlbLegImp = vetPedImp.mlbLegacy || getMlbVeteranLegacyTier(p);
+  const isThinOldSlumpImp = mlbLegImp.isThin && age >= 35 && mlbLegImp.isRecentSlumpOrLowWar;
+  if (mlbLegImp.isLegend || mlbLegImp.isProven) {
+    npbScore += mlbLegImp.isLegend ? 2.8 : 1.7;
+    kboScore += mlbLegImp.isLegend ? 2.4 : 1.5;
+    cpblScore += mlbLegImp.isLegend ? 2.2 : 1.4;
+    hasGood3A = true;
+    if (!perfSummary) {
+      perfSummary = `MLB通算 ${mlbLegImp.mlbCareerG}試合 / WAR ${mlbLegImp.mlbCareerWar.toFixed(1)}`;
+    }
+  } else if (mlbPed.hasMlbPedigree && !isThinOldSlumpImp) {
+    npbScore += 1.2;
+    kboScore += 1.0;
+    cpblScore += 0.9;
     hasGood3A = true;
     if (!perfSummary) {
       perfSummary = `MLB通算 ${mlbPed.mlbCareerG}試合 / WAR ${mlbPed.mlbCareerWar.toFixed(1)}`;
     }
   }
 
-  // 年齢適正（野手26〜31歳、投手26〜33歳が最適）
+  // 年齢適正（野手26〜31歳、投手26〜33歳が最適／LEGEND・PROVENは38歳まで年齢減点を大幅緩和、THIN高齢不振は厳格評価）
   const maxPrimeAge = p.isPitcher ? 33 : 31;
+  const agePenaltyScaleImp = (mlbLegImp.isLegend && age <= 38) ? 0.10 : ((mlbLegImp.isProven && age <= 38) ? 0.40 : 1.0);
   if (age >= 25 && age <= maxPrimeAge) {
     npbScore += 0.8; kboScore += 0.8; cpblScore += 0.5;
   } else if (age > maxPrimeAge + 4) {
-    npbScore -= 2.4; kboScore -= 2.0; cpblScore -= 1.2;
+    npbScore -= 2.4 * agePenaltyScaleImp; kboScore -= 2.0 * agePenaltyScaleImp; cpblScore -= 1.2 * agePenaltyScaleImp;
   } else if (age > maxPrimeAge + 2) {
-    npbScore -= 1.5; kboScore -= 1.2; cpblScore -= 0.4;
+    npbScore -= 1.5 * agePenaltyScaleImp; kboScore -= 1.2 * agePenaltyScaleImp; cpblScore -= 0.4 * agePenaltyScaleImp;
   }
   if (!hasGood3A) {
     npbScore -= 0.9; kboScore -= 0.7; cpblScore -= 0.5;
+  }
+  if (isThinOldSlumpImp) {
+    npbScore -= 1.4; kboScore -= 1.1; cpblScore -= 0.8;
   }
   if (opts.requireGood3APerf && !hasGood3A) {
     return { isAtLeast3A: true, npbOffers: [], kboOffers: [], cpblOffers: [], hasGood3A: false, perfSummary };
@@ -4113,15 +4786,33 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
   let npbCount = (npbChance > 0 && !blockDirectNpbForUnplayedJp && (npbScore + mktJitter) >= 2.2 && Math.random() < Math.max(0.45, npbChance))
     ? Math.min(4, Math.max(1, Math.round(npbScore + mktJitter - 0.5)))
     : 0;
-  if (npbChance > 0 && !blockDirectNpbForUnplayedJp && mlbPed.forbidNpbIkusei && age <= 34) {
-    npbCount = Math.max(2, Math.min(4, npbCount || 2));
-  }
-  const kboCount = (kboChance > 0 && !blockDirectKboForUnplayedKr && (kboScore + mktJitter) >= 1.85 && Math.random() < Math.max(0.45, kboChance))
+  let kboCount = (kboChance > 0 && !blockDirectKboForUnplayedKr && (kboScore + mktJitter) >= 1.85 && Math.random() < Math.max(0.45, kboChance))
     ? ((kboScore + mktJitter) >= 2.8 ? 2 : 1)
     : 0;
-  const cpblCount = (cpblChance > 0 && !blockDirectCpblForUnplayedTw && (cpblScore + mktJitter) >= 1.75 && Math.random() < Math.max(0.45, cpblChance))
+  let cpblCount = (cpblChance > 0 && !blockDirectCpblForUnplayedTw && (cpblScore + mktJitter) >= 1.75 && Math.random() < Math.max(0.45, cpblChance))
     ? ((cpblScore + mktJitter) >= 2.6 ? 2 : 1)
     : 0;
+  if (mlbLegImp.isLegend && age <= 38) {
+    if (npbChance > 0 && !blockDirectNpbForUnplayedJp) npbCount = Math.max(2, Math.min(4, npbCount || 3));
+    if (kboChance > 0 && !blockDirectKboForUnplayedKr) kboCount = Math.max(1, Math.min(2, kboCount || 1));
+    if (cpblChance > 0 && !blockDirectCpblForUnplayedTw) cpblCount = Math.max(1, Math.min(2, cpblCount || 1));
+  } else if (mlbLegImp.isProven && age <= 38) {
+    const provMinNpb = mlbLegImp.isRecentSlumpOrLowWar ? 1 : 2;
+    if (npbChance > 0 && !blockDirectNpbForUnplayedJp && (age <= 37 || !mlbLegImp.isRecentSlumpOrLowWar)) {
+      npbCount = Math.max(provMinNpb, Math.min(3, npbCount || provMinNpb));
+    }
+    if (kboChance > 0 && !blockDirectKboForUnplayedKr && Math.random() < Math.max(0.65, kboChance)) kboCount = Math.max(1, kboCount);
+    if (cpblChance > 0 && !blockDirectCpblForUnplayedTw && Math.random() < Math.max(0.65, cpblChance)) cpblCount = Math.max(1, cpblCount);
+  } else if (isThinOldSlumpImp) {
+    if (Math.random() >= npbChance) npbCount = 0;
+    else npbCount = Math.min(1, npbCount);
+    if (Math.random() >= kboChance) kboCount = 0;
+    else kboCount = Math.min(1, kboCount);
+    if (Math.random() >= cpblChance) cpblCount = 0;
+    else cpblCount = Math.min(1, cpblCount);
+  } else if (npbChance > 0 && !blockDirectNpbForUnplayedJp && mlbPed.forbidNpbIkusei && age <= 34) {
+    npbCount = Math.max(2, Math.min(4, npbCount || 2));
+  }
 
   const pickKeys = (obj, n) => Object.keys(obj).sort(() => Math.random() - 0.5).slice(0, n);
   const npbCalcImp = calculateNpbReturnOffer(p);
@@ -4134,10 +4825,12 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
       name: teamsData[k].name,
       salary: sal,
       years: npbCalcImp.years || 1,
-      isIkusei: false
+      isIkusei: false,
+      isLegendImport: vetPedImp.isMlbLegendTier,
+      isStarImport: vetPedImp.hasStrongMlbPedigree
     };
   });
-  if (!mlbPed.forbidNpbIkusei && !blockDirectNpbForUnplayedJp && !opts.requireGood3APerf && !hasProTitlesMlb && npbOffers.length === 0 && isEligibleForMinorToNpbIkuseiOffer(p)) {
+  if (!mlbPed.forbidNpbIkusei && !vetPedImp.hasStrongMlbPedigree && !blockDirectNpbForUnplayedJp && !opts.requireGood3APerf && !hasProTitlesMlb && npbOffers.length === 0 && isEligibleForMinorToNpbIkuseiOffer(p)) {
     const ikCount3A = age <= 25 && avgStat >= 48 ? 2 : 1;
     const ikBaseSal = npbCalcImp.ikuseiSalary > 0
       ? npbCalcImp.ikuseiSalary
@@ -4158,7 +4851,9 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
     name: kboTeamsData[k].name,
     salary: kboCalcImp.salary,
     years: kboCalcImp.years || 1,
-    kboSlotType: kboCalcImp.slotType === "DOMESTIC" ? null : kboCalcImp.slotType
+    kboSlotType: kboCalcImp.slotType === "DOMESTIC" ? null : kboCalcImp.slotType,
+    isLegendImport: vetPedImp.isMlbLegendTier,
+    isStarImport: vetPedImp.hasStrongMlbPedigree
   }));
   const cpblCalcImp = calculateCpblReturnOffer(p);
   const cpblOffers = (cpblCalcImp.requiresDraft ? [] : pickKeys(cpblTeamsData, cpblCount)).map(k => ({
@@ -4166,7 +4861,9 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
     teamKey: k,
     name: cpblTeamsData[k].name,
     salary: cpblCalcImp.salary,
-    years: cpblCalcImp.years || 1
+    years: cpblCalcImp.years || 1,
+    isLegendImport: vetPedImp.isMlbLegendTier,
+    isStarImport: vetPedImp.hasStrongMlbPedigree
   }));
   return { isAtLeast3A: true, npbOffers, kboOffers, cpblOffers, hasGood3A, perfSummary };
 }
