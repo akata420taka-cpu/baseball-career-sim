@@ -794,7 +794,7 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   const posRuns = typeof calcDefenseSeasonPosAdjustment === "function"
     ? calcDefenseSeasonPosAdjustment(stats, p, leagueMode)
     : (WAR_POS_ADJ[pos] ?? 0) * (g / c.lgG);
-  const repRuns = 15.5 * (pa / 600);
+  const repRuns = 18.5 * (pa / 600);
 
   const round1 = (v) => (Math.round(v * 10) / 10) || 0;
   return {
@@ -893,7 +893,7 @@ function getCareerWARSummary(p = player) {
 
   if (!p._inOffseasonWrap && !p.isRetired && p.current1 && WAR_LEAGUE_CONSTANTS[p.leagueMode || "NPB"]) {
     const curLg = p.leagueMode || "NPB";
-    const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, stats1: p.current1, posName: p.posName }, p);
+    const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, stats1: p.current1, posName: p.posName, posKey: p.posKey }, p);
     if (curCalc && typeof curCalc.war === "number") {
       byLeague[curLg] = Math.round((byLeague[curLg] + curCalc.war) * 10) / 10;
       playedLeagues.add(curLg);
@@ -945,7 +945,7 @@ function getSeasonTotalWAR(p = player, calendarYear = null, targetLeague = null,
   if (!foundHist && (currentStats1 || p.current1) && yr === p.calendarYear) {
     const curLg = targetLeague || p.leagueMode || "NPB";
     if (!targetLeague || curLg === (p.leagueMode || "NPB")) {
-      const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, posName: p.posName, stats1: currentStats1 || p.current1 }, p);
+      const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, posName: p.posName, posKey: p.posKey, stats1: currentStats1 || p.current1 }, p);
       if (curCalc && typeof curCalc.war === "number") {
         sum += curCalc.war;
       }
@@ -1551,7 +1551,7 @@ function recordMidSeasonTransferStint(oldTeamKey, oldLeagueMode, reasonLabel = "
   if (hasStintActivity(stint1, stint2)) {
     const resolvedLeague = oldLeagueMode || player.leagueMode || "NPB";
     const resolvedTeamKey = oldTeamKey || player.teamKey;
-    const stintWarInfo = calculateHistoryRecordWAR({ leagueMode: resolvedLeague, teamKey: resolvedTeamKey, posName: player.posName, stats1: stint1 }, player);
+    const stintWarInfo = calculateHistoryRecordWAR({ leagueMode: resolvedLeague, teamKey: resolvedTeamKey, posName: player.posName, posKey: player.posKey, stats1: stint1 }, player);
     const stint2ByLevel = resolvedLeague === "MLB"
       ? diffMinorByLevelMap(ensureMlbMinorByLevelMap(player), player.stintBase2ByLevel, Boolean(player.isPitcher))
       : null;
@@ -1563,6 +1563,7 @@ function recordMidSeasonTransferStint(oldTeamKey, oldLeagueMode, reasonLabel = "
       teamName: getTeamInfo(resolvedTeamKey).name,
       leagueMode: resolvedLeague,
       posName: player.posName,
+      posKey: player.posKey,
       lineupLabel: (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "",
       minorLevelLabel: stintMinorLabel,
       stats2ByLevel: stint2ByLevel,
@@ -2536,7 +2537,7 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
       const stTeamName = st.teamName || prevTeamName;
       const stWar = (typeof st.war === "number")
         ? { war: st.war, batWar: st.batWar ?? null, pitWar: st.pitWar ?? null }
-        : calculateHistoryRecordWAR({ leagueMode: stLeague, teamName: stTeamName, posName: st.posName || player.posName, stats1: st.stats1 || {} }, player);
+        : calculateHistoryRecordWAR({ leagueMode: stLeague, teamName: stTeamName, posName: st.posName || player.posName, posKey: st.posKey || player.posKey, stats1: st.stats1 || {} }, player);
       player.history.push({
         year: st.year || player.calendarYear,
         age: st.age || player.age,
@@ -2544,6 +2545,7 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
         teamName: stTeamName,
         teamRank: null,
         posName: st.posName || player.posName,
+        posKey: st.posKey || player.posKey,
         lineupLabel: st.lineupLabel || "",
         salary: isCont ? 0 : (st.salary || player.salary),
         isContinuationStint: isCont,
@@ -2561,7 +2563,7 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
       pushedAnyStint = true;
     });
     if (hasStintActivity(curStint1, curStint2)) {
-      const curWar = calculateHistoryRecordWAR({ leagueMode: prevLeague, teamKey: player.teamKey, posName: player.posName, stats1: curStint1 }, player);
+      const curWar = calculateHistoryRecordWAR({ leagueMode: prevLeague, teamKey: player.teamKey, posName: player.posName, posKey: player.posKey, stats1: curStint1 }, player);
       player.history.push({
         year: player.calendarYear,
         age: player.age,
@@ -2569,6 +2571,7 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
         teamName: prevTeamName,
         teamRank: null,
         posName: player.posName,
+        posKey: player.posKey,
         lineupLabel: (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "",
         salary: pushedAnyStint ? 0 : player.salary,
         isContinuationStint: pushedAnyStint,

@@ -1266,6 +1266,240 @@ function getNPBConsistencyMarketMultiplier(playerObj, currentMarketBase, current
   return mult;
 }
 
+/**
+ * プロ1〜4年目のローカル選手（NPB/KBO/CPBL）について、
+ * 1軍での出場実績・成績・WARに応じた段階評価（控え/準レギュラー/レギュラー）と
+ * 昇給下限・適正市場評価レンジを算出する。
+ */
+function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
+  const empty = {
+    tier: "NONE",
+    isSevereSlump: false,
+    score: 0,
+    minMarketFloor: 0,
+    salaryFloor: 0,
+    salaryCapAllow: 0
+  };
+  if (!playerObj || playerObj.isIkusei) return empty;
+  const proYr = playerObj.proYear || 1;
+  if (proYr > 4) return empty;
+
+  const {
+    prevSalary = 1000,
+    w0 = 0,
+    titlesCount = 0,
+    hasMajorAward = false,
+    isKBO = false,
+    isCPBL = false,
+    isAnyForeign = false
+  } = options;
+  if (isAnyForeign) return empty;
+
+  const s = seasonStats1 || {};
+  const isP = Boolean(playerObj.isPitcher);
+  const scale = isKBO ? 0.65 : (isCPBL ? 0.35 : 1.0);
+  const roundSal = (val) => {
+    const v = Math.max(0, val);
+    const u = v < 1000 ? 50 : 100;
+    return Math.round(v / u) * u;
+  };
+  const clamp01 = (v) => Math.max(0, Math.min(1, v));
+
+  let tier = "NONE";
+  let isSevereSlump = false;
+  let regIdx = 0;
+  let semiScore = 0;
+  let benchScore = 0;
+
+  if (!isP) {
+    const g = s.g || 0;
+    const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
+    const rates = calcRates(s);
+    const ops = parseFloat(rates.ops) || 0;
+    const hr = s.hr || 0;
+    const rbi = s.rbi || 0;
+    const sb = s.sb || 0;
+    const uzr = s.uzr || 0;
+    const defStat = (playerObj.stats && playerObj.stats.defense) || 50;
+    const regPA = isKBO ? 446 : (isCPBL ? 372 : 443);
+
+    isSevereSlump = w0 <= -0.35
+      || (pa >= 60 && ops < 0.560 && sb < 12 && uzr < 3.0)
+      || (pa >= 150 && ops < 0.605 && w0 < 0.15 && uzr < 4.0)
+      || (g >= 20 && pa >= 30 && ops < 0.540 && sb < 8 && uzr < 2.0);
+
+    if (!isSevereSlump) {
+      const hasRegVolume = g >= 100 || pa >= regPA || w0 >= 1.8;
+      const hasRegQuality = w0 >= 0.70 || ops >= 0.680 || (pa >= regPA && ops >= 0.650)
+        || (g >= 100 && (sb >= 20 || uzr >= 4.0) && ops >= 0.620) || titlesCount > 0;
+      const hasSemiVolume = g >= 50 || pa >= 150 || w0 >= 0.5;
+      const hasSemiQuality = w0 >= 0.15 || ops >= 0.650
+        || (sb >= 12 && ops >= 0.590) || (uzr >= 2.5 && ops >= 0.590);
+      const hasBenchVolume = g >= 20 && g < 50;
+      const hasBenchQuality = w0 >= 0.05 || (pa >= 30 && ops >= 0.660)
+        || sb >= 6 || uzr >= 1.5 || (g >= 25 && defStat >= 68 && ops >= 0.580);
+
+      if (hasRegVolume && hasRegQuality) {
+        tier = "REGULAR";
+        const warPart = Math.max(0, Math.min(1.35, (w0 - 0.8) / 3.2));
+        const opsPart = Math.max(0, Math.min(1.20, (ops - 0.680) / 0.220));
+        const paPart = clamp01((pa - 300) / Math.max(120, regPA - 240));
+        const countPart = Math.max(0, Math.min(1.10, (hr * 0.025) + (rbi * 0.006) + (sb * 0.012) + Math.max(0, uzr) * 0.03));
+        const titleBoost = (hasMajorAward ? 0.45 : 0) + Math.min(0.45, titlesCount * 0.22);
+        regIdx = warPart * 0.45 + opsPart * 0.25 + paPart * 0.15 + countPart * 0.15 + titleBoost;
+      } else if (hasSemiVolume && hasSemiQuality) {
+        tier = "SEMI_REGULAR";
+        const paPart = clamp01((pa - 120) / 220);
+        const gPart = clamp01((g - 45) / 55);
+        const opsPart = clamp01((ops - 0.630) / 0.210);
+        const warPart = clamp01((w0 - 0.2) / 1.6);
+        const utilBonus = (sb >= 15 ? 0.12 : 0) + (uzr >= 3.0 ? 0.12 : 0) + (hr >= 8 ? 0.12 : 0);
+        semiScore = clamp01(warPart * 0.40 + opsPart * 0.25 + Math.max(paPart, gPart) * 0.25 + utilBonus);
+      } else if (hasBenchVolume && hasBenchQuality) {
+        tier = "BENCH";
+        const gPart = clamp01((g - 20) / 29);
+        const paPart = clamp01((pa - 25) / 115);
+        const opsPart = clamp01((ops - 0.600) / 0.200);
+        const warPart = clamp01((w0 - 0.05) / 0.44);
+        const utilBonus = (sb >= 6 ? 0.12 : 0) + (uzr >= 1.5 ? 0.12 : 0);
+        benchScore = clamp01(warPart * 0.35 + opsPart * 0.25 + Math.max(gPart, paPart) * 0.30 + utilBonus);
+      }
+    }
+  } else {
+    const g = s.g || 0;
+    const gs = s.gs || 0;
+    const ip = (s.ipOuts || 0) / 3;
+    const eraVal = parseFloat(calcPitcherRates(s).era);
+    const era = isNaN(eraVal) ? 5.50 : eraVal;
+    const w = s.w || 0;
+    const hld = s.hld || 0;
+    const sv = s.sv || 0;
+    const so = s.so || 0;
+    const regIP = isKBO ? 144 : (isCPBL ? 120 : 143);
+    const isStarter = gs >= g * 0.4;
+
+    isSevereSlump = w0 <= -0.35
+      || (ip >= 20 && era >= 4.90 && hld < 10 && sv < 8)
+      || (ip >= 45 && era >= 4.55 && w0 < 0.15 && hld < 12 && sv < 10)
+      || (g >= 10 && ip >= 10 && era >= 5.20 && w0 < 0.05);
+
+    if (!isSevereSlump) {
+      const hasRegVolume = g >= 40 || ip >= 100 || ip >= regIP || w0 >= 1.8;
+      const hasRegQuality = w0 >= 0.70 || era <= 3.90
+        || (sv >= 15 && era <= 4.10) || (hld >= 20 && era <= 4.10) || titlesCount > 0;
+      const hasSemiVolume = g >= 20 || ip >= 45 || w0 >= 0.5;
+      const hasSemiQuality = w0 >= 0.15 || era <= 4.10 || ((hld + sv) >= 8 && era <= 4.35);
+      const hasBenchVolume = g >= 10 && g < 20;
+      const hasBenchQuality = w0 >= 0.05 || (ip >= 10 && era <= 4.10)
+        || ((hld + sv) >= 3 && era <= 4.30) || (w >= 2 && era <= 4.30);
+
+      if (hasRegVolume && hasRegQuality) {
+        tier = "REGULAR";
+        const warPart = Math.max(0, Math.min(1.35, (w0 - 0.8) / 3.2));
+        const eraPart = Math.max(0, Math.min(1.20, (3.80 - era) / 1.80));
+        const volPart = isStarter
+          ? clamp01((ip - 85) / Math.max(55, regIP - 75))
+          : clamp01((g - 35) / 25);
+        const impactPart = Math.max(0, Math.min(1.10, (w * 0.05) + (sv * 0.025) + (hld * 0.022) + (so * 0.002)));
+        const titleBoost = (hasMajorAward ? 0.45 : 0) + Math.min(0.45, titlesCount * 0.22);
+        regIdx = warPart * 0.45 + eraPart * 0.25 + volPart * 0.15 + impactPart * 0.15 + titleBoost;
+      } else if (hasSemiVolume && hasSemiQuality) {
+        tier = "SEMI_REGULAR";
+        const ipPart = clamp01((ip - 35) / 65);
+        const gPart = clamp01((g - 18) / 22);
+        const eraPart = clamp01((4.10 - era) / 1.90);
+        const warPart = clamp01((w0 - 0.2) / 1.6);
+        const roleBonus = ((hld + sv) >= 12 ? 0.14 : ((hld + sv) >= 6 ? 0.07 : 0)) + (w >= 5 ? 0.10 : 0);
+        semiScore = clamp01(warPart * 0.40 + eraPart * 0.28 + Math.max(ipPart, gPart) * 0.22 + roleBonus);
+      } else if (hasBenchVolume && hasBenchQuality) {
+        tier = "BENCH";
+        const gPart = clamp01((g - 10) / 9);
+        const ipPart = clamp01((ip - 10) / 34);
+        const eraPart = clamp01((4.20 - era) / 2.00);
+        const warPart = clamp01((w0 - 0.05) / 0.44);
+        const roleBonus = ((hld + sv) >= 3 ? 0.12 : 0) + (w >= 2 ? 0.10 : 0);
+        benchScore = clamp01(warPart * 0.35 + eraPart * 0.25 + Math.max(gPart, ipPart) * 0.30 + roleBonus);
+      }
+    }
+  }
+
+  if (tier === "REGULAR") {
+    let baseTarget = 3000 + Math.round(Math.min(1.0, regIdx) * 3200);
+    if (regIdx > 1.0) {
+      baseTarget += Math.round((regIdx - 1.0) * 7500);
+    }
+    if (hasMajorAward || (titlesCount >= 2 && w0 >= 3.5)) {
+      baseTarget = Math.max(baseTarget, 9000);
+    } else if (titlesCount >= 1 && w0 >= 2.8) {
+      baseTarget = Math.max(baseTarget, 6500);
+    }
+    const minRaise = 1200 + Math.round(Math.min(1.2, regIdx) * 1800);
+    const capCeiling = Math.max(6000, Math.round(baseTarget * 1.35));
+
+    const scaledTarget = roundSal(baseTarget * scale);
+    const scaledMinRaise = roundSal(minRaise * scale);
+    const scaledCapCeil = roundSal(capCeiling * scale);
+    const minMarketFloor = roundSal(Math.max(scaledTarget, baseTarget * 1.12 * scale));
+    const salaryFloor = prevSalary < scaledCapCeil
+      ? Math.min(scaledCapCeil, Math.max(scaledTarget, prevSalary + scaledMinRaise))
+      : 0;
+    return {
+      tier,
+      isSevereSlump,
+      score: regIdx,
+      minMarketFloor,
+      salaryFloor,
+      salaryCapAllow: Math.max(salaryFloor, scaledCapCeil)
+    };
+  }
+
+  if (tier === "SEMI_REGULAR") {
+    const extraGood = (w0 >= 1.3 ? Math.round((w0 - 1.2) * 500) : 0) + (semiScore >= 0.78 ? 300 : 0);
+    const baseTarget = 1500 + Math.round(semiScore * 1300) + extraGood;
+    const minRaise = 400 + Math.round(semiScore * 800);
+    const capCeiling = 2800 + extraGood + 400;
+
+    const scaledTarget = roundSal(baseTarget * scale);
+    const scaledMinRaise = roundSal(minRaise * scale);
+    const scaledCapCeil = roundSal(capCeiling * scale);
+    const minMarketFloor = roundSal(Math.max(scaledTarget, baseTarget * 1.08 * scale));
+    const salaryFloor = prevSalary < scaledCapCeil
+      ? Math.min(scaledCapCeil, Math.max(scaledTarget, prevSalary + scaledMinRaise))
+      : 0;
+    return {
+      tier,
+      isSevereSlump,
+      score: semiScore,
+      minMarketFloor,
+      salaryFloor,
+      salaryCapAllow: Math.max(salaryFloor, scaledCapCeil)
+    };
+  }
+
+  if (tier === "BENCH") {
+    const minRaise = 150 + Math.round(benchScore * 250);
+    const capCeiling = 2100;
+    const scaledMinRaise = roundSal(minRaise * scale);
+    const scaledCapCeil = roundSal(capCeiling * scale);
+    const salaryFloor = prevSalary < scaledCapCeil
+      ? roundSal(Math.min(scaledCapCeil, prevSalary + scaledMinRaise))
+      : 0;
+    return {
+      tier,
+      isSevereSlump,
+      score: benchScore,
+      minMarketFloor: salaryFloor,
+      salaryFloor,
+      salaryCapAllow: Math.max(salaryFloor, scaledCapCeil)
+    };
+  }
+
+  return {
+    ...empty,
+    isSevereSlump
+  };
+}
+
 function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], options = {}) {
   const prevSalary = playerObj.salary || 1000;
   const justExpiredMultiYear = Boolean(options.justExpiredMultiYear);
@@ -1296,6 +1530,15 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
   const isKboForeign = isKBO && (typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(playerObj, "KBO"));
   const isCpblForeign = isCPBL && (typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(playerObj, "CPBL"));
   const isAnyForeignRenewal = isNpbForeign || isKboForeign || isCpblForeign;
+  const earlyPlan = evaluateEarlyProSalaryPlan(playerObj, seasonStats1, {
+    prevSalary,
+    w0,
+    titlesCount,
+    hasMajorAward,
+    isKBO,
+    isCPBL,
+    isAnyForeign: isAnyForeignRenewal
+  });
   const kboCap = isKboForeign ? getKboSalaryCap({ ...playerObj, kboYearsCount: Math.max(2, (playerObj.kboYearsCount || 1) + 1) }) : 100000;
   const kboLocalScale = (titlesCount > 0 || hasMajorAward) ? 0.80 : 0.68;
   const cpblLocalScale = (titlesCount > 0 || hasMajorAward) ? 0.52 : 0.42;
@@ -1334,27 +1577,41 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
     const unitPerWar = 2000 + Math.min(1500, Math.round(effWAR * 300));
     warMarketValue = Math.min(11000, effWAR * unitPerWar);
   } else if (isKBO) {
-    // KBOローカル: 若手(1-3年) 1,000〜2,200万 / 主力(4年目+) 3,500〜5,000万
-    const unitPerWar = proYrR <= 3
-      ? (1000 + Math.min(1200, Math.round(effWAR * 220)))
+    // KBOローカル: 若手(1-3年)は活躍段階に応じて評価 / 主力(4年目+) 3,500〜5,000万
+    const unitPerWar = (proYrR <= 3 && earlyPlan.tier !== "REGULAR")
+      ? (earlyPlan.tier === "SEMI_REGULAR"
+        ? (1800 + Math.min(1200, Math.round(effWAR * 240)))
+        : (1000 + Math.min(1200, Math.round(effWAR * 220))))
       : (3500 + Math.min(1500, Math.round(effWAR * 260)));
     warMarketValue = Math.min(kboLocalCap, Math.max(leagueMinFloor, effWAR * unitPerWar));
   } else if (isCPBL) {
-    // CPBLローカル: 若手(1-3年) 450〜700万 / 主力(4年目+) 850〜1,200万
-    const unitPerWar = proYrR <= 3
-      ? (450 + Math.min(250, Math.round(effWAR * 50)))
+    // CPBLローカル: 若手(1-3年)は活躍段階に応じて評価 / 主力(4年目+) 850〜1,200万
+    const unitPerWar = (proYrR <= 3 && earlyPlan.tier !== "REGULAR")
+      ? (earlyPlan.tier === "SEMI_REGULAR"
+        ? (650 + Math.min(300, Math.round(effWAR * 60)))
+        : (450 + Math.min(250, Math.round(effWAR * 50))))
       : (850 + Math.min(350, Math.round(effWAR * 70)));
     warMarketValue = Math.min(cpblLocalCap, Math.max(leagueMinFloor, effWAR * unitPerWar));
   } else {
-    // NPBローカル: 若手(1-3年) 1,800〜3,500万 / 主力(4年目+) 6,000〜8,000万
-    const unitPerWar = proYrR <= 3
-      ? (1800 + Math.min(1700, Math.round(effWAR * 320)))
-      : (6000 + Math.min(2000, Math.round(effWAR * 350)));
+    // NPBローカル: 若手(1-3年)は活躍段階に応じて評価 / 主力(4年目+)・レギュラー級 5,000〜8,000万
+    let unitPerWar;
+    if (earlyPlan.tier === "REGULAR") {
+      unitPerWar = 5000 + Math.min(2500, Math.round(effWAR * 380));
+    } else if (earlyPlan.tier === "SEMI_REGULAR") {
+      unitPerWar = 2800 + Math.min(1600, Math.round(effWAR * 340));
+    } else if (proYrR <= 3) {
+      unitPerWar = 1800 + Math.min(1700, Math.round(effWAR * 320));
+    } else {
+      unitPerWar = 6000 + Math.min(2000, Math.round(effWAR * 350));
+    }
     warMarketValue = Math.min(isOutstandingSeason ? 100000 : 70000, Math.max(leagueMinFloor, effWAR * unitPerWar));
   }
 
   const legacyMarketValue = baseMarketValue * consistencyMult * finance.budgetFactor * npbClubEvalMod * leagueSalScale;
-  const marketValue = Math.round((warMarketValue * 0.62 + legacyMarketValue * 0.38) * (isNpbForeign || isKboForeign || isCpblForeign ? 1.0 : 1.0));
+  let marketValue = Math.round(warMarketValue * 0.62 + legacyMarketValue * 0.38);
+  if (earlyPlan.minMarketFloor > 0) {
+    marketValue = Math.max(marketValue, earlyPlan.minMarketFloor);
+  }
   let marketWeight = marketValue >= prevSalary
     ? (prevSalary < 3000 ? 0.34 : (prevSalary < 10000 ? 0.38 : (prevSalary < 20000 ? 0.44 : 0.45)))
     : (prevSalary < 3000 ? 0.75 : (prevSalary < 10000 ? 0.60 : 0.50));
@@ -1367,6 +1624,13 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       marketWeight = Math.max(marketWeight, 0.44);
     } else if (prevSalary < 11000 && marketValue >= prevSalary * 2.8) {
       marketWeight = Math.max(marketWeight, 0.41);
+    }
+    if (earlyPlan.tier === "REGULAR") {
+      marketWeight = Math.max(marketWeight, (hasMajorAward || titlesCount >= 1 || w0 >= 3.5) ? 0.68 : 0.56);
+    } else if (earlyPlan.tier === "SEMI_REGULAR") {
+      marketWeight = Math.max(marketWeight, 0.48);
+    } else if (earlyPlan.tier === "BENCH") {
+      marketWeight = Math.max(marketWeight, 0.42);
     }
   }
   const vetPedR = getTopLeagueVeteranPedigree(playerObj);
@@ -1384,11 +1648,18 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
     marketWeight *= cushion;
   }
   let rawProposed = Math.round(prevSalary * (1 - marketWeight) + marketValue * marketWeight);
+  if (earlyPlan.salaryFloor > 0 && !(justExpiredMultiYear && marketValue < prevSalary * 0.72)) {
+    rawProposed = Math.max(rawProposed, earlyPlan.salaryFloor);
+  }
 
   if (rawProposed > prevSalary) {
     const { maxMult, hardCap } = getMaxRaiseMultiplier(prevSalary, titlesCount, hasMajorAward);
     let cappedByMult = Math.round(prevSalary * maxMult);
     let effectiveHardCap = hardCap;
+    if (earlyPlan.salaryCapAllow > 0) {
+      cappedByMult = Math.max(cappedByMult, earlyPlan.salaryCapAllow);
+      effectiveHardCap = Math.max(effectiveHardCap, earlyPlan.salaryCapAllow);
+    }
 
     // NPBローカル：3,000万未満ブレイク時 +150%〜+300% / 1億突破後単年 +15%〜+65%
     if (!isKBO && !isCPBL && !isNpbForeign) {

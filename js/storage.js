@@ -537,6 +537,10 @@ function loadGameState() {
       if (!p.cpblOriginTeam) p.cpblOriginTeam = null;
       if (typeof p.hasWonKboRookie !== "boolean") p.hasWonKboRookie = false;
       if (typeof p.hasWonCpblRookie !== "boolean") p.hasWonCpblRookie = false;
+      if (typeof p.kboPostseasonPlayed !== "boolean") p.kboPostseasonPlayed = false;
+      if (typeof p.cpblPostseasonPlayed !== "boolean") p.cpblPostseasonPlayed = false;
+      if (typeof p.kboSeriesPlayed !== "boolean") p.kboSeriesPlayed = false;
+      if (typeof p.cpblSeriesPlayed !== "boolean") p.cpblSeriesPlayed = false;
       if (!p.careerLegacy || typeof p.careerLegacy !== "object") p.careerLegacy = null;
       if (!p.indieOriginType) p.indieOriginType = null;
       if (typeof p.isIndieTrainee !== "boolean") p.isIndieTrainee = false;
@@ -676,8 +680,620 @@ function clearSaveData() {
   }
 }
 
+const MAX_ARCHIVE_ENTRIES = 200;
+
+const ARCHIVE_HEAVY_OMIT_KEYS = new Set([
+  "history",
+  "psHistory",
+  "wbcHistory",
+  "amateurRecords",
+  "careerTimeline",
+  "statsSnapshot",
+  "careerLegacy",
+  "stats",
+  "current1",
+  "current2",
+  "career1",
+  "career2",
+  "careerPS",
+  "careerWBC",
+  "currentSeasonStints",
+  "lastNpbStandings",
+  "lastMlbStandings",
+  "lastKboStandings",
+  "lastCpblStandings",
+  "npbTeamDynamics",
+  "milestones",
+  "rareMilestones",
+  "_lastStatSnapshot",
+  "_lastStatDelta",
+  "_notifiedCareerRecordKeys"
+]);
+
+const ARCHIVE_KEEP_ZERO_OR_FALSE_KEYS = new Set([
+  "isPitcher",
+  "careerScore",
+  "totalSalary",
+  "proYear",
+  "age",
+  "games",
+  "hits",
+  "hr",
+  "rbi",
+  "sb",
+  "wins",
+  "losses",
+  "holds",
+  "saves",
+  "so"
+]);
+
+const ARCHIVE_BATTER_STAT_KEYS = [
+  "g", "ab", "h", "double", "triple", "hr", "rbi", "bb", "hbp", "sf", "sb", "cs", "so", "gdp", "tb", "e", "rispAb", "rispH"
+];
+
+const ARCHIVE_PITCHER_STAT_KEYS = [
+  "g", "gs", "w", "l", "hld", "sv", "cg", "sho", "ipOuts", "h", "hr", "so", "bb", "hbp", "r", "er", "noHitters", "perfectGames"
+];
+
+const ARCHIVE_FARM_STAT_KEYS = [
+  "g", "ab", "h", "hr", "rbi", "sb", "w", "l", "sv", "hld", "ipOuts", "so", "er"
+];
+
+function compactArchiveStatMap(src, keys) {
+  if (!src || typeof src !== "object") return null;
+  const out = {};
+  let hasAny = false;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const v = src[k];
+    if (typeof v === "number" && Number.isFinite(v) && v !== 0) {
+      out[k] = v;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : null;
+}
+
 /**
- * 歴代選手アーカイブを読み込む（スコア降順）。
+ * アーカイブ保存用にシーズン別成績配列を軽量・安全に正規化する。
+ * @param {Array<object>} list
+ * @param {boolean} [isPitcherHint]
+ * @returns {Array<object>}
+ */
+function sanitizeArchiveSeasonHistory(list, isPitcherHint) {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const allStatKeys = isPitcherHint === true
+    ? ARCHIVE_PITCHER_STAT_KEYS
+    : (isPitcherHint === false ? ARCHIVE_BATTER_STAT_KEYS : Array.from(new Set([...ARCHIVE_BATTER_STAT_KEYS, ...ARCHIVE_PITCHER_STAT_KEYS])));
+  const capped = list.slice(0, 60);
+  const out = [];
+  for (let i = 0; i < capped.length; i++) {
+    const row = capped[i];
+    if (!row || typeof row !== "object") continue;
+    const item = {};
+    const yr = row.y !== undefined ? row.y : row.year;
+    if (typeof yr === "number" && Number.isFinite(yr) && yr > 0) item.y = yr;
+    const age = row.a !== undefined ? row.a : row.age;
+    if (typeof age === "number" && Number.isFinite(age) && age > 0) item.a = age;
+    const lg = row.lg || row.leagueMode;
+    if (typeof lg === "string" && lg.trim()) item.lg = lg.trim();
+    const tm = row.tm || row.teamName;
+    if (typeof tm === "string" && tm.trim()) item.tm = tm.trim();
+    const tk = row.tk || row.teamKey;
+    if (typeof tk === "string" && tk.trim()) item.tk = tk.trim();
+    const pos = row.pos || row.posName;
+    if (typeof pos === "string" && pos.trim()) item.pos = pos.trim();
+    const sal = row.sal !== undefined ? row.sal : row.salary;
+    if (typeof sal === "number" && Number.isFinite(sal) && sal > 0) item.sal = Math.round(sal);
+    const rk = row.rk !== undefined ? row.rk : row.teamRank;
+    if (typeof rk === "number" && Number.isFinite(rk) && rk > 0) item.rk = rk;
+    if (row.wc || row.wonChamp) item.wc = true;
+    const ps = row.ps || row.psStageLabel;
+    if (typeof ps === "string" && ps.trim()) item.ps = ps.trim().slice(0, 64);
+    const st = row.st || row.stintNote;
+    if (typeof st === "string" && st.trim()) item.st = st.trim().slice(0, 32);
+    if (row.mc || row.isContinuationStint) item.mc = true;
+    if (row.tot || row.isSeasonTotal) item.tot = true;
+    const war = row.war;
+    if (typeof war === "number" && Number.isFinite(war)) item.war = Math.round(war * 10) / 10;
+
+    const rawS1 = row.s1 || row.stats1;
+    const s1 = compactArchiveStatMap(rawS1, allStatKeys);
+    if (s1) item.s1 = s1;
+
+    const rawS2 = row.s2 || row.stats2;
+    const s2 = compactArchiveStatMap(rawS2, ARCHIVE_FARM_STAT_KEYS);
+    if (s2 && (s2.g || s2.ab || s2.ipOuts)) item.s2 = s2;
+
+    const rawTitles = Array.isArray(row.t) ? row.t : (Array.isArray(row.titles) ? row.titles : []);
+    if (rawTitles.length > 0) {
+      const titles = [];
+      for (let j = 0; j < rawTitles.length; j++) {
+        const t = rawTitles[j];
+        if (!t) continue;
+        if (typeof t === "string" && t.trim()) {
+          titles.push({ n: t.trim() });
+        } else if (typeof t === "object") {
+          const tn = String(t.n || t.name || "").trim();
+          if (!tn) continue;
+          const tObj = { n: tn };
+          const tc = String(t.c || t.class || "").trim();
+          if (tc) tObj.c = tc;
+          titles.push(tObj);
+        }
+      }
+      if (titles.length > 0) item.t = titles;
+    }
+
+    if (item.y || item.tm || item.s1 || item.s2 || item.t) {
+      out.push(item);
+    }
+  }
+  return out;
+}
+
+/**
+ * プレイヤーのシーズン履歴・ポストシーズン履歴からアーカイブ保存用の年度別配列を生成する。
+ * @param {Array<object>} history
+ * @param {Array<object>} psHistory
+ * @param {boolean} isPitcher
+ * @returns {Array<object>}
+ */
+function buildCompactSeasonHistoryForArchive(history, psHistory, isPitcher) {
+  if (!Array.isArray(history) || history.length === 0) return [];
+  const psByYear = {};
+  if (Array.isArray(psHistory)) {
+    psHistory.forEach(ps => {
+      if (!ps || !ps.year) return;
+      if (!psByYear[ps.year]) psByYear[ps.year] = [];
+      psByYear[ps.year].push(ps);
+    });
+  }
+  const enriched = history.map(h => {
+    if (!h || typeof h !== "object") return null;
+    const yr = h.year;
+    const psList = (yr && psByYear[yr]) ? psByYear[yr] : [];
+    let matchedPs = null;
+    if (psList.length === 1) {
+      matchedPs = psList[0];
+    } else if (psList.length > 1) {
+      const baseTm = String(h.teamName || "").split("(")[0].trim();
+      matchedPs = psList.find(p => p && String(p.teamName || "").split("(")[0].trim() === baseTm) || psList[psList.length - 1];
+    }
+    const stageLabel = matchedPs && matchedPs.stageLabel ? String(matchedPs.stageLabel) : "";
+    const psWonChamp = Boolean(h.wonChamp) || /日本一|WS制覇|韓国S制覇|台湾S制覇/.test(stageLabel);
+    return {
+      y: yr,
+      a: h.age,
+      lg: h.leagueMode || "NPB",
+      tm: h.teamName || "",
+      tk: h.teamKey || "",
+      pos: h.posName || "",
+      sal: h.salary || 0,
+      rk: h.teamRank || null,
+      wc: psWonChamp,
+      ps: (!h.isContinuationStint && stageLabel) ? stageLabel : "",
+      st: h.stintNote || "",
+      mc: Boolean(h.isContinuationStint),
+      tot: Boolean(h.isSeasonTotal),
+      war: typeof h.war === "number" ? h.war : null,
+      s1: h.stats1 || null,
+      s2: h.stats2 || null,
+      t: Array.isArray(h.titles) ? h.titles : []
+    };
+  }).filter(Boolean);
+  return sanitizeArchiveSeasonHistory(enriched, Boolean(isPitcher));
+}
+
+/**
+ * 歴代アーカイブの保存上限件数を返す。
+ * @returns {number}
+ */
+function getArchiveMaxLimit() {
+  return MAX_ARCHIVE_ENTRIES;
+}
+
+/**
+ * アーカイブ1件分のオブジェクトから肥大化データや冗長な空値を除き、既存互換形式へ軽量化する。
+ * @param {object} entry
+ * @returns {object|null}
+ */
+function sanitizeArchiveEntry(entry) {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+
+  const cleanStrList = (arr) => {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < arr.length; i++) {
+      const s = typeof arr[i] === "string" ? arr[i].trim() : "";
+      if (s && !seen.has(s)) {
+        seen.add(s);
+        out.push(s);
+      }
+    }
+    return out;
+  };
+
+  const out = {};
+  Object.keys(entry).forEach(key => {
+    if (ARCHIVE_HEAVY_OMIT_KEYS.has(key)) return;
+    const val = entry[key];
+    if (val === undefined || typeof val === "function") return;
+
+    if (
+      key === "normalMilestoneNames" ||
+      key === "rareMilestoneNames" ||
+      key === "milestoneIds" ||
+      key === "rareMilestoneIds" ||
+      key === "challengesUnlocked" ||
+      key === "teamNames" ||
+      key === "highlightLines"
+    ) {
+      const listVal = cleanStrList(val);
+      if (listVal.length > 0) {
+        out[key] = key === "highlightLines" ? listVal.slice(0, 18) : listVal;
+      }
+      return;
+    }
+
+    if (key === "challengeTitles") {
+      if (Array.isArray(val) && val.length > 0) {
+        const mapped = val
+          .filter(c => c && typeof c === "object" && (c.title || c.id))
+          .map(c => {
+            const item = { id: String(c.id || c.title), title: String(c.title || c.id) };
+            if (c.badge) item.badge = String(c.badge);
+            if (c.desc) item.desc = String(c.desc).slice(0, 120);
+            return item;
+          });
+        if (mapped.length > 0) out[key] = mapped;
+      }
+      return;
+    }
+
+    if (key === "seasonHistory") {
+      const cleanedHist = sanitizeArchiveSeasonHistory(val, entry.isPitcher);
+      if (cleanedHist.length > 0) out.seasonHistory = cleanedHist;
+      return;
+    }
+
+    if (key === "retiredNumbers") {
+      if (Array.isArray(val) && val.length > 0) {
+        const mapped = val
+          .map(r => {
+            if (typeof r === "string" && r.trim()) return { teamName: r.trim() };
+            if (!r || typeof r !== "object") return null;
+            const tn = String(r.teamName || r.team || "").trim();
+            if (!tn) return null;
+            const obj = { teamName: tn };
+            if (r.uniformNumber !== undefined && r.uniformNumber !== null && r.uniformNumber !== "") {
+              obj.uniformNumber = r.uniformNumber;
+            }
+            if (r.leagueMode) obj.leagueMode = String(r.leagueMode);
+            return obj;
+          })
+          .filter(Boolean);
+        if (mapped.length > 0) out.retiredNumbers = mapped;
+      }
+      return;
+    }
+
+    if (key === "titleSummary") {
+      if (Array.isArray(val) && val.length > 0) {
+        const mapped = val
+          .filter(t => t && typeof t === "object" && t.name)
+          .slice(0, 24)
+          .map(t => {
+            const obj = { name: String(t.name).trim(), count: Number(t.count) || 1 };
+            if (t.class) obj.class = String(t.class);
+            return obj;
+          });
+        if (mapped.length > 0) out.titleSummary = mapped;
+      }
+      return;
+    }
+
+    if (key === "careerWarByLeague") {
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        const mapOut = {};
+        ["NPB", "MLB", "KBO", "CPBL"].forEach(lg => {
+          if (typeof val[lg] === "number" && Number.isFinite(val[lg]) && val[lg] !== 0) {
+            mapOut[lg] = Math.round(val[lg] * 10) / 10;
+          }
+        });
+        if (Object.keys(mapOut).length > 0) out.careerWarByLeague = mapOut;
+      }
+      return;
+    }
+
+    if (val === null) return;
+    if (typeof val === "string") {
+      if (val !== "" || key === "name" || key === "id") {
+        out[key] = val;
+      }
+      return;
+    }
+    if (typeof val === "number") {
+      if (!Number.isFinite(val)) return;
+      if (val !== 0 || ARCHIVE_KEEP_ZERO_OR_FALSE_KEYS.has(key)) {
+        out[key] = val;
+      }
+      return;
+    }
+    if (typeof val === "boolean") {
+      if (val || ARCHIVE_KEEP_ZERO_OR_FALSE_KEYS.has(key)) {
+        out[key] = val;
+      }
+      return;
+    }
+    if (Array.isArray(val)) {
+      if (val.length > 0 && val.every(v => v === null || typeof v !== "object")) {
+        out[key] = val.slice();
+      }
+      return;
+    }
+  });
+
+  if (!out.id) {
+    out.id = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  if (typeof out.careerScore !== "number") out.careerScore = 0;
+  return out;
+}
+
+/**
+ * アーカイブ詳細表示向けに既存・新規エントリを安全に補完・整形して返す。
+ * 過去データで一部フィールドが欠落していても定義カタログやサマリー項目から補完する。
+ * @param {object} entry
+ * @returns {object}
+ */
+function resolveArchiveEntryDetails(entry) {
+  const item = entry && typeof entry === "object" ? entry : {};
+  const isP = Boolean(item.isPitcher);
+  const nDefs = typeof milestoneDefs !== "undefined" && Array.isArray(milestoneDefs) ? milestoneDefs : [];
+  const rDefs = typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS) ? RARE_MILESTONE_DEFS : [];
+  const cDefs = typeof CHALLENGES_CATALOG !== "undefined" && Array.isArray(CHALLENGES_CATALOG) ? CHALLENGES_CATALOG : [];
+
+  // 1. レア称号（MYTHIC / RARE）の解決（ID優先→名称フォールバック）
+  const rareMilestones = [];
+  const seenRare = new Set();
+  const pushRare = (defObj, fallbackName) => {
+    const key = defObj ? (defObj.id || defObj.name) : fallbackName;
+    if (!key || seenRare.has(key)) return;
+    seenRare.add(key);
+    if (defObj) {
+      rareMilestones.push({
+        id: defObj.id || fallbackName,
+        icon: defObj.icon || "🌟",
+        name: defObj.name || fallbackName,
+        desc: defObj.desc || "特定条件で解放されるレア称号",
+        tier: defObj.tier || "rare",
+        category: defObj.category || "rare"
+      });
+    } else if (fallbackName) {
+      rareMilestones.push({
+        id: fallbackName,
+        icon: "🌟",
+        name: fallbackName,
+        desc: "特別な大記録・希少達成で獲得したレア称号",
+        tier: "rare",
+        category: "rare"
+      });
+    }
+  };
+  if (Array.isArray(item.rareMilestoneIds)) {
+    item.rareMilestoneIds.forEach(rid => {
+      const found = rDefs.find(d => d.id === rid || d.name === rid);
+      pushRare(found, found ? found.name : rid);
+    });
+  }
+  if (Array.isArray(item.rareMilestoneNames)) {
+    item.rareMilestoneNames.forEach(rname => {
+      const found = rDefs.find(d => d.name === rname || d.id === rname);
+      if (found && seenRare.has(found.id)) return;
+      pushRare(found, rname);
+    });
+  }
+
+  // 2. 縛り称号の解決（challengeTitles優先→challengesUnlocked補完）
+  const challengeTitles = [];
+  const seenCh = new Set();
+  const pushChallenge = (rawCh) => {
+    if (!rawCh) return;
+    const rawId = typeof rawCh === "string" ? rawCh : (rawCh.id || rawCh.title);
+    const rawTitle = typeof rawCh === "string" ? "" : (rawCh.title || "");
+    const found = cDefs.find(c => c.id === rawId || (rawTitle && c.title === rawTitle));
+    const key = (found && found.id) || rawId || rawTitle;
+    if (!key || seenCh.has(key)) return;
+    seenCh.add(key);
+    challengeTitles.push({
+      id: key,
+      title: (found && found.title) || rawTitle || rawId,
+      badge: (rawCh && rawCh.badge) || (found && found.badge) || "🔒 縛り達成",
+      desc: (rawCh && rawCh.desc) || (found && found.desc) || "特別チャレンジ条件を達成"
+    });
+  };
+  if (Array.isArray(item.challengeTitles)) {
+    item.challengeTitles.forEach(pushChallenge);
+  }
+  if (Array.isArray(item.challengesUnlocked)) {
+    item.challengesUnlocked.forEach(pushChallenge);
+  }
+
+  // 3. 通常称号の解決（ID優先→名称フォールバック）
+  const normalMilestones = [];
+  const seenNormal = new Set();
+  const pushNormal = (defObj, fallbackName) => {
+    const key = defObj ? (defObj.id || defObj.name) : fallbackName;
+    if (!key || seenNormal.has(key)) return;
+    seenNormal.add(key);
+    if (defObj) {
+      normalMilestones.push({
+        id: defObj.id || fallbackName,
+        icon: defObj.icon || "🎖️",
+        name: defObj.name || fallbackName,
+        desc: defObj.desc || "通算・シーズン記録の節目達成",
+        role: defObj.role || ""
+      });
+    } else if (fallbackName) {
+      normalMilestones.push({
+        id: fallbackName,
+        icon: "🎖️",
+        name: fallbackName,
+        desc: "プロ通算・シーズン記録の節目を達成",
+        role: ""
+      });
+    }
+  };
+  if (Array.isArray(item.milestoneIds)) {
+    item.milestoneIds.forEach(mid => {
+      const found = nDefs.find(d => d.id === mid || d.name === mid);
+      pushNormal(found, found ? found.name : mid);
+    });
+  }
+  if (Array.isArray(item.normalMilestoneNames)) {
+    item.normalMilestoneNames.forEach(mname => {
+      const found = nDefs.find(d => d.name === mname || d.id === mname);
+      if (found && seenNormal.has(found.id)) return;
+      pushNormal(found, mname);
+    });
+  }
+
+  // 4. 年度別成績履歴の正規化（既存データでは空配列となるため安全にフォールバック）
+  const seasonHistory = sanitizeArchiveSeasonHistory(item.seasonHistory, isP);
+  const hasYearlyStats = seasonHistory.length > 0;
+
+  // 5. タイトル集計（保存済みtitleSummary→seasonHistoryから集計）
+  let titleSummary = Array.isArray(item.titleSummary) ? item.titleSummary.map(t => ({
+    name: String(t.name || ""),
+    class: String(t.class || "t-awd"),
+    count: Number(t.count) || 1
+  })).filter(t => t.name) : [];
+
+  if (titleSummary.length === 0 && hasYearlyStats) {
+    const tMap = {};
+    seasonHistory.forEach(row => {
+      const ts = Array.isArray(row.t) ? row.t : [];
+      ts.forEach(t => {
+        const tn = typeof t === "string" ? t : (t.n || t.name || "");
+        if (!tn || tn.startsWith("兵役完了")) return;
+        const tc = (typeof t === "object" && (t.c || t.class)) ? (t.c || t.class) : "t-awd";
+        if (!tMap[tn]) tMap[tn] = { name: tn, class: tc, count: 0 };
+        tMap[tn].count += 1;
+      });
+    });
+    titleSummary = Object.values(tMap).sort((a, b) => b.count - a.count);
+  }
+
+  // 6. 在籍球団推移
+  let teamTrail = Array.isArray(item.teamNames) ? item.teamNames.filter(Boolean) : [];
+  if (teamTrail.length === 0 && hasYearlyStats) {
+    const seenT = new Set();
+    seasonHistory.forEach(row => {
+      const base = String(row.tm || "").split("(")[0].trim();
+      if (!base || base === "不明" || base.includes("兵役") || base.includes("尚武")) return;
+      if (!seenT.has(base)) {
+        seenT.add(base);
+        teamTrail.push(base);
+      }
+    });
+  }
+
+  // 7. スタート経路ラベルの補完
+  let startPathLabel = item.startPathLabel ? String(item.startPathLabel) : "";
+  if (!startPathLabel) {
+    const parts = [];
+    if (item.backgroundHistory) parts.push(item.backgroundHistory);
+    if (item.wasDraftedIkusei) {
+      parts.push("育成ドラフト入団");
+    } else if (item.draftRank) {
+      parts.push(item.draftRank === "IKUSEI" ? "育成ドラフト入団" : `ドラフト${item.draftRank}位`);
+    }
+    if (item.hadIndieExperience && !parts.some(p => p.includes("独立"))) {
+      parts.push("独立リーグ経由");
+    }
+    if (parts.length > 0) {
+      startPathLabel = parts.join(" / ");
+    } else if (item.hasPlayedMLB && teamTrail.length === 0) {
+      startPathLabel = "プロ野球入団（詳細記録なし）";
+    } else {
+      startPathLabel = "詳細経歴なし（過去アーカイブデータ）";
+    }
+  }
+
+  // 8. 永久欠番の正規化
+  const retiredNumbers = Array.isArray(item.retiredNumbers)
+    ? item.retiredNumbers.map(r => (typeof r === "string" ? { teamName: r } : r)).filter(r => r && r.teamName)
+    : [];
+
+  // 9. ハイライト行・一言ハイライトの補完
+  let highlightLines = Array.isArray(item.highlightLines) ? item.highlightLines.filter(Boolean) : [];
+  if (highlightLines.length === 0) {
+    const fallback = [];
+    if (teamTrail.length > 0) {
+      fallback.push(`⚾ ${teamTrail[0]}でプロ入りし、通算${item.proYear || 0}年（${item.age || "-"}歳まで）現役を全う。`);
+    } else if (item.proYear) {
+      fallback.push(`⚾ プロ通算${item.proYear}年（引退年齢: ${item.age || "-"}歳）のキャリアを刻んだ。`);
+    }
+    if (item.statsSummaryText) {
+      fallback.push(`📊 通算主要成績: ${item.statsSummaryText}`);
+    }
+    if (item.champSummaryText) {
+      fallback.push(`🏆 チーム栄冠: ${item.champSummaryText}`);
+    } else if ((item.championshipsCount || 0) > 0) {
+      fallback.push(`🏆 チーム優勝経験 ${item.championshipsCount}回`);
+    }
+    if ((item.titlesCount || 0) > 0) {
+      fallback.push(`👑 個人タイトル・表彰 通算${item.titlesCount}回受賞`);
+    }
+    if (item.hasHof) {
+      fallback.push(`🏛️ 球界のレジェンドとして殿堂入り・名球会級の評価を獲得`);
+    }
+    if (rareMilestones.length > 0) {
+      fallback.push(`🌟 レア称号: ${rareMilestones.slice(0, 3).map(m => m.name).join("・")}`);
+    }
+    if (challengeTitles.length > 0) {
+      fallback.push(`🔒 縛り称号: ${challengeTitles.map(c => c.title).join("・")}`);
+    }
+    if ((item.totalSalary || 0) > 0) {
+      const salTxt = typeof formatMoney === "function" ? `${formatMoney(item.totalSalary)}円` : `${item.totalSalary}万円`;
+      fallback.push(`💴 生涯獲得年俸: ${salTxt}`);
+    }
+    highlightLines = fallback;
+  }
+
+  let careerOneLiner = item.careerOneLiner ? String(item.careerOneLiner) : "";
+  if (!careerOneLiner) {
+    const oneParts = [];
+    if (item.legacyGrade) oneParts.push(`総合${item.legacyGrade}評価`);
+    if (item.rankTitle) oneParts.push(item.rankTitle);
+    if (rareMilestones.length > 0) oneParts.push(`🌟${rareMilestones[0].name}`);
+    else if (item.champSummaryText) oneParts.push(`🏆${item.champSummaryText.split("・")[0]}`);
+    else if ((item.titlesCount || 0) > 0) oneParts.push(`👑タイトル${item.titlesCount}回`);
+    if (item.statsSummaryText) oneParts.push(item.statsSummaryText);
+    careerOneLiner = oneParts.join(" ／ ") || "プロ野球の歴史に名を刻んだキャリア";
+  }
+
+  return {
+    isPitcher: isP,
+    hasYearlyStats,
+    seasonHistory,
+    normalMilestones,
+    rareMilestones,
+    challengeTitles,
+    titleSummary,
+    teamTrail,
+    startPathLabel,
+    retiredNumbers,
+    highlightLines,
+    careerOneLiner
+  };
+}
+
+/**
+ * 歴代選手アーカイブを読み込む（スコア降順・上限超過データも安全に保持）。
  * @returns {Array<object>}
  */
 function loadArchive() {
@@ -685,7 +1301,10 @@ function loadArchive() {
     const raw = localStorage.getItem(ARCHIVE_STORAGE_KEY);
     if (!raw) return [];
     const list = JSON.parse(raw);
-    return Array.isArray(list) ? list : [];
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter(item => item && typeof item === "object" && !Array.isArray(item))
+      .sort((a, b) => (b.careerScore || 0) - (a.careerScore || 0));
   } catch (err) {
     console.warn("アーカイブ読み込みに失敗しました:", err);
     return [];
@@ -693,18 +1312,48 @@ function loadArchive() {
 }
 
 /**
- * 引退した選手を歴代アーカイブへ保存する（重複保存防止あり）。
+ * 引退した選手を歴代アーカイブへ保存する（重複保存防止・軽量化・容量フォールバックあり）。
  * @param {object} entry
  * @returns {number} ランクイン順位（1始まり、保存失敗時は0）
  */
 function savePlayerToArchive(entry) {
   try {
-    const list = loadArchive();
-    list.push(entry);
+    const normalizedEntry = sanitizeArchiveEntry(entry);
+    if (!normalizedEntry) return 0;
+
+    const existing = loadArchive();
+    const list = existing
+      .filter(item => item && item.id !== normalizedEntry.id)
+      .map(item => sanitizeArchiveEntry(item))
+      .filter(Boolean);
+
+    list.push(normalizedEntry);
     list.sort((a, b) => (b.careerScore || 0) - (a.careerScore || 0));
-    const trimmed = list.slice(0, 20);
-    localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(trimmed));
-    const idx = trimmed.findIndex(item => item.id === entry.id);
+    const trimmed = list.slice(0, MAX_ARCHIVE_ENTRIES);
+
+    const retryCaps = Array.from(new Set(
+      [trimmed.length, 150, 100, 50, 20].filter(n => n > 0 && n <= trimmed.length)
+    ));
+    if (retryCaps.length === 0) retryCaps.push(trimmed.length);
+
+    let savedSlice = trimmed;
+    let savedOk = false;
+    for (let i = 0; i < retryCaps.length; i++) {
+      const candidate = trimmed.slice(0, retryCaps[i]);
+      try {
+        localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(candidate));
+        savedSlice = candidate;
+        savedOk = true;
+        break;
+      } catch (storageErr) {
+        if (i === retryCaps.length - 1) {
+          throw storageErr;
+        }
+      }
+    }
+
+    if (!savedOk) return 0;
+    const idx = savedSlice.findIndex(item => item.id === normalizedEntry.id);
     return idx >= 0 ? idx + 1 : 0;
   } catch (err) {
     console.warn("アーカイブ保存に失敗しました:", err);
@@ -721,4 +1370,1550 @@ function clearArchive() {
   } catch (err) {
     console.warn("アーカイブ削除に失敗しました:", err);
   }
+}
+
+const MY_RECORDS_STORAGE_KEY = "baseball_career_sim_records_v1";
+const MILESTONE_DEX_STORAGE_KEY = "baseball_career_sim_milestone_dex_v1";
+
+/**
+ * 部門別「歴代マイレコード」を localStorage から読み込む。
+ * @returns {{ version: number, singleSeason: object, career: object }}
+ */
+function loadMyRecords() {
+  try {
+    const raw = localStorage.getItem(MY_RECORDS_STORAGE_KEY);
+    if (!raw) return { version: 1, singleSeason: {}, career: {} };
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== "object") {
+      return { version: 1, singleSeason: {}, career: {} };
+    }
+    return {
+      version: 1,
+      singleSeason: (data.singleSeason && typeof data.singleSeason === "object") ? data.singleSeason : {},
+      career: (data.career && typeof data.career === "object") ? data.career : {}
+    };
+  } catch (err) {
+    console.warn("マイレコード読み込みに失敗しました:", err);
+    return { version: 1, singleSeason: {}, career: {} };
+  }
+}
+
+/**
+ * 部門別「歴代マイレコード」を localStorage へ保存する。
+ * @param {object} data
+ */
+function saveMyRecords(data) {
+  try {
+    const payload = {
+      version: 1,
+      singleSeason: (data && data.singleSeason && typeof data.singleSeason === "object") ? data.singleSeason : {},
+      career: (data && data.career && typeof data.career === "object") ? data.career : {}
+    };
+    localStorage.setItem(MY_RECORDS_STORAGE_KEY, JSON.stringify(payload));
+  } catch (err) {
+    console.warn("マイレコード保存に失敗しました:", err);
+  }
+}
+
+/**
+ * 部門別「歴代マイレコード」をすべてリセットする。
+ */
+function clearMyRecords() {
+  try {
+    localStorage.removeItem(MY_RECORDS_STORAGE_KEY);
+  } catch (err) {
+    console.warn("マイレコード削除に失敗しました:", err);
+  }
+}
+
+/**
+ * 永続称号図鑑を localStorage から読み込む。
+ * @returns {{ version: number, unlocked: object }}
+ */
+function loadMilestoneDex() {
+  try {
+    const raw = localStorage.getItem(MILESTONE_DEX_STORAGE_KEY);
+    if (!raw) return { version: 1, unlocked: {} };
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== "object") {
+      return { version: 1, unlocked: {} };
+    }
+    return {
+      version: 1,
+      unlocked: (data.unlocked && typeof data.unlocked === "object") ? data.unlocked : {}
+    };
+  } catch (err) {
+    console.warn("称号図鑑読み込みに失敗しました:", err);
+    return { version: 1, unlocked: {} };
+  }
+}
+
+/**
+ * 称号ID配列を永続称号図鑑へ登録する（初回獲得選手名・年等を保持）。
+ * @param {string[]} ids
+ * @param {object} [playerObj]
+ * @returns {string[]} 今回図鑑へ新規登録された称号ID一覧
+ */
+function unlockMilestonesInDex(ids, playerObj = (typeof player !== "undefined" ? player : null)) {
+  if (!Array.isArray(ids) || ids.length === 0) return [];
+  const dex = loadMilestoneDex();
+  const newlyRegistered = [];
+  const p = playerObj || {};
+  const tName = (typeof getTeamInfo === "function" && p.teamKey) ? getTeamInfo(p.teamKey).name : "-";
+  const nowIso = new Date().toISOString();
+
+  const rareMap = new Map();
+  if (typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS)) {
+    RARE_MILESTONE_DEFS.forEach(r => rareMap.set(r.id, r));
+  }
+
+  ids.forEach(id => {
+    if (!id || typeof id !== "string") return;
+    const rareDef = rareMap.get(id) || null;
+    if (!dex.unlocked[id]) {
+      dex.unlocked[id] = {
+        firstPlayerName: p.name || "不明",
+        firstPosName: p.posName || "-",
+        firstTeamName: tName,
+        firstLeagueMode: p.leagueMode || "NPB",
+        firstYear: p.calendarYear || null,
+        firstAge: p.age || null,
+        isRare: Boolean(rareDef),
+        tier: rareDef ? rareDef.tier : "normal",
+        unlockedAt: nowIso
+      };
+      newlyRegistered.push(id);
+    }
+  });
+
+  if (newlyRegistered.length > 0) {
+    try {
+      localStorage.setItem(MILESTONE_DEX_STORAGE_KEY, JSON.stringify(dex));
+    } catch (err) {
+      console.warn("称号図鑑保存に失敗しました:", err);
+    }
+  }
+  return newlyRegistered;
+}
+
+/**
+ * プレイヤーが獲得済みの全称号IDセットを取得する（通常称号・レア称号統合）。
+ * @param {object} [p]
+ * @returns {Set<string>}
+ */
+function getPlayerUnlockedMilestoneIdSet(p = (typeof player !== "undefined" ? player : null)) {
+  const set = new Set();
+  if (!p) return set;
+  if (Array.isArray(p.milestones)) {
+    p.milestones.forEach(id => { if (typeof id === "string" && id) set.add(id); });
+  }
+  if (Array.isArray(p.rareMilestones)) {
+    p.rareMilestones.forEach(id => { if (typeof id === "string" && id) set.add(id); });
+  }
+  return set;
+}
+
+/**
+ * プレイヤーが獲得済みの通常称号定義一覧を返す。
+ * @param {object} [p]
+ * @returns {Array<object>}
+ */
+function getUnlockedNormalMilestoneObjects(p = (typeof player !== "undefined" ? player : null)) {
+  if (typeof milestoneDefs === "undefined" || !Array.isArray(milestoneDefs)) return [];
+  const rareIdSet = new Set(
+    (typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS))
+      ? RARE_MILESTONE_DEFS.map(def => def.id)
+      : []
+  );
+  const idSet = getPlayerUnlockedMilestoneIdSet(p);
+  return milestoneDefs.filter(def => !rareIdSet.has(def.id) && idSet.has(def.id));
+}
+
+/**
+ * プレイヤーが獲得済みのレア称号定義一覧を返す。
+ * @param {object} [p]
+ * @returns {Array<object>}
+ */
+function getUnlockedRareMilestoneObjects(p = (typeof player !== "undefined" ? player : null)) {
+  if (typeof RARE_MILESTONE_DEFS === "undefined" || !Array.isArray(RARE_MILESTONE_DEFS)) return [];
+  const idSet = getPlayerUnlockedMilestoneIdSet(p);
+  return RARE_MILESTONE_DEFS.filter(def => idSet.has(def.id));
+}
+
+/**
+ * 永続称号図鑑を全削除する。
+ */
+function clearMilestoneDex() {
+  try {
+    localStorage.removeItem(MILESTONE_DEX_STORAGE_KEY);
+  } catch (err) {
+    console.warn("称号図鑑削除に失敗しました:", err);
+  }
+}
+
+/**
+ * 単年15部門の自己歴代レコードを判定・更新する（対象は1軍公式戦 NPB/MLB/KBO/CPBL のみ）。
+ * 既存レコードが存在する部門を上回った場合のみ brokenList に追加して返す。
+ * @param {object} playerObj
+ * @param {object} seasonCtx
+ * @returns {{ brokenList: Array<object>, records: object }}
+ */
+function updateSingleSeasonMyRecords(playerObj, seasonCtx = {}) {
+  const records = loadMyRecords();
+  if (!playerObj || !seasonCtx || !seasonCtx.stats1) {
+    return { brokenList: [], records };
+  }
+  const leagueMode = seasonCtx.leagueMode || playerObj.leagueMode;
+  if (!["NPB", "MLB", "KBO", "CPBL"].includes(leagueMode)) {
+    return { brokenList: [], records };
+  }
+
+  const s1 = seasonCtx.stats1;
+  const isP = Boolean(playerObj.isPitcher);
+  const year = seasonCtx.year ?? playerObj.calendarYear ?? 2026;
+  const age = seasonCtx.age ?? playerObj.age ?? 18;
+  const teamName = seasonCtx.teamName || ((typeof getTeamInfo === "function" && playerObj.teamKey) ? getTeamInfo(playerObj.teamKey).name : "-");
+  const playerName = playerObj.name || "不明";
+  const posName = playerObj.posName || "-";
+
+  const regPA = { NPB: 443, MLB: 502, KBO: 446, CPBL: 372 }[leagueMode] || 443;
+  const regIP = { NPB: 143, MLB: 162, KBO: 144, CPBL: 120 }[leagueMode] || 143;
+  const regIPOuts = regIP * 3;
+
+  const candidates = [];
+  if (!isP) {
+    const ab = s1.ab || 0;
+    const h = (typeof seasonCtx.h === "number" ? seasonCtx.h : s1.h) || 0;
+    const hr = s1.hr || 0;
+    const rbi = (typeof seasonCtx.rbi === "number" ? seasonCtx.rbi : s1.rbi) || 0;
+    const sb = (typeof seasonCtx.sb === "number" ? seasonCtx.sb : s1.sb) || 0;
+    const bb = s1.bb || 0;
+    const hbp = s1.hbp || 0;
+    const sf = s1.sf || 0;
+    const tb = s1.tb || 0;
+    const pa = ab + bb + hbp + sf;
+    if (h > 0) {
+      candidates.push({ key: "h", label: "最多安打", value: h, display: `${h}安打` });
+    }
+    if (hr > 0) {
+      candidates.push({ key: "hr", label: "最多本塁打", value: hr, display: `${hr}本` });
+    }
+    if (rbi > 0) {
+      candidates.push({ key: "rbi", label: "最多打点", value: rbi, display: `${rbi}打点` });
+    }
+    if (sb > 0) {
+      candidates.push({ key: "sb", label: "最多盗塁", value: sb, display: `${sb}盗塁` });
+    }
+    const denomOBP = ab + bb + hbp + sf;
+    const obpVal = (typeof seasonCtx.obp === "number" && Number.isFinite(seasonCtx.obp))
+      ? seasonCtx.obp
+      : (denomOBP > 0 ? ((h + bb + hbp) / denomOBP) : null);
+    if (pa >= regPA && typeof obpVal === "number" && Number.isFinite(obpVal)) {
+      const obpDisp = obpVal.toFixed(3).replace(/^0/, "");
+      candidates.push({ key: "obp", label: "最高出塁率", value: obpVal, display: obpDisp });
+    }
+    if (pa >= regPA && ab > 0) {
+      const avgVal = h / ab;
+      const avgDisp = avgVal.toFixed(3).replace(/^0/, "");
+      candidates.push({ key: "avg", label: "最高打率", value: avgVal, display: avgDisp });
+      if (denomOBP > 0 && typeof obpVal === "number" && Number.isFinite(obpVal)) {
+        const slg = tb / ab;
+        const opsVal = obpVal + slg;
+        const opsDisp = opsVal.toFixed(3).replace(/^0/, "");
+        candidates.push({ key: "ops", label: "最高OPS", value: opsVal, display: opsDisp });
+      }
+    }
+  } else {
+    const w = s1.w || 0;
+    const so = s1.so || 0;
+    const sv = s1.sv || 0;
+    const hold = (typeof seasonCtx.hold === "number" ? seasonCtx.hold : s1.hld) || 0;
+    const ipOuts = s1.ipOuts || 0;
+    const er = s1.er || 0;
+    if (w > 0) {
+      candidates.push({ key: "w", label: "最多勝", value: w, display: `${w}勝` });
+    }
+    if (ipOuts >= regIPOuts) {
+      const eraVal = (er * 27) / ipOuts;
+      candidates.push({ key: "era", label: "最優秀防御率", value: eraVal, display: eraVal.toFixed(2), isLowerBetter: true });
+      const ip = ipOuts / 3;
+      const k9Val = (typeof seasonCtx.k9 === "number" && Number.isFinite(seasonCtx.k9))
+        ? seasonCtx.k9
+        : ((so * 9) / ip);
+      if (Number.isFinite(k9Val)) {
+        candidates.push({ key: "k9", label: "最高奪三振率", value: k9Val, display: k9Val.toFixed(2) });
+      }
+    }
+    if (so > 0) {
+      candidates.push({ key: "so", label: "最多奪三振", value: so, display: `${so}奪三振` });
+    }
+    if (sv > 0) {
+      candidates.push({ key: "sv", label: "最多セーブ", value: sv, display: `${sv}セーブ` });
+    }
+    if (hold > 0) {
+      candidates.push({ key: "hold", label: "最多ホールド", value: hold, display: `${hold}ホールド` });
+    }
+  }
+
+  const seasonWar = seasonCtx.seasonWar;
+  const hasPlayed1st = (s1.g || 0) > 0 || (s1.ipOuts || 0) > 0;
+  if (typeof seasonWar === "number" && Number.isFinite(seasonWar) && hasPlayed1st && seasonWar > 0) {
+    candidates.push({ key: "war", label: "最高単年WAR", value: seasonWar, display: seasonWar.toFixed(1) });
+  }
+
+  const sal = seasonCtx.salary;
+  if (typeof sal === "number" && Number.isFinite(sal) && sal > 0 && (hasPlayed1st || (s1.teamG || 0) > 0)) {
+    const salDisp = `${typeof formatMoney === "function" ? formatMoney(sal) : `${sal}万`}円`;
+    candidates.push({ key: "salary", label: "最高年俸", value: sal, display: salDisp });
+  }
+
+  const brokenList = [];
+  let changed = false;
+
+  candidates.forEach(c => {
+    const prev = records.singleSeason[c.key] || null;
+    const entry = {
+      value: c.value,
+      display: c.display,
+      playerName,
+      posName,
+      teamName,
+      leagueMode,
+      year,
+      age
+    };
+    if (!prev || typeof prev.value !== "number") {
+      records.singleSeason[c.key] = entry;
+      changed = true;
+    } else {
+      const isBetter = c.isLowerBetter
+        ? (c.value < prev.value - 1e-9)
+        : (c.value > prev.value + 1e-9);
+      if (isBetter) {
+        records.singleSeason[c.key] = entry;
+        changed = true;
+        brokenList.push({
+          scope: "singleSeason",
+          key: c.key,
+          label: c.label,
+          prev,
+          current: entry
+        });
+      }
+    }
+  });
+
+  if (changed) {
+    saveMyRecords(records);
+  }
+  return { brokenList, records };
+}
+
+/**
+ * 通算13部門の自己歴代レコードを判定・更新する。
+ * 既存レコードが存在し、かつ今回上回った部門を brokenList で返却する（シーズン内の重複通知は抑止）。
+ * @param {object} playerObj
+ * @param {{ includeCurrent?: boolean }} [opts]
+ * @returns {{ brokenList: Array<object>, records: object }}
+ */
+function updateCareerMyRecords(playerObj, { includeCurrent = true } = {}) {
+  const records = loadMyRecords();
+  if (!playerObj || !playerObj.name) {
+    return { brokenList: [], records };
+  }
+  if (!playerObj._notifiedCareerRecordKeys || typeof playerObj._notifiedCareerRecordKeys !== "object") {
+    playerObj._notifiedCareerRecordKeys = {};
+  }
+
+  const isP = Boolean(playerObj.isPitcher);
+  const c1 = playerObj.career1 || {};
+  const addCur = Boolean(
+    includeCurrent &&
+    !playerObj._inOffseasonWrap &&
+    !playerObj.isRetired &&
+    ["NPB", "MLB", "KBO", "CPBL"].includes(playerObj.leagueMode)
+  );
+  const cur1 = addCur ? (playerObj.current1 || {}) : {};
+
+  let warVal = 0;
+  if (typeof getCareerWARSummary === "function") {
+    const warArg = (!includeCurrent && !playerObj._inOffseasonWrap && !playerObj.isRetired)
+      ? { ...playerObj, _inOffseasonWrap: true }
+      : playerObj;
+    const sumObj = getCareerWARSummary(warArg);
+    warVal = sumObj && typeof sumObj.total === "number" ? sumObj.total : 0;
+  }
+
+  const totalSalary = playerObj.totalSalary || 0;
+  const teamName = (typeof getTeamInfo === "function" && playerObj.teamKey) ? getTeamInfo(playerObj.teamKey).name : "-";
+  const leagueMode = playerObj.leagueMode || "NPB";
+  const year = playerObj.calendarYear || 2026;
+  const age = playerObj.age || 18;
+  const playerName = playerObj.name || "不明";
+  const posName = playerObj.posName || "-";
+
+  const candidates = [];
+  if (!isP) {
+    const h = (c1.h || 0) + (cur1.h || 0);
+    const hr = (c1.hr || 0) + (cur1.hr || 0);
+    const rbi = (c1.rbi || 0) + (cur1.rbi || 0);
+    const sb = (c1.sb || 0) + (cur1.sb || 0);
+    if (h > 0) candidates.push({ key: "h", label: "通算安打", value: h, display: `${h.toLocaleString()}安打` });
+    if (hr > 0) candidates.push({ key: "hr", label: "通算本塁打", value: hr, display: `${hr.toLocaleString()}本` });
+    if (rbi > 0) candidates.push({ key: "rbi", label: "通算打点", value: rbi, display: `${rbi.toLocaleString()}打点` });
+    if (sb > 0) candidates.push({ key: "sb", label: "通算盗塁", value: sb, display: `${sb.toLocaleString()}盗塁` });
+  } else {
+    const w = (c1.w || 0) + (cur1.w || 0);
+    const sv = (c1.sv || 0) + (cur1.sv || 0);
+    const hold = (c1.hld || 0) + (cur1.hld || 0);
+    const so = (c1.so || 0) + (cur1.so || 0);
+    const ipOuts = (c1.ipOuts || 0) + (cur1.ipOuts || 0);
+    if (w > 0) candidates.push({ key: "w", label: "通算勝利", value: w, display: `${w.toLocaleString()}勝` });
+    if (sv > 0) candidates.push({ key: "sv", label: "通算セーブ", value: sv, display: `${sv.toLocaleString()}セーブ` });
+    if (hold > 0) candidates.push({ key: "hold", label: "通算ホールド", value: hold, display: `${hold.toLocaleString()}ホールド` });
+    if (so > 0) candidates.push({ key: "so", label: "通算奪三振", value: so, display: `${so.toLocaleString()}奪三振` });
+    if (ipOuts > 0) {
+      const ipVal = ipOuts / 3;
+      const ipDisp = typeof formatInnings === "function"
+        ? `${formatInnings(ipOuts)}回`
+        : `${Math.floor(ipOuts / 3)}.${ipOuts % 3}回`;
+      candidates.push({ key: "ip", label: "通算投球回", value: ipVal, display: ipDisp });
+    }
+  }
+
+  const g = (c1.g || 0) + (cur1.g || 0);
+  if (g > 0) {
+    candidates.push({ key: "g", label: "通算試合出場", value: g, display: `${g.toLocaleString()}試合` });
+  }
+  const titleCount = playerObj.totalTitles || 0;
+  if (titleCount > 0) {
+    candidates.push({ key: "titleCount", label: "通算個人タイトル獲得数", value: titleCount, display: `${titleCount.toLocaleString()}個` });
+  }
+
+  if (typeof warVal === "number" && Number.isFinite(warVal) && warVal > 0) {
+    candidates.push({ key: "war", label: "通算WAR", value: warVal, display: warVal.toFixed(1) });
+  }
+  if (typeof totalSalary === "number" && Number.isFinite(totalSalary) && totalSalary > 0 && (playerObj.proYear || 0) > 0) {
+    const salDisp = `${typeof formatMoney === "function" ? formatMoney(totalSalary) : `${totalSalary}万`}円`;
+    candidates.push({ key: "totalSalary", label: "生涯獲得年俸", value: totalSalary, display: salDisp });
+  }
+
+  const brokenList = [];
+  let changed = false;
+
+  candidates.forEach(c => {
+    const prev = records.career[c.key] || null;
+    const entry = {
+      value: c.value,
+      display: c.display,
+      playerName,
+      posName,
+      teamName,
+      leagueMode,
+      year,
+      age
+    };
+    if (!prev || typeof prev.value !== "number") {
+      records.career[c.key] = entry;
+      changed = true;
+    } else if (c.value > prev.value + 1e-9) {
+      records.career[c.key] = entry;
+      changed = true;
+      if (!playerObj._notifiedCareerRecordKeys[c.key]) {
+        playerObj._notifiedCareerRecordKeys[c.key] = true;
+        brokenList.push({
+          scope: "career",
+          key: c.key,
+          label: c.label,
+          prev,
+          current: entry
+        });
+      }
+    }
+  });
+
+  if (changed) {
+    saveMyRecords(records);
+  }
+  return { brokenList, records };
+}
+
+/**
+ * NPB通算・MLB通算成績を実在レジェンド記録目安（LEGEND_RECORD_BENCHMARKS）と照合し、
+ * 到達済みステージおよび次の目標までの残り数を返す配列を生成する。
+ * @param {object} playerObj
+ * @param {{ includeUnplayed?: boolean }} [opts]
+ * @returns {Array<object>}
+ */
+function evaluateLegendRecordProgress(playerObj, { includeUnplayed = false } = {}) {
+  if (typeof LEGEND_RECORD_BENCHMARKS === "undefined") return [];
+  const p = playerObj || {};
+  const isP = Boolean(p.isPitcher);
+  const statKeys = isP ? ["w", "sv", "so"] : ["h", "hr", "rbi", "sb"];
+
+  const totals = {
+    NPB: { h: 0, hr: 0, rbi: 0, sb: 0, w: 0, sv: 0, so: 0 },
+    MLB: { h: 0, hr: 0, rbi: 0, sb: 0, w: 0, sv: 0, so: 0 }
+  };
+  const hasLeague = {
+    NPB: p.leagueMode === "NPB",
+    MLB: p.leagueMode === "MLB"
+  };
+
+  const isMlbName = (nm) => Boolean(typeof mlbTeamsData !== "undefined" && mlbTeamsData && Object.values(mlbTeamsData).some(m => m && m.name === nm)) || nm === "MLB";
+  const isKboName = (nm) => Boolean(typeof kboTeamsData !== "undefined" && kboTeamsData && Object.values(kboTeamsData).some(k => k && k.name === nm));
+  const isCpblName = (nm) => Boolean(typeof cpblTeamsData !== "undefined" && cpblTeamsData && Object.values(cpblTeamsData).some(c => c && c.name === nm));
+
+  const hist = Array.isArray(p.history) ? p.history : [];
+  hist.forEach(h => {
+    if (!h || !h.stats1) return;
+    const tn = String(h.teamName || "");
+    if (tn.includes("尚武") || tn.includes("兵役") || tn.includes("一般現役兵")) return;
+    let lg = h.leagueMode;
+    if (!lg) {
+      if (isMlbName(tn)) lg = "MLB";
+      else if (isKboName(tn)) lg = "KBO";
+      else if (isCpblName(tn)) lg = "CPBL";
+      else lg = "NPB";
+    }
+    if (lg !== "NPB" && lg !== "MLB") return;
+    hasLeague[lg] = true;
+    const s1 = h.stats1;
+    statKeys.forEach(k => {
+      totals[lg][k] += (s1[k] || 0);
+    });
+  });
+
+  if (!p._inOffseasonWrap && !p.isRetired && (p.leagueMode === "NPB" || p.leagueMode === "MLB") && p.current1) {
+    const lg = p.leagueMode;
+    hasLeague[lg] = true;
+    statKeys.forEach(k => {
+      totals[lg][k] += (p.current1[k] || 0);
+    });
+  }
+
+  const results = [];
+  ["NPB", "MLB"].forEach(lg => {
+    if (!includeUnplayed && !hasLeague[lg]) return;
+    const bmGroup = LEGEND_RECORD_BENCHMARKS[lg];
+    if (!bmGroup) return;
+
+    statKeys.forEach(k => {
+      const bm = bmGroup[k];
+      if (!bm) return;
+      const cur = totals[lg][k] || 0;
+      const unit = bm.unit || "";
+      let stageLevel = 0;
+      let stageText = null;
+      let nextTargetType = null;
+      let nextTargetValue = null;
+      let nextTargetLabel = null;
+      let remaining = null;
+      let nextGoalText = null;
+
+      if (cur >= bm.first) {
+        stageLevel = 3;
+        stageText = cur > bm.first
+          ? `${lg}歴代1位超え（${bm.firstHolder} ${bm.first}${unit}突破！）`
+          : `${lg}歴代1位タイ（${bm.firstHolder} ${bm.first}${unit}に並ぶ！）`;
+      } else if (cur >= bm.top5) {
+        stageLevel = 2;
+        stageText = lg === "MLB" ? `MLB歴代TOP10圏内` : `NPB歴代TOP5圏内`;
+        nextTargetType = "first";
+        nextTargetValue = bm.first;
+        nextTargetLabel = `${lg}歴代1位・${bm.firstHolder}`;
+        remaining = bm.first - cur;
+        nextGoalText = `歴代1位・${bm.firstHolder}（${bm.first}${unit}）まであと${remaining}`;
+      } else if (cur >= bm.top10) {
+        stageLevel = 1;
+        if (lg === "MLB") {
+          stageText = `${bm.top10Label || `MLB ${bm.top10}${unit}クラブ`}到達`;
+          nextTargetType = "top5";
+          nextTargetValue = bm.top5;
+          nextTargetLabel = `MLB歴代TOP10`;
+          remaining = bm.top5 - cur;
+          nextGoalText = `MLB歴代TOP10（${bm.top5}${unit}）まであと${remaining}`;
+        } else {
+          stageText = `NPB歴代TOP10圏内`;
+          nextTargetType = "top5";
+          nextTargetValue = bm.top5;
+          nextTargetLabel = `NPB歴代TOP5`;
+          remaining = bm.top5 - cur;
+          nextGoalText = `NPB歴代TOP5（${bm.top5}${unit}）まであと${remaining}`;
+        }
+      } else {
+        stageLevel = 0;
+        nextTargetType = "top10";
+        nextTargetValue = bm.top10;
+        nextTargetLabel = lg === "MLB" ? (bm.top10Label || `MLB ${bm.top10}${unit}`) : `NPB歴代TOP10`;
+        remaining = bm.top10 - cur;
+        nextGoalText = `${nextTargetLabel}（${bm.top10}${unit}）まであと${remaining}`;
+      }
+
+      results.push({
+        league: lg,
+        hasPlayed: hasLeague[lg],
+        key: k,
+        label: bm.label,
+        unit,
+        current: cur,
+        benchmark: bm,
+        stageLevel,
+        stageText,
+        nextTargetType,
+        nextTargetValue,
+        nextTargetLabel,
+        remaining,
+        nextGoalText
+      });
+    });
+  });
+
+  return results;
+}
+
+/* ============================================================================
+ * 周回やりこみコレクション（球団制覇・スタート経路・ポジション別踏破）
+ * ============================================================================ */
+const REPLAY_DEX_STORAGE_KEY = "baseball_career_sim_replay_dex_v1";
+
+function createEmptyReplayDex() {
+  return {
+    version: 1,
+    teams: {},
+    paths: {},
+    positions: {},
+    updatedAt: null
+  };
+}
+
+function loadReplayDex() {
+  try {
+    const raw = localStorage.getItem(REPLAY_DEX_STORAGE_KEY);
+    if (!raw) return createEmptyReplayDex();
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return createEmptyReplayDex();
+    const rawTeams = parsed.teams && typeof parsed.teams === "object" ? parsed.teams : {};
+    const normalizedTeams = {};
+    Object.entries(rawTeams).forEach(([k, prev]) => {
+      if (!prev || typeof prev !== "object") return;
+      const isChamp = Boolean(prev.champ || prev.wonTitleOrChamp);
+      const yrs = Number(prev.yearsCount != null ? prev.yearsCount : (prev.years || 0));
+      const bPlayer = prev.bestPlayer || prev.bestPlayerName || prev.lastPlayerName || "";
+      const bYear = prev.bestYear != null ? Number(prev.bestYear) : (prev.lastYear != null ? Number(prev.lastYear) : null);
+      normalizedTeams[k] = {
+        ...prev,
+        teamKey: prev.teamKey || k,
+        played: Boolean(prev.played),
+        champ: isChamp,
+        wonTitleOrChamp: isChamp,
+        yearsCount: yrs,
+        years: yrs,
+        bestPlayer: bPlayer,
+        bestPlayerName: prev.bestPlayerName || bPlayer,
+        bestYear: bYear,
+        lastYear: prev.lastYear != null ? Number(prev.lastYear) : bYear
+      };
+    });
+    return {
+      version: 1,
+      teams: normalizedTeams,
+      paths: parsed.paths && typeof parsed.paths === "object" ? parsed.paths : {},
+      positions: parsed.positions && typeof parsed.positions === "object" ? parsed.positions : {},
+      updatedAt: parsed.updatedAt || null
+    };
+  } catch (err) {
+    console.warn("やりこみコレクション読み込みに失敗しました:", err);
+    return createEmptyReplayDex();
+  }
+}
+
+function saveReplayDex(dex) {
+  try {
+    const next = dex && typeof dex === "object" ? dex : createEmptyReplayDex();
+    next.version = 1;
+    next.updatedAt = new Date().toISOString();
+    localStorage.setItem(REPLAY_DEX_STORAGE_KEY, JSON.stringify(next));
+    return true;
+  } catch (err) {
+    console.warn("やりこみコレクション保存に失敗しました:", err);
+    return false;
+  }
+}
+
+function clearReplayDex() {
+  try {
+    localStorage.removeItem(REPLAY_DEX_STORAGE_KEY);
+  } catch (err) {
+    console.warn("やりこみコレクション削除に失敗しました:", err);
+  }
+}
+
+function resolveTeamKeyForReplayDex(teamKey, teamName, leagueMode) {
+  const rawName = String(teamName || "").trim();
+  if (rawName.includes("兵役") || rawName.includes("尚武")) return null;
+
+  const findInMap = (mapObj, mode) => {
+    if (!mapObj || typeof mapObj !== "object") return null;
+    if (teamKey && mapObj[teamKey]) {
+      const t = mapObj[teamKey];
+      return { teamKey, teamName: (t && (t.name || t.shortName)) || rawName || teamKey, leagueMode: mode };
+    }
+    if (rawName) {
+      const baseName = rawName.split("(")[0].trim();
+      for (const [k, t] of Object.entries(mapObj)) {
+        if (!t) continue;
+        if (t.name === rawName || t.name === baseName || t.shortName === baseName || (t.name && rawName.includes(t.name))) {
+          return { teamKey: k, teamName: t.name || t.shortName || k, leagueMode: mode };
+        }
+      }
+    }
+    return null;
+  };
+
+  if (leagueMode === "MLB") {
+    const res = findInMap(typeof mlbTeamsData !== "undefined" ? mlbTeamsData : null, "MLB");
+    if (res) return res;
+  } else if (leagueMode === "KBO") {
+    const res = findInMap(typeof kboTeamsData !== "undefined" ? kboTeamsData : null, "KBO");
+    if (res) return res;
+  } else if (leagueMode === "CPBL") {
+    const res = findInMap(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : null, "CPBL");
+    if (res) return res;
+  } else if (leagueMode === "NPB_FARM_EXP") {
+    const res = findInMap(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : null, "NPB_FARM_EXP");
+    if (res) return res;
+  } else if (leagueMode === "JP_INDIE") {
+    const res = findInMap(typeof indieTeamsData !== "undefined" ? indieTeamsData : null, "JP_INDIE");
+    if (res) return res;
+  }
+
+  return (
+    findInMap(typeof teamsData !== "undefined" ? teamsData : null, "NPB") ||
+    findInMap(typeof mlbTeamsData !== "undefined" ? mlbTeamsData : null, "MLB") ||
+    findInMap(typeof kboTeamsData !== "undefined" ? kboTeamsData : null, "KBO") ||
+    findInMap(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : null, "CPBL") ||
+    findInMap(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : null, "NPB_FARM_EXP") ||
+    findInMap(typeof indieTeamsData !== "undefined" ? indieTeamsData : null, "JP_INDIE") ||
+    null
+  );
+}
+
+function detectPlayerReplayPathIds(playerObj, amatObj) {
+  if (!playerObj) return [];
+  const ids = new Set();
+  const amat = amatObj || playerObj.amateur || {};
+  const bg = String(amat.backgroundHistory || playerObj.backgroundHistory || "");
+  const rank = Number(playerObj.draftRank || 0);
+  const isIkusei = Boolean(playerObj.wasDraftedIkusei);
+
+  if (isIkusei) {
+    ids.add("IKUSEI_START");
+  } else if (rank >= 1 && rank <= 3) {
+    ids.add("DRAFT_TOP");
+  } else if (rank >= 4) {
+    ids.add("DRAFT_MID_LOW");
+  }
+
+  if (bg.includes("高卒") && !bg.includes("米国高卒")) ids.add("HS_GRAD");
+  if (bg.includes("大卒") || bg.includes("米国大学")) ids.add("COLLEGE_GRAD");
+  if (bg.includes("社会人")) ids.add("CORPORATE_GRAD");
+
+  if (
+    playerObj.hadIndieExperience ||
+    playerObj.indieOriginType ||
+    bg.includes("独立") ||
+    (Array.isArray(playerObj.history) && playerObj.history.some(h => h && h.leagueMode === "JP_INDIE"))
+  ) {
+    ids.add("JP_INDIE_START");
+  }
+
+  if (
+    playerObj.wasDraftedViaFarmExp ||
+    playerObj.startedInNpbFarmExp ||
+    playerObj.leagueMode === "NPB_FARM_EXP" ||
+    (Array.isArray(playerObj.history) && playerObj.history.some(h => h && (h.leagueMode === "NPB_FARM_EXP" || h.teamKey === "OISIX" || h.teamKey === "HAYATE")))
+  ) {
+    ids.add("NPB_FARM_EXP_START");
+  }
+
+  if (bg.includes("米国高卒") || bg.includes("MLB直行") || (playerObj.mlbDraftRound || 0) > 0) {
+    ids.add("MLB_DIRECT_OR_STUDY");
+  }
+
+  if (
+    playerObj.taiwanDirectNpbOrigin ||
+    playerObj.kboDraftOrigin ||
+    bg.includes("KBO") ||
+    bg.includes("CPBL") ||
+    bg.includes("台湾") ||
+    bg.includes("韓国") ||
+    ["KBO", "CPBL"].includes(playerObj.originLeagueMode) ||
+    ["KBO", "CPBL"].includes(playerObj.leagueMode)
+  ) {
+    ids.add("ASIAN_ROUTE");
+  }
+
+  return Array.from(ids);
+}
+
+function detectPlayerReplayPositionIds(playerObj) {
+  if (!playerObj) return [];
+  const ids = new Set();
+  const isP = Boolean(playerObj.isPitcher || ["SP", "RP", "CP"].includes(playerObj.posKey));
+
+  if (isP) {
+    const mainRole = ["SP", "RP", "CP"].includes(playerObj.pitcherRole)
+      ? playerObj.pitcherRole
+      : (["SP", "RP", "CP"].includes(playerObj.posKey) ? playerObj.posKey : "SP");
+    ids.add(mainRole);
+    if (Array.isArray(playerObj.history)) {
+      playerObj.history.forEach(h => {
+        if (!h) return;
+        const r = h.pitcherRole || h.posKey;
+        if (["SP", "RP", "CP"].includes(r)) ids.add(r);
+      });
+    }
+    const c1 = playerObj.career1 || playerObj.careerStats1 || {};
+    if ((c1.sv || 0) >= 10) ids.add("CP");
+    if ((c1.hld || 0) >= 10) ids.add("RP");
+    if ((c1.gs || 0) >= 5) ids.add("SP");
+  } else {
+    const validBatPos = ["C", "1B", "2B", "3B", "SS", "OF", "DH"];
+    if (validBatPos.includes(playerObj.posKey)) ids.add(playerObj.posKey);
+    if (Array.isArray(playerObj.subPositions)) {
+      playerObj.subPositions.forEach(p => { if (validBatPos.includes(p)) ids.add(p); });
+    } else if (playerObj.subPositions && typeof playerObj.subPositions === "object") {
+      Object.keys(playerObj.subPositions).forEach(p => {
+        if (validBatPos.includes(p) && playerObj.subPositions[p]) ids.add(p);
+      });
+    }
+    if (Array.isArray(playerObj.history)) {
+      playerObj.history.forEach(h => {
+        if (h && validBatPos.includes(h.posKey)) ids.add(h.posKey);
+      });
+    }
+  }
+
+  return Array.from(ids);
+}
+
+function formatReplayTeamSeasonSummary(statsObj, isPitcher) {
+  if (!statsObj || typeof statsObj !== "object") return { text: "", score: 0 };
+  const g = Number(statsObj.g || 0);
+  if (g <= 0) return { text: "", score: 0 };
+  if (isPitcher) {
+    const w = Number(statsObj.w || 0);
+    const l = Number(statsObj.l || 0);
+    const sv = Number(statsObj.sv || 0);
+    const hld = Number(statsObj.hld || 0);
+    const ip = statsObj.ipOuts != null ? Number(statsObj.ipOuts) / 3 : Number(statsObj.ip || 0);
+    const er = Number(statsObj.er || 0);
+    const era = ip > 0 ? ((er * 9) / ip).toFixed(2) : "-";
+    const parts = [`${w}勝${l}敗`];
+    if (hld > 0) parts.push(`${hld}H`);
+    if (sv > 0) parts.push(`${sv}S`);
+    if (ip > 0) parts.push(`防${era}`);
+    const score = w * 12 + sv * 7 + hld * 4 + ip * 0.5 + g;
+    return { text: parts.join(" "), score };
+  }
+  const ab = Number(statsObj.ab || 0);
+  const h = Number(statsObj.h || 0);
+  const hr = Number(statsObj.hr || 0);
+  const rbi = Number(statsObj.rbi || 0);
+  const avg = ab > 0 ? (h / ab).toFixed(3).replace(/^0/, "") : ".---";
+  const text = `${avg} ${hr}本 ${rbi}点`;
+  const score = h + hr * 16 + rbi * 2 + g * 0.5;
+  return { text, score };
+}
+
+function isReplayOfficialSeasonPlayed(statsObj, leagueMode) {
+  if (!statsObj || typeof statsObj !== "object") return false;
+  return Number(statsObj.g || 0) > 0;
+}
+
+function isReplayPsChampByLeague(stageLabel, teamRank, leagueMode) {
+  const lbl = String(stageLabel || "");
+  if (leagueMode === "MLB") {
+    return /WS制覇|WS準優勝|AL優勝|NL優勝|LCS制覇/.test(lbl);
+  }
+  if (leagueMode === "KBO") {
+    return /韓国S制覇|KBO優勝|リーグ優勝/.test(lbl) || teamRank === 1;
+  }
+  if (leagueMode === "CPBL") {
+    return /台湾S制覇|CPBL優勝|リーグ優勝|半期優勝/.test(lbl) || teamRank === 1;
+  }
+  if (leagueMode === "JP_INDIE") {
+    return (/優勝|GCS制覇|独立L日本一/.test(lbl) && !/敗退/.test(lbl)) || teamRank === 1;
+  }
+  return (/日本一|日本S制覇|セ優勝|パ優勝|リーグ優勝/.test(lbl) && !/敗退/.test(lbl)) || teamRank === 1;
+}
+
+function updateReplayDexFromPlayer(playerObj, ctx = {}) {
+  if (!playerObj || !playerObj.name) return null;
+  const dex = loadReplayDex();
+
+  if (!playerObj._replayRunId) {
+    playerObj._replayRunId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  const runId = String(playerObj._replayRunId);
+  const isP = Boolean(playerObj.isPitcher || ["SP", "RP", "CP"].includes(playerObj.posKey));
+  const c1 = playerObj.career1 || playerObj.careerStats1 || {};
+  const cur1 = playerObj.current1 || {};
+  const curModeCheck = ctx.leagueMode || playerObj.leagueMode || "";
+  const isRealProMode = !["JP_INDIE", "NPB_FARM_EXP"].includes(curModeCheck);
+  const totalChamps =
+    (playerObj.leagueChampions || 0) +
+    (playerObj.japanChampions || 0) +
+    (playerObj.wsChampions || 0) +
+    (playerObj.kboChampions || 0) +
+    (playerObj.cpblChampions || 0) +
+    (playerObj.indieChampions || 0);
+  const hasAnyFirstTeam = (c1.g || 0) > 0 || (isRealProMode && (cur1.g || 0) > 0) || Boolean(ctx.firstTeamPlayed);
+  const hasAnyTitle = (playerObj.totalTitles || 0) > 0 || (Array.isArray(ctx.seasonTitles) && ctx.seasonTitles.length > 0);
+  const hasAnyChamp = totalChamps > 0 || Boolean(ctx.wonChamp);
+
+  // 1) 球団×年度ごとの制覇・出場マップを構築（途中移籍の前球団へ誤ってchamp付与しない）
+  const champTeamYearKeys = new Set();
+  const psPlayedTeamYearKeys = new Set();
+  const psSummaryByTeamYear = {};
+  const titleYears = new Set();
+
+  if (Array.isArray(playerObj.psHistory)) {
+    playerObj.psHistory.forEach(ps => {
+      if (!ps) return;
+      const y = Number(ps.year || 0);
+      const psMode = ps.leagueMode || "NPB";
+      const psResolved = resolveTeamKeyForReplayDex(ps.teamKey, ps.teamName, psMode);
+      if (!y || !psResolved) return;
+      const tyKey = `${y}:${psResolved.teamKey}`;
+      const psPlayed = Boolean(ps.stats && (ps.stats.g || 0) > 0);
+      if (psPlayed) {
+        psPlayedTeamYearKeys.add(tyKey);
+        psSummaryByTeamYear[tyKey] = ps.stats;
+      }
+      if (psPlayed && isReplayPsChampByLeague(ps.stageLabel, ps.teamRank, psResolved.leagueMode)) {
+        champTeamYearKeys.add(tyKey);
+      }
+    });
+  }
+  if (Array.isArray(playerObj.history)) {
+    playerObj.history.forEach(h => {
+      if (!h) return;
+      const y = Number(h.year || h.calendarYear || h.proYear || 0);
+      if (Array.isArray(h.titles) && h.titles.length > 0 && y) {
+        titleYears.add(y);
+      }
+      if (h.isMidSeasonStint) return;
+      const resolved = resolveTeamKeyForReplayDex(h.teamKey, h.teamName, h.leagueMode);
+      if (!resolved || !y) return;
+      const tyKey = `${y}:${resolved.teamKey}`;
+      const playedOfficial = resolved.leagueMode === "NPB_FARM_EXP"
+        ? Number((h.stats2 && h.stats2.g) || (h.statsFarm && h.statsFarm.g) || 0) > 0
+        : (Number((h.stats1 && h.stats1.g) || 0) > 0 || psPlayedTeamYearKeys.has(tyKey));
+      if (!playedOfficial) return;
+      const isLgRankChamp = h.teamRank === 1 && resolved.leagueMode !== "MLB";
+      if (isLgRankChamp || h.wonChamp || h.wonLeagueChamp || h.wonJapanChamp || h.wonWsChamp || h.wonMlbPennant || h.wonKboChamp || h.wonCpblChamp) {
+        champTeamYearKeys.add(tyKey);
+      }
+    });
+  }
+  if (ctx.wonChamp && ctx.year) {
+    const ctxResolved = resolveTeamKeyForReplayDex(
+      ctx.teamKey || playerObj.teamKey || playerObj.indieTeamKey,
+      ctx.teamName || playerObj.teamName || playerObj.indieTeamName,
+      ctx.leagueMode || playerObj.leagueMode
+    );
+    if (ctxResolved) {
+      champTeamYearKeys.add(`${Number(ctx.year)}:${ctxResolved.teamKey}`);
+    }
+  }
+  if (Array.isArray(ctx.seasonTitles) && ctx.seasonTitles.length > 0 && ctx.year) {
+    titleYears.add(Number(ctx.year));
+  }
+
+  // helper: 球団レコード更新（公式戦出場実績がある場合にplayed=true、既存獲得状態は常に保持）
+  const recordTeamStint = (resolved, yearNum, statsObj, isChampThisStint, isPersonalTitleThisStint, hasOfficialPlayed) => {
+    if (!resolved || !resolved.teamKey) return;
+    if (!hasOfficialPlayed) return;
+
+    const existing = dex.teams[resolved.teamKey];
+    const prev = existing ? { ...existing } : {
+      teamKey: resolved.teamKey,
+      teamName: resolved.teamName,
+      leagueMode: resolved.leagueMode,
+      played: false,
+      champ: false,
+      wonTitleOrChamp: false,
+      wonPersonalTitle: false,
+      yearsCount: 0,
+      years: 0,
+      championshipsCount: 0,
+      bestSummary: "",
+      bestScore: -1,
+      bestPlayer: playerObj.name,
+      bestPlayerName: playerObj.name,
+      bestYear: yearNum || null,
+      lastPlayerName: playerObj.name,
+      lastYear: yearNum || null,
+      _seenSeasons: {},
+      _champSeasons: {}
+    };
+    prev.teamName = resolved.teamName || prev.teamName;
+    prev.leagueMode = resolved.leagueMode || prev.leagueMode;
+    prev.played = Boolean(prev.played || hasOfficialPlayed);
+    prev.lastPlayerName = playerObj.name;
+    if (yearNum) prev.lastYear = Math.max(Number(prev.lastYear || 0), yearNum);
+
+    if (!prev._seenSeasons || typeof prev._seenSeasons !== "object") prev._seenSeasons = {};
+    if (!prev._champSeasons || typeof prev._champSeasons !== "object") prev._champSeasons = {};
+
+    const token = yearNum ? `${runId}:${yearNum}` : `${runId}:cur_${playerObj.proYear || 1}`;
+    prev._seenSeasons[token] = true;
+    const totalYrs = Object.keys(prev._seenSeasons).length;
+    prev.yearsCount = Math.max(Number(prev.yearsCount || 0), totalYrs);
+    prev.years = prev.yearsCount;
+
+    if (isChampThisStint) {
+      prev.champ = true;
+      prev.wonTitleOrChamp = true;
+      prev._champSeasons[token] = true;
+      prev.championshipsCount = Math.max(Number(prev.championshipsCount || 0), Object.keys(prev._champSeasons).length);
+    } else {
+      const keepChamp = Boolean(prev.champ || prev.wonTitleOrChamp);
+      prev.champ = keepChamp;
+      prev.wonTitleOrChamp = keepChamp;
+    }
+    if (isPersonalTitleThisStint) {
+      prev.wonPersonalTitle = true;
+    }
+
+    const sum = formatReplayTeamSeasonSummary(statsObj, isP);
+    const weightedScore = (sum.score || 0) + (isChampThisStint ? 350 : 0);
+    if ((sum.text || isChampThisStint) && weightedScore >= (prev.bestScore || -1)) {
+      prev.bestScore = weightedScore;
+      if (sum.text) prev.bestSummary = sum.text;
+      prev.bestPlayer = playerObj.name;
+      prev.bestPlayerName = playerObj.name;
+      if (yearNum) prev.bestYear = yearNum;
+    } else if (!prev.bestPlayer && !prev.bestPlayerName) {
+      prev.bestPlayer = playerObj.name;
+      prev.bestPlayerName = playerObj.name;
+      if (yearNum) prev.bestYear = yearNum;
+    }
+    dex.teams[resolved.teamKey] = prev;
+  };
+
+  // historyから過去シーズンを反映
+  if (Array.isArray(playerObj.history)) {
+    playerObj.history.forEach(h => {
+      if (!h) return;
+      const resolved = resolveTeamKeyForReplayDex(h.teamKey, h.teamName, h.leagueMode);
+      if (!resolved) return;
+      const y = Number(h.year || h.calendarYear || h.proYear || 0);
+      const tyKey = y ? `${y}:${resolved.teamKey}` : "";
+      const officialSt = resolved.leagueMode === "NPB_FARM_EXP"
+        ? ((h.stats2 && (h.stats2.g || 0) > 0) ? h.stats2 : (h.statsFarm || null))
+        : (h.stats1 || h.statsIndie || null);
+      const hasPsPlayed = Boolean(tyKey && psPlayedTeamYearKeys.has(tyKey));
+      const hasOfficialPlayed = isReplayOfficialSeasonPlayed(officialSt, resolved.leagueMode) || hasPsPlayed;
+      const stForSummary = isReplayOfficialSeasonPlayed(officialSt, resolved.leagueMode)
+        ? officialSt
+        : (tyKey && psSummaryByTeamYear[tyKey] ? psSummaryByTeamYear[tyKey] : officialSt);
+      const isChamp = Boolean(
+        hasOfficialPlayed &&
+        !h.isMidSeasonStint &&
+        ((tyKey && champTeamYearKeys.has(tyKey)) || (h.teamRank === 1 && resolved.leagueMode !== "MLB") || h.wonChamp || h.wonLeagueChamp || h.wonJapanChamp || h.wonWsChamp || h.wonMlbPennant || h.wonKboChamp || h.wonCpblChamp)
+      );
+      const isTitle = Boolean(hasOfficialPlayed && ((y && titleYears.has(y)) || (Array.isArray(h.titles) && h.titles.length > 0)));
+      recordTeamStint(resolved, y, stForSummary, isChamp, isTitle, hasOfficialPlayed);
+    });
+  }
+
+  // amateurRecordsから日本独立リーグの出場・制覇履歴を反映
+  if (Array.isArray(playerObj.amateurRecords)) {
+    playerObj.amateurRecords.forEach(rec => {
+      if (!rec || !String(rec.category || "").startsWith("日本独立L")) return;
+      const resolvedInd = resolveTeamKeyForReplayDex(null, rec.teamLabel, "JP_INDIE");
+      if (!resolvedInd) return;
+      const yrMatch = String(rec.yearLabel || "").match(/(\d{4})年/);
+      const yInd = yrMatch ? Number(yrMatch[1]) : 0;
+      const gInd = Number(rec.g || 0);
+      if (gInd <= 0) return;
+      const titlesArr = Array.isArray(rec.titles) ? rec.titles : [];
+      const isIndChamp = titlesArr.some(t => /優勝|GCS制覇|独立L日本一/.test(String(t || ""))) ||
+        Boolean(yInd && champTeamYearKeys.has(`${yInd}:${resolvedInd.teamKey}`));
+      const isIndTitle = titlesArr.length > 0;
+      const indSummaryObj = isP
+        ? { g: gInd, w: rec.w || 0, l: rec.l || 0, sv: rec.sv || 0, hld: rec.hld || 0, ipOuts: rec.ipOuts || 0, er: Math.round(((parseFloat(rec.era) || 0) * ((rec.ipOuts || 0) / 3)) / 9) }
+        : { g: gInd, ab: rec.ab || gInd, h: rec.h || 0, hr: rec.hr || 0, rbi: rec.rbi || 0 };
+      recordTeamStint(resolvedInd, yInd, indSummaryObj, isIndChamp, isIndTitle, true);
+    });
+  }
+
+  // 現在在籍球団を反映（公式戦出場実績があるときのみplayed=true）
+  const curTeamKey = ctx.teamKey || playerObj.teamKey || playerObj.indieTeamKey || null;
+  const curTeamName = ctx.teamName || playerObj.teamName || playerObj.indieTeamName || "";
+  const curMode = ctx.leagueMode || playerObj.leagueMode || "";
+  const curResolved = resolveTeamKeyForReplayDex(curTeamKey, curTeamName, curMode);
+  if (curResolved) {
+    const curYear = Number(ctx.year || playerObj.calendarYear || playerObj.proYear || 0);
+    const tyKey = curYear ? `${curYear}:${curResolved.teamKey}` : "";
+    let curOfficialStats = null;
+    if (curResolved.leagueMode === "NPB_FARM_EXP") {
+      curOfficialStats = (playerObj.current2 && (playerObj.current2.g || 0) > 0) ? playerObj.current2 : (playerObj.statsFarm || null);
+    } else if (curResolved.leagueMode === "JP_INDIE") {
+      curOfficialStats = (playerObj.current1 && (playerObj.current1.g || 0) > 0) ? playerObj.current1 : (playerObj.statsIndie || null);
+    } else {
+      curOfficialStats = (playerObj.current1 && (playerObj.current1.g || 0) > 0) ? playerObj.current1 : null;
+    }
+    const curOfficialPlayed = Boolean(
+      ctx.officialPlayed ||
+      ctx.firstTeamPlayed ||
+      isReplayOfficialSeasonPlayed(curOfficialStats, curResolved.leagueMode) ||
+      (tyKey && psPlayedTeamYearKeys.has(tyKey))
+    );
+    const curChamp = Boolean(
+      curOfficialPlayed && (
+        ctx.wonChamp ||
+        (tyKey && champTeamYearKeys.has(tyKey)) ||
+        (ctx.teamRank === 1 && curResolved.leagueMode !== "MLB")
+      )
+    );
+    const curTitle = Boolean(curOfficialPlayed && ((Array.isArray(ctx.seasonTitles) && ctx.seasonTitles.length > 0) || (curYear && titleYears.has(curYear))));
+    recordTeamStint(curResolved, curYear, curOfficialStats, curChamp, curTitle, curOfficialPlayed);
+  }
+
+  // 2) スタート経路踏破を更新
+  const pathIds = detectPlayerReplayPathIds(playerObj, ctx.amateur || (typeof amateur !== "undefined" ? amateur : null));
+  const pathDefsMap = {};
+  if (typeof REPLAY_PATH_DEFS !== "undefined") {
+    REPLAY_PATH_DEFS.forEach(d => { pathDefsMap[d.id] = d; });
+  }
+  const careerSummary = formatReplayTeamSeasonSummary((c1.g || 0) > 0 ? c1 : cur1, isP);
+  pathIds.forEach(pid => {
+    const def = pathDefsMap[pid] || { id: pid, label: pid };
+    const prev = dex.paths[pid] || {
+      pathId: pid,
+      label: def.label,
+      cleared: true,
+      firstTeamPlayed: false,
+      wonTitle: false,
+      wonChamp: false,
+      runsCount: 0,
+      bestPlayerName: playerObj.name,
+      bestScore: -1,
+      _runIds: {}
+    };
+    prev.label = def.label || prev.label;
+    prev.cleared = true;
+    if (hasAnyFirstTeam) prev.firstTeamPlayed = true;
+    if (hasAnyTitle) prev.wonTitle = true;
+    if (hasAnyChamp) prev.wonChamp = true;
+    if (!prev._runIds || typeof prev._runIds !== "object") prev._runIds = {};
+    prev._runIds[runId] = true;
+    prev.runsCount = Object.keys(prev._runIds).length;
+    if (careerSummary.score >= (prev.bestScore || -1)) {
+      prev.bestScore = careerSummary.score;
+      prev.bestPlayerName = playerObj.name;
+    }
+    dex.paths[pid] = prev;
+  });
+
+  // 3) ポジション・投手役割踏破を更新
+  const posIds = detectPlayerReplayPositionIds(playerObj);
+  const posDefsMap = {};
+  if (typeof REPLAY_POSITION_DEFS !== "undefined") {
+    REPLAY_POSITION_DEFS.forEach(d => { posDefsMap[d.id] = d; });
+  }
+  const primaryPosId = isP
+    ? (["SP", "RP", "CP"].includes(playerObj.pitcherRole) ? playerObj.pitcherRole : (["SP", "RP", "CP"].includes(playerObj.posKey) ? playerObj.posKey : "SP"))
+    : playerObj.posKey;
+
+  posIds.forEach(posId => {
+    const def = posDefsMap[posId];
+    if (!def) return;
+    const prev = dex.positions[posId] || {
+      posId,
+      label: def.label,
+      roleType: def.roleType,
+      firstTeamPlayed: false,
+      wonTitle: false,
+      wonChamp: false,
+      runsCount: 0,
+      bestPlayerName: playerObj.name,
+      bestScore: -1,
+      _runIds: {}
+    };
+    prev.label = def.label;
+    prev.roleType = def.roleType;
+    if (hasAnyFirstTeam) prev.firstTeamPlayed = true;
+    if (posId === primaryPosId && hasAnyTitle) prev.wonTitle = true;
+    if (posId === primaryPosId && hasAnyChamp) prev.wonChamp = true;
+    if (!prev._runIds || typeof prev._runIds !== "object") prev._runIds = {};
+    prev._runIds[runId] = true;
+    prev.runsCount = Object.keys(prev._runIds).length;
+    if (posId === primaryPosId && careerSummary.score >= (prev.bestScore || -1)) {
+      prev.bestScore = careerSummary.score;
+      prev.bestPlayerName = playerObj.name;
+    }
+    dex.positions[posId] = prev;
+  });
+
+  saveReplayDex(dex);
+  return dex;
+}
+
+function getReplayDexSummaryStats(dexInput) {
+  const dex = dexInput || loadReplayDex();
+  const groups = typeof getReplayTeamGroups === "function" ? getReplayTeamGroups() : [];
+  const byLeague = {};
+  let totalTeams = 0;
+  let playedTeamsCount = 0;
+  let champTeamsCount = 0;
+
+  groups.forEach(g => {
+    let gPlayed = 0;
+    let gChamp = 0;
+    const gTotal = g.teams.length;
+    g.teams.forEach(t => {
+      const rec = dex.teams && dex.teams[t.teamKey];
+      if (rec && rec.played) {
+        gPlayed++;
+        if (rec.champ || rec.wonTitleOrChamp) gChamp++;
+      }
+    });
+    byLeague[g.id] = { id: g.id, label: g.label, total: gTotal, played: gPlayed, champ: gChamp };
+    totalTeams += gTotal;
+    playedTeamsCount += gPlayed;
+    champTeamsCount += gChamp;
+  });
+
+  const pathDefs = typeof REPLAY_PATH_DEFS !== "undefined" ? REPLAY_PATH_DEFS : [];
+  let clearedPathsCount = 0;
+  let champPathsCount = 0;
+  pathDefs.forEach(d => {
+    const rec = dex.paths && dex.paths[d.id];
+    if (rec && rec.cleared) {
+      clearedPathsCount++;
+      if (rec.wonChamp) champPathsCount++;
+    }
+  });
+
+  const posDefs = typeof REPLAY_POSITION_DEFS !== "undefined" ? REPLAY_POSITION_DEFS : [];
+  let playedPositionsCount = 0;
+  let titlePositionsCount = 0;
+  let champPositionsCount = 0;
+  posDefs.forEach(d => {
+    const rec = dex.positions && dex.positions[d.id];
+    if (rec && rec.firstTeamPlayed) playedPositionsCount++;
+    if (rec && rec.wonTitle) titlePositionsCount++;
+    if (rec && rec.wonChamp) champPositionsCount++;
+  });
+
+  return {
+    totalTeams,
+    playedTeamsCount,
+    champTeamsCount,
+    byLeague,
+    totalPaths: pathDefs.length,
+    clearedPathsCount,
+    champPathsCount,
+    totalPositions: posDefs.length,
+    playedPositionsCount,
+    titlePositionsCount,
+    champPositionsCount
+  };
+}
+
+/* ============================================================================
+ * NPB12球団 制覇コレクション（周回引き継ぎ永続管理）
+ * ============================================================================ */
+const NPB12_MASTERY_STORAGE_KEY = "baseball_career_sim_npb12_mastery_v1";
+
+function createEmptyNpb12TeamRecord(teamKey) {
+  return {
+    teamKey,
+    played: false,
+    champ: false,
+    leagueChampCount: 0,
+    japanSeriesChampCount: 0,
+    years: 0,
+    bestPlayer: "",
+    bestYear: null,
+    bestNote: "",
+    _seenSeasons: {},
+    _leagueChampSeasons: {},
+    _japanChampSeasons: {},
+    _bestScore: -1
+  };
+}
+
+function createEmptyNpb12Mastery() {
+  const masterList = typeof NPB12_TEAMS_MASTER !== "undefined" ? NPB12_TEAMS_MASTER : [];
+  const teams = {};
+  masterList.forEach(item => {
+    teams[item.teamKey] = createEmptyNpb12TeamRecord(item.teamKey);
+  });
+  return {
+    version: 1,
+    teams,
+    updatedAt: null
+  };
+}
+
+function loadNpb12Mastery() {
+  const base = createEmptyNpb12Mastery();
+  try {
+    const raw = localStorage.getItem(NPB12_MASTERY_STORAGE_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return base;
+    const srcTeams = parsed.teams && typeof parsed.teams === "object" ? parsed.teams : {};
+    Object.keys(base.teams).forEach(k => {
+      if (srcTeams[k] && typeof srcTeams[k] === "object") {
+        const prev = srcTeams[k];
+        base.teams[k] = {
+          ...createEmptyNpb12TeamRecord(k),
+          ...prev,
+          teamKey: k,
+          played: Boolean(prev.played),
+          champ: Boolean(prev.champ),
+          leagueChampCount: Number(prev.leagueChampCount || 0),
+          japanSeriesChampCount: Number(prev.japanSeriesChampCount || 0),
+          years: Number(prev.years || 0),
+          bestPlayer: String(prev.bestPlayer || ""),
+          bestYear: prev.bestYear != null ? Number(prev.bestYear) : null,
+          bestNote: String(prev.bestNote || ""),
+          _seenSeasons: prev._seenSeasons && typeof prev._seenSeasons === "object" ? prev._seenSeasons : {},
+          _leagueChampSeasons: prev._leagueChampSeasons && typeof prev._leagueChampSeasons === "object" ? prev._leagueChampSeasons : {},
+          _japanChampSeasons: prev._japanChampSeasons && typeof prev._japanChampSeasons === "object" ? prev._japanChampSeasons : {},
+          _bestScore: typeof prev._bestScore === "number" ? prev._bestScore : -1
+        };
+      }
+    });
+    base.updatedAt = parsed.updatedAt || null;
+    return base;
+  } catch (err) {
+    console.warn("NPB12球団制覇データの読み込みに失敗しました:", err);
+    return base;
+  }
+}
+
+function saveNpb12Mastery(data) {
+  try {
+    const next = data && typeof data === "object" ? data : createEmptyNpb12Mastery();
+    next.version = 1;
+    next.updatedAt = new Date().toISOString();
+    localStorage.setItem(NPB12_MASTERY_STORAGE_KEY, JSON.stringify(next));
+    return true;
+  } catch (err) {
+    console.warn("NPB12球団制覇データの保存に失敗しました:", err);
+    return false;
+  }
+}
+
+function clearNpb12Mastery() {
+  try {
+    localStorage.removeItem(NPB12_MASTERY_STORAGE_KEY);
+  } catch (err) {
+    console.warn("NPB12球団制覇データの削除に失敗しました:", err);
+  }
+}
+
+function resolveNpb12TeamKey(teamKey, teamName, leagueMode) {
+  if (leagueMode && leagueMode !== "NPB") return null;
+  const rawName = String(teamName || "").trim();
+  if (
+    rawName.includes("兵役") ||
+    rawName.includes("尚武") ||
+    rawName.includes("NPB2軍") ||
+    rawName.includes("オイシックス") ||
+    rawName.includes("ハヤテ") ||
+    rawName.includes("独立")
+  ) {
+    return null;
+  }
+  const masterList = typeof NPB12_TEAMS_MASTER !== "undefined" ? NPB12_TEAMS_MASTER : [];
+  if (teamKey && masterList.some(t => t.teamKey === teamKey)) {
+    return teamKey;
+  }
+  if (rawName) {
+    const baseName = rawName.split("(")[0].trim();
+    const matched = masterList.find(t =>
+      t.name === rawName ||
+      t.name === baseName ||
+      t.shortName === rawName ||
+      t.shortName === baseName ||
+      rawName.includes(t.shortName) ||
+      rawName.includes(t.name)
+    );
+    if (matched) return matched.teamKey;
+  }
+  return null;
+}
+
+function updateNpb12MasteryFromPlayer(playerObj, ctx = {}) {
+  if (!playerObj || !playerObj.name) return null;
+  const data = loadNpb12Mastery();
+
+  if (!playerObj._replayRunId) {
+    playerObj._replayRunId = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+  const runId = String(playerObj._replayRunId);
+  const isP = Boolean(playerObj.isPitcher || ["SP", "RP", "CP"].includes(playerObj.posKey));
+
+  // NPBポストシーズン履歴から日本一／リーグ優勝年を特定
+  const japanChampYears = new Set();
+  const leagueChampYears = new Set();
+  if (Array.isArray(playerObj.psHistory)) {
+    playerObj.psHistory.forEach(ps => {
+      if (!ps || (ps.leagueMode && ps.leagueMode !== "NPB")) return;
+      const y = Number(ps.year || 0);
+      if (!y) return;
+      const lbl = String(ps.stageLabel || "");
+      if ((lbl.includes("日本一") || lbl.includes("日本S制覇")) && !lbl.includes("敗退")) {
+        japanChampYears.add(y);
+      }
+      if (ps.teamRank === 1 || /リーグ優勝|セ優勝|パ優勝/.test(lbl)) {
+        leagueChampYears.add(y);
+      }
+    });
+  }
+  if (Array.isArray(playerObj.history)) {
+    playerObj.history.forEach(h => {
+      if (!h || (h.leagueMode && h.leagueMode !== "NPB")) return;
+      const y = Number(h.year || h.calendarYear || h.proYear || 0);
+      if (!y) return;
+      if (h.teamRank === 1 || h.wonLeagueChamp) leagueChampYears.add(y);
+      if (h.wonJapanChamp) {
+        japanChampYears.add(y);
+      }
+    });
+  }
+  if (ctx.year && (!ctx.leagueMode || ctx.leagueMode === "NPB")) {
+    const cy = Number(ctx.year);
+    if (ctx.teamRank === 1 || ctx.wonLeagueChamp) leagueChampYears.add(cy);
+    if (ctx.wonJapanChamp) {
+      japanChampYears.add(cy);
+    }
+  }
+
+  let updated = false;
+  const applyTeamSeason = (tKey, yearNum, stats1Obj, isLeagueChamp, isJapanChamp, hasPlayedGameOrActive) => {
+    if (!tKey || !data.teams[tKey]) return;
+    if (!hasPlayedGameOrActive) return;
+
+    const rec = data.teams[tKey];
+    rec.played = true;
+    updated = true;
+
+    const token = yearNum ? `${runId}:${yearNum}` : `${runId}:y_${playerObj.proYear || 1}`;
+    if (!rec._seenSeasons || typeof rec._seenSeasons !== "object") rec._seenSeasons = {};
+    rec._seenSeasons[token] = true;
+    rec.years = Object.keys(rec._seenSeasons).length;
+
+    if (isLeagueChamp || isJapanChamp) {
+      rec.champ = true;
+    }
+    if (isLeagueChamp) {
+      if (!rec._leagueChampSeasons || typeof rec._leagueChampSeasons !== "object") rec._leagueChampSeasons = {};
+      rec._leagueChampSeasons[token] = true;
+      rec.leagueChampCount = Object.keys(rec._leagueChampSeasons).length;
+    }
+    if (isJapanChamp) {
+      if (!rec._japanChampSeasons || typeof rec._japanChampSeasons !== "object") rec._japanChampSeasons = {};
+      rec._japanChampSeasons[token] = true;
+      rec.japanSeriesChampCount = Object.keys(rec._japanChampSeasons).length;
+    }
+
+    const g1 = stats1Obj ? Number(stats1Obj.g || 0) : 0;
+    const sum = formatReplayTeamSeasonSummary(stats1Obj, isP);
+    const rankWeight = sum.score + (isJapanChamp ? 400 : 0) + (isLeagueChamp ? 180 : 0) + (g1 > 0 ? 25 : 0);
+
+    if (rankWeight > (rec._bestScore || -1) || !rec.bestPlayer) {
+      rec._bestScore = rankWeight;
+      rec.bestPlayer = String(playerObj.name);
+      if (yearNum) rec.bestYear = Number(yearNum);
+      const badgeParts = [];
+      if (isJapanChamp) badgeParts.push("日本一");
+      else if (isLeagueChamp) badgeParts.push("リーグ優勝");
+      if (sum.text) badgeParts.push(sum.text);
+      else if (g1 > 0) badgeParts.push(`1軍${g1}試合`);
+      else badgeParts.push("在籍");
+      rec.bestNote = badgeParts.join("・");
+    }
+  };
+
+  // 1) 過去履歴 (player.history) から NPB12球団を反映
+  if (Array.isArray(playerObj.history)) {
+    playerObj.history.forEach(h => {
+      if (!h) return;
+      const mode = h.leagueMode || "NPB";
+      const tKey = resolveNpb12TeamKey(h.teamKey, h.teamName, mode);
+      if (!tKey) return;
+      const y = Number(h.year || h.calendarYear || h.proYear || 0);
+      const st1 = h.stats1 || null;
+      const isLgC = Boolean((y && leagueChampYears.has(y)) || h.teamRank === 1 || h.wonLeagueChamp);
+      const isJpC = Boolean((y && japanChampYears.has(y)) || h.wonJapanChamp);
+      applyTeamSeason(tKey, y, st1, isLgC, isJpC, true);
+    });
+  }
+
+  // 2) 現在在籍・コンテキストから NPB12球団を反映
+  const curMode = ctx.leagueMode || playerObj.leagueMode || "";
+  if (curMode === "NPB") {
+    const curKey = resolveNpb12TeamKey(ctx.teamKey || playerObj.teamKey, ctx.teamName || playerObj.teamName, "NPB");
+    if (curKey) {
+      const cy = Number(ctx.year || playerObj.calendarYear || 0);
+      const curSt1 = (playerObj.current1 && (playerObj.current1.g || 0) > 0) ? playerObj.current1 : null;
+      const isCurLg = Boolean(ctx.wonLeagueChamp || ctx.teamRank === 1 || (cy && leagueChampYears.has(cy)));
+      const isCurJp = Boolean(ctx.wonJapanChamp || (cy && japanChampYears.has(cy)));
+      const activePro = (playerObj.proYear || 0) > 0 || Boolean(curSt1) || Boolean(ctx.isSeasonWrap);
+      applyTeamSeason(curKey, cy, curSt1, isCurLg, isCurJp, activePro);
+    }
+  }
+
+  if (updated) {
+    saveNpb12Mastery(data);
+  }
+  return data;
+}
+
+function getNpb12MasterySummary(dataInput) {
+  const data = dataInput || loadNpb12Mastery();
+  const masterList = typeof NPB12_TEAMS_MASTER !== "undefined" ? NPB12_TEAMS_MASTER : [];
+  let playedCount = 0;
+  let champCount = 0;
+  let centralPlayed = 0;
+  let centralChamp = 0;
+  let pacificPlayed = 0;
+  let pacificChamp = 0;
+
+  const items = masterList.map(meta => {
+    const rec = (data.teams && data.teams[meta.teamKey]) || createEmptyNpb12TeamRecord(meta.teamKey);
+    if (rec.played) {
+      playedCount++;
+      if (meta.league === "C") centralPlayed++;
+      else pacificPlayed++;
+    }
+    if (rec.champ) {
+      champCount++;
+      if (meta.league === "C") centralChamp++;
+      else pacificChamp++;
+    }
+    return { ...meta, ...rec };
+  });
+
+  return {
+    total: masterList.length || 12,
+    playedCount,
+    champCount,
+    centralPlayed,
+    centralChamp,
+    pacificPlayed,
+    pacificChamp,
+    items,
+    updatedAt: data.updatedAt || null
+  };
 }

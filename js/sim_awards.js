@@ -281,6 +281,16 @@ function evaluateTitles() {
       player.fanSupport = Math.min(100, player.fanSupport + bonus);
       player.managerTrust = Math.min(100, player.managerTrust + bonus);
     }
+    if (typeof updateReplayDexFromPlayer === "function") {
+      updateReplayDexFromPlayer(player, {
+        year: player.calendarYear,
+        leagueMode: player.leagueMode || "NPB",
+        teamKey: player.teamKey,
+        teamName: player.teamName,
+        firstTeamPlayed: Boolean(player.current1 && (player.current1.g || 0) > 0),
+        seasonTitles: titles
+      });
+    }
     return titles;
   }
 
@@ -321,16 +331,23 @@ function evaluateTitles() {
   const runB9Bonus = Math.min(0.065, (player.current1.sb || 0) * 0.0018);
   const defB9Bonus = isMainlyDH ? 0 : Math.max(0, Math.min(0.055, (player.current1.uzr || 0) * 0.0055));
 
+  const lgOpsBase = (typeof WAR_LEAGUE_CONSTANTS !== "undefined" && WAR_LEAGUE_CONSTANTS[player.leagueMode]?.lgOPS)
+    ? WAR_LEAGUE_CONSTANTS[player.leagueMode].lgOPS
+    : 0.665;
+  const b9EnvShift = (lgOpsBase - 0.665) * 0.75 + (env - 1) * 0.40;
+  const basePosThresh = { "C": 0.690, "SS": 0.720, "2B": 0.760, "3B": 0.790, "1B": 0.810, "OF": 0.790, "DH": 0.820 };
+
   if (isMainlyDH) {
+    const dhThresh = basePosThresh.DH + b9EnvShift;
     const dhScore = myOPS + runB9Bonus * 0.6;
-    const dhProb = Math.max(0.35, Math.min(0.95, 0.62 + Math.min(0.23, Math.max(0, dhScore - 0.850) * 1.4) + fanAdj));
-    if (isRegPA && dhScore >= 0.850 && Math.random() < dhProb) {
+    const dhProb = Math.max(0.35, Math.min(0.95, 0.62 + Math.min(0.23, Math.max(0, dhScore - dhThresh) * 1.4) + fanAdj));
+    if (isRegPA && dhScore >= dhThresh && Math.random() < dhProb) {
       titles.push({ name: isMLB ? "SS(DH)" : (isKBO ? "GG(DH/KBO)" : (isCPBL ? "最佳十人(DH)" : "B9(DH)")), class: "t-awd" });
     }
   } else {
     const isCatcherPos = player.posKey === "C";
     const eligibleB9GG = isRegPA || (isCatcherPos && pa >= Math.round(regPA * 0.74));
-    const thresh = { "C": 0.720, "SS": 0.750, "2B": 0.800, "3B": 0.830, "1B": 0.850, "OF": 0.830 }[player.posKey];
+    const thresh = (basePosThresh[player.posKey] ?? basePosThresh.OF) + b9EnvShift;
     const b9Score = myOPS + runB9Bonus + defB9Bonus;
     const b9Prob = Math.max(0.35, Math.min(0.95, 0.62 + Math.min(0.23, Math.max(0, b9Score - thresh) * 1.4) + fanAdj));
     if (eligibleB9GG && b9Score >= thresh && Math.random() < b9Prob) {
@@ -433,6 +450,16 @@ function evaluateTitles() {
     
     player.fanSupport = Math.min(100, player.fanSupport + bonus);
     player.managerTrust = Math.min(100, player.managerTrust + bonus);
+  }
+  if (typeof updateReplayDexFromPlayer === "function") {
+    updateReplayDexFromPlayer(player, {
+      year: player.calendarYear,
+      leagueMode: player.leagueMode || "NPB",
+      teamKey: player.teamKey,
+      teamName: player.teamName,
+      firstTeamPlayed: Boolean(player.current1 && (player.current1.g || 0) > 0),
+      seasonTitles: titles
+    });
   }
 
   return titles;
@@ -928,6 +955,12 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
 
   if (!player.careerPS) player.careerPS = createStatObject(player.isPitcher);
   if (!Array.isArray(player.psHistory)) player.psHistory = [];
+  const replayChampsBefore =
+    (player.leagueChampions || 0) +
+    (player.japanChampions || 0) +
+    (player.wsChampions || 0) +
+    (player.kboChampions || 0) +
+    (player.cpblChampions || 0);
 
   const psYearStats = createStatObject(player.isPitcher);
   const psAwards = [];
@@ -1202,6 +1235,9 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
   }
 
   if (isKBO) {
+    if (isFirstTeamContrib) {
+      player.kboPostseasonPlayed = true;
+    }
     const facedKboOpps = [];
     let alive = true;
     if (rank === 1) {
@@ -1306,6 +1342,9 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
         mvpFanBoost: 12
       }, psYearStats, psAwards);
 
+      if (isFirstTeamContrib) {
+        player.kboSeriesPlayed = true;
+      }
       if (ksRes.seriesWon) {
         if (isFirstTeamContrib) {
           player.kboChampions = (player.kboChampions || 0) + 1;
@@ -1344,6 +1383,9 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
     } else {
       alive = false;
       log += `<span style="color: #718096;">📊【CPBLチーム成績】 ${teamPlayedName}は前後期ともに優勝を逃し（年間${rank}位）、プレーオフ進出ならず。</span><br>`;
+    }
+    if (alive && isFirstTeamContrib) {
+      player.cpblPostseasonPlayed = true;
     }
 
     if (rank >= 2 && alive) {
@@ -1392,6 +1434,9 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
         mvpFanBoost: 12
       }, psYearStats, psAwards);
 
+      if (isFirstTeamContrib) {
+        player.cpblSeriesPlayed = true;
+      }
       if (tsRes.seriesWon) {
         if (isFirstTeamContrib) {
           player.cpblChampions = (player.cpblChampions || 0) + 1;
@@ -1422,6 +1467,45 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
       stageLabel: stageDisplayLabel,
       stats: { ...psYearStats },
       titles: [...psAwards]
+    });
+  }
+  if (typeof updateReplayDexFromPlayer === "function") {
+    const replayChampsAfter =
+      (player.leagueChampions || 0) +
+      (player.japanChampions || 0) +
+      (player.wsChampions || 0) +
+      (player.kboChampions || 0) +
+      (player.cpblChampions || 0);
+    const modeNow = player.leagueMode || "NPB";
+    const lblNow = String(finalStageLabel || "");
+    const psWonChamp = Boolean(isFirstTeamContrib && (
+      replayChampsAfter > replayChampsBefore ||
+      (modeNow === "MLB"
+        ? /WS制覇|WS準優勝|AL優勝|NL優勝|LCS制覇/.test(lblNow)
+        : (modeNow === "KBO"
+          ? (/韓国S制覇/.test(lblNow) || rank === 1)
+          : (modeNow === "CPBL"
+            ? (/台湾S制覇/.test(lblNow) || rank === 1)
+            : ((/日本一/.test(lblNow) && !/敗退/.test(lblNow)) || rank === 1))))
+    ));
+    if (psWonChamp && Array.isArray(player.history)) {
+      const targetHist = [...player.history].reverse().find(h =>
+        h && !h.isMidSeasonStint && Number(h.year) === Number(yearPlayed) && h.teamName === teamPlayedName
+      );
+      if (targetHist) {
+        targetHist.wonChamp = true;
+      }
+    }
+    updateReplayDexFromPlayer(player, {
+      year: yearPlayed,
+      leagueMode: modeNow,
+      teamKey: player.teamKey,
+      teamName: teamPlayedName,
+      teamRank: rank,
+      wonChamp: psWonChamp,
+      firstTeamPlayed: Boolean(isFirstTeamContrib),
+      officialPlayed: Boolean(isFirstTeamContrib),
+      seasonTitles: psAwards
     });
   }
   updateUI();
@@ -2350,7 +2434,37 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
  * @param {Array} seasonTitles シーズン獲得タイトル配列
  */
 function checkMilestones(seasonStats = null, seasonTitles = []) {
-  if (!player.milestones) player.milestones = [];
+  if (!Array.isArray(player.milestones)) player.milestones = [];
+  if (Array.isArray(player.rareMilestones)) {
+    player.rareMilestones.forEach(id => {
+      if (id && !player.milestones.includes(id)) player.milestones.push(id);
+    });
+  }
+  const bgHistCheck = (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory) ? amateur.backgroundHistory : "";
+  if (!player.hadIndieExperience && (
+    player.leagueMode === "JP_INDIE" ||
+    Boolean(player.indieOriginType) ||
+    bgHistCheck.includes("独立") ||
+    (Array.isArray(player.history) && player.history.some(h => h.leagueMode === "JP_INDIE"))
+  )) {
+    player.hadIndieExperience = true;
+  }
+  if (!player.hadIkuseiExperience && (
+    Boolean(player.wasDraftedIkusei) ||
+    player.draftRank === "IKUSEI" ||
+    (player.totalIkuseiYears || 0) > 0 ||
+    Boolean(player.isIkusei)
+  )) {
+    player.hadIkuseiExperience = true;
+  }
+
+  if (typeof buildAsianCareerMilestoneContext === "function") {
+    const asianCtx = buildAsianCareerMilestoneContext(player, seasonStats, seasonTitles);
+    if (asianCtx.byLeague.NPB.played1stTeam) player.hasPlayedNPB = true;
+    if (asianCtx.byLeague.KBO.played1stTeam) player.hasPlayedKBO = true;
+    if (asianCtx.byLeague.CPBL.played1stTeam) player.hasPlayedCPBL = true;
+  }
+
   const isP = Boolean(player.isPitcher);
   const combined = {
     g:   (player.career1?.g || 0)   + (player.current1?.g || 0),
@@ -2367,7 +2481,9 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
     ipOuts: (player.career1?.ipOuts || 0) + (player.current1?.ipOuts || 0),
     sho: (player.career1?.sho || 0) + (player.current1?.sho || 0),
     noHitters:    (player.career1?.noHitters || 0)    + (player.current1?.noHitters || 0),
-    perfectGames: (player.career1?.perfectGames || 0) + (player.current1?.perfectGames || 0)
+    perfectGames: (player.career1?.perfectGames || 0) + (player.current1?.perfectGames || 0),
+    totalSalary:  player.totalSalary || 0,
+    totalTitles:  player.totalTitles || 0
   };
 
   const newlyUnlocked = [];
@@ -2380,6 +2496,22 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
     }
   });
 
+  const newlyUnlockedRare = [];
+  if (typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS)) {
+    RARE_MILESTONE_DEFS.forEach(def => {
+      if (def.role === "batter" && isP) return;
+      if (def.role === "pitcher" && !isP) return;
+      if (!player.milestones.includes(def.id) && def.check(combined, player, seasonStats, seasonTitles)) {
+        player.milestones.push(def.id);
+        newlyUnlockedRare.push(def);
+      }
+    });
+  }
+
+  if (player.milestones.length > 0 && typeof unlockMilestonesInDex === "function") {
+    unlockMilestonesInDex(player.milestones, player);
+  }
+
   if (newlyUnlocked.length > 0) {
     let logHtml = `<div style="background: #fffaf0; color: #744210; padding: 10px; border-radius: 6px; margin: 8px 0; border-left: 4px solid #d69e2e;">`;
     newlyUnlocked.forEach(m => {
@@ -2388,15 +2520,64 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
     logHtml += `</div>`;
     const gameLogEl = document.getElementById("gameLog");
     if (gameLogEl) gameLogEl.innerHTML = logHtml + gameLogEl.innerHTML;
-    const hasMeikyukai = newlyUnlocked.some(m => /2000本安打|200勝|250セーブ|名球会/.test(`${m.name || ""} ${m.desc || ""}`));
+    const hasMeikyukai = newlyUnlocked.some(m => /2000本?安打|200勝|250セーブ|名球会/.test(`${m.name || ""} ${m.desc || ""}`));
     if (hasMeikyukai && typeof triggerCelebrationEffect === "function") {
       triggerCelebrationEffect("👑 名球会達成！", "gold");
     }
-    const bigMilestones = newlyUnlocked.filter(m => /1000本安打|1500本安打|2000本安打|2500本安打|3000本安打|200本塁打|300本塁打|400本塁打|500本塁打|100勝|150勝|200勝|250勝|300勝|150セーブ|200セーブ|250セーブ|300セーブ|2000奪三振|3000奪三振|名球会|トリプルスリー/.test(`${m.name || ""} ${m.desc || ""}`));
+    const bigMilestones = newlyUnlocked.filter(m => /1000本?安打|1500本?安打|2000本?安打|2500本?安打|3000本?安打|200本塁打|300本塁打|400本塁打|500本塁打|600本塁打|100勝|150勝|200勝|250勝|300勝|150セーブ|200セーブ|250セーブ|300セーブ|2000奪三振|2500奪三振|3000奪三振|4000奪三振|名球会|トリプルスリー/.test(`${m.name || ""} ${m.desc || ""}`));
     if (bigMilestones.length > 0 && Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
       const mText = bigMilestones.map(m => `${m.icon} ${m.name}：${m.desc}`).join("\n");
       queuePlaySeasonAlert("🎖️ 【歴史的大記録達成！】", `シーズン中に歴史的な大記録・マイルストーンを達成しました！\n\n${mText}`, "歴史に名を刻む！");
     }
   }
+
+  if (newlyUnlockedRare.length > 0) {
+    let rareLogHtml = `<div style="background: linear-gradient(135deg, #2e1065 0%, #7c2d12 100%); color: #fef3c7; padding: 11px 13px; border-radius: 8px; margin: 8px 0; border-left: 4px solid #f59e0b; box-shadow: 0 2px 8px rgba(180,83,9,0.25);">`;
+    newlyUnlockedRare.forEach(m => {
+      const tierBadge = m.tier === "mythic" ? "MYTHIC" : "RARE";
+      rareLogHtml += `<div><b>🌟 レア称号獲得！[${tierBadge}] ${m.icon} ${m.name}</b> — ${m.desc}</div>`;
+      if (typeof recordCareerHighlight === "function") {
+        recordCareerHighlight(`🌟 レア称号『${m.name}』を獲得！（${m.desc}）`);
+      }
+    });
+    rareLogHtml += `</div>`;
+    const gameLogEl = document.getElementById("gameLog");
+    if (gameLogEl) gameLogEl.innerHTML = rareLogHtml + gameLogEl.innerHTML;
+    if (typeof showRareMilestoneToast === "function") {
+      showRareMilestoneToast(newlyUnlockedRare);
+    }
+    if (typeof triggerCelebrationEffect === "function") {
+      const topRare = newlyUnlockedRare[0];
+      triggerCelebrationEffect(`🌟 レア称号獲得！ ${topRare.icon} ${topRare.name}`, "gold");
+    }
+    if (Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
+      const rText = newlyUnlockedRare.map(m => `${m.icon} ${m.name} [${m.tier === "mythic" ? "MYTHIC" : "RARE"}]：${m.desc}`).join("\n");
+      queuePlaySeasonAlert("🌟 【レア称号獲得！】", `極めて希少なレア称号を達成しました！\n\n${rText}`, "偉業を称える！");
+    }
+  }
+
+  if (
+    !player._inOffseasonWrap &&
+    !player.isRetired &&
+    ["NPB", "MLB", "KBO", "CPBL"].includes(player.leagueMode) &&
+    typeof updateCareerMyRecords === "function"
+  ) {
+    const recRes = updateCareerMyRecords(player, { includeCurrent: true });
+    if (recRes && Array.isArray(recRes.brokenList) && recRes.brokenList.length > 0) {
+      const summaryTxt = recRes.brokenList
+        .map(b => `${b.label} ${b.current.display}（旧:${b.prev.display}）`)
+        .join(" / ");
+      if (typeof pushGameToast === "function") {
+        pushGameToast("🏆 自己歴代レコード更新！", summaryTxt);
+      }
+      const recLogHtml = `<div style="background: #fffbeb; color: #78350f; padding: 10px; border-radius: 6px; margin: 8px 0; border: 1px solid #f59e0b; border-left: 4px solid #d97706;">` +
+        recRes.brokenList.map(b => `<div><b>🏆【自己歴代レコード更新】${b.label}：${b.current.display}</b>（旧記録: ${b.prev.display} / ${b.prev.playerName}）</div>`).join("") +
+        `</div>`;
+      const gameLogEl = document.getElementById("gameLog");
+      if (gameLogEl) gameLogEl.innerHTML = recLogHtml + gameLogEl.innerHTML;
+    }
+  }
+
+  return { newlyUnlocked, newlyUnlockedRare };
 }
 
