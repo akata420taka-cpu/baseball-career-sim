@@ -39,6 +39,37 @@ function toggleProHeaderDetails() {
   syncProHeaderDetailsState();
 }
 
+const HIDE_MILESTONES_STORAGE_KEY = "baseball_career_sim_hide_milestones_v1";
+let isMilestonesHidden = false;
+try {
+  isMilestonesHidden = localStorage.getItem(HIDE_MILESTONES_STORAGE_KEY) === "1";
+} catch (_) {}
+
+function syncMilestoneBarToggleState() {
+  const listEl = document.getElementById("milestoneBadgeList");
+  const toggleBtn = document.getElementById("milestoneToggleBtn");
+  const hasBadges = Boolean(listEl && listEl.children.length > 0);
+  if (listEl) {
+    listEl.style.display = (!isMilestonesHidden && hasBadges) ? "flex" : "none";
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", isMilestonesHidden ? "false" : "true");
+    toggleBtn.innerText = isMilestonesHidden ? "▼ 称号を表示" : "▲ 称号を折りたたむ";
+  }
+}
+
+function toggleMilestoneBar() {
+  isMilestonesHidden = !isMilestonesHidden;
+  try {
+    localStorage.setItem(HIDE_MILESTONES_STORAGE_KEY, isMilestonesHidden ? "1" : "0");
+  } catch (_) {}
+  if (typeof player !== "undefined" && player && player.name) {
+    renderMilestoneBar();
+  } else {
+    syncMilestoneBarToggleState();
+  }
+}
+
 function toggleFastForwardMode() {
   isFastForwardMode = !isFastForwardMode;
   try {
@@ -159,17 +190,17 @@ function detectEventPhaseInfo(evData) {
   if (/現役引退|引退勧告|引退決断|セカンドキャリア|競技生活|キャリアの決断/.test(title)) {
     return { key: "retire", label: "引退・重大決断", icon: "💐", tone: explicitTone || "warning" };
   }
-  if (/FA権|FA宣言|FA交渉|FA市場|FAオファー|フリーエージェント|クオリファイング|QO|マイナーFA|残留交渉/.test(combined)) {
+  if (/FA権|FA宣言|FA交渉|FA市場|FAオファー|フリーエージェント|クオリファイング|QO|マイナーFA|残留交渉|FA移籍/.test(combined)) {
     return { key: "fa", label: "FA交渉", icon: "✍️", tone: explicitTone || "special" };
   }
-  if (/トレード|現役ドラフト|ポスティング|移籍オファー|移籍先|他球団.*獲得|MLB挑戦|海外移籍|入団オファー|戦力外.*オファー/.test(combined)) {
+  if (/トレード|現役ドラフト|ポスティング|移籍オファー|移籍先|他球団.*獲得|MLB挑戦|海外移籍|入団オファー|戦力外.*オファー|統合オファーボード/.test(combined)) {
     return { key: "transfer", label: "トレード・移籍", icon: "🔁", tone: explicitTone || "special" };
   }
   if (/契約更改|年俸調停|年俸査定|契約更新|複数年契約|オプトアウト|契約交渉|年俸提示|保留/.test(combined)) {
     return { key: "contract", label: "契約更改", icon: "💴", tone: explicitTone || "special" };
   }
   if (/戦力外|自由契約|ノンテンダー|DFA|ウェーバー|トライアウト|育成再契約|オフシーズン|秋季キャンプ|自主トレ|契約満了/.test(combined)) {
-    return { key: "offseason", label: "オフシーズン・戦力外", icon: "🍂", tone: explicitTone || "warning" };
+    return { key: "offseason", label: "オフ・戦力外", icon: "🍂", tone: explicitTone || "warning" };
   }
   if (/ドラフト|支配下.*昇格|支配下登録|入団交渉|進路/.test(title)) {
     return { key: "draft", label: "ドラフト・入団", icon: "🧢", tone: explicitTone || "special" };
@@ -178,7 +209,7 @@ function detectEventPhaseInfo(evData) {
     return { key: "petition", label: "起用・直訴", icon: "🗣️", tone: explicitTone || "neutral" };
   }
   if (/結果（失敗）|長期離脱|手術|ケガ|負傷|アクシデント/.test(title)) {
-    return { key: "event_warn", label: "アクシデント・医療", icon: "🩹", tone: explicitTone || "warning" };
+    return { key: "event_warn", label: "医療・アクシデント", icon: "🩹", tone: explicitTone || "warning" };
   }
   if (/結果（成功）|覚醒|開眼|チャレンジ達成/.test(title)) {
     return { key: "event_good", label: "成果・トピック", icon: "✨", tone: explicitTone || "positive" };
@@ -189,88 +220,366 @@ function detectEventPhaseInfo(evData) {
   return { key: "event", label: "育成・日常イベント", icon: "⚾", tone: explicitTone || "neutral" };
 }
 
-function buildEventSummarySpecItems(evData, phaseInfo, currentFunds, hasPaidChoice) {
+function normalizeOfferLeagueCode(rawLeague, tInfo, fallbackText = "") {
+  const src = String(rawLeague || "").trim();
+  if (src === "C" || src === "P" || src === "セ" || src === "パ" || /NPB|セ・リーグ|パ・リーグ/i.test(src)) return "NPB";
+  if (src === "AL" || src === "NL" || /MLB|メジャー|マイナー|3A|2A|1A/i.test(src)) return "MLB";
+  if (/KBO/i.test(src)) return "KBO";
+  if (/CPBL/i.test(src)) return "CPBL";
+  if (/NPB_FARM_EXP|オイシックス|ハヤテ|2軍参入/i.test(src)) return "NPB2軍";
+  if (/JP_INDIE|独立/i.test(src)) return "独立L";
+  if (tInfo && tInfo.league) {
+    if (tInfo.league === "C" || tInfo.league === "P") return "NPB";
+    if (tInfo.league === "AL" || tInfo.league === "NL") return "MLB";
+    if (tInfo.league === "E" || tInfo.league === "W") return "NPB2軍";
+  }
+  const fb = String(fallbackText || "");
+  if (/\bMLB\b|メジャー|3A|マイナー|🇺🇸/i.test(fb)) return "MLB";
+  if (/\bKBO\b|🇰🇷/i.test(fb)) return "KBO";
+  if (/\bCPBL\b|🇹🇼/i.test(fb)) return "CPBL";
+  if (/独立L|独立リーグ/.test(fb)) return "独立L";
+  if (/オイシックス|ハヤテ|2軍参入/.test(fb)) return "NPB2軍";
+  if (/\bNPB\b|セ・リーグ|パ・リーグ|支配下|育成枠|🇯🇵/.test(fb)) return "NPB";
+  return "";
+}
+
+function lookupTeamMetaForOffer(teamKey, teamName, rawLabel) {
+  const dicts = [
+    { league: "NPB", map: typeof teamsData !== "undefined" ? teamsData : null },
+    { league: "MLB", map: typeof mlbTeamsData !== "undefined" ? mlbTeamsData : null },
+    { league: "KBO", map: typeof kboTeamsData !== "undefined" ? kboTeamsData : null },
+    { league: "CPBL", map: typeof cpblTeamsData !== "undefined" ? cpblTeamsData : null },
+    { league: "独立L", map: typeof indieTeamsData !== "undefined" ? indieTeamsData : null },
+    { league: "NPB2軍", map: typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : null }
+  ];
+
+  if (teamKey && typeof getTeamInfo === "function") {
+    const tInfo = getTeamInfo(teamKey);
+    if (tInfo && tInfo.name && tInfo.name !== "不明") {
+      let foundLg = "";
+      for (let i = 0; i < dicts.length; i++) {
+        if (dicts[i].map && dicts[i].map[teamKey]) {
+          foundLg = dicts[i].league;
+          break;
+        }
+      }
+      return { teamKey, name: tInfo.name, bg: tInfo.bg || "", league: foundLg || normalizeOfferLeagueCode("", tInfo, rawLabel) };
+    }
+  }
+
+  const probe = `${String(teamName || "")} ${String(rawLabel || "")}`.trim();
+  if (probe) {
+    for (let i = 0; i < dicts.length; i++) {
+      const d = dicts[i];
+      if (!d.map) continue;
+      const entries = Object.entries(d.map);
+      for (let j = 0; j < entries.length; j++) {
+        const [k, info] = entries[j];
+        if (!info || !info.name) continue;
+        if ((teamName && (info.name === teamName || teamName.includes(info.name))) ||
+            (info.short && teamName && teamName.includes(info.short)) ||
+            String(rawLabel || "").includes(info.name)) {
+          return { teamKey: k, name: info.name, bg: info.bg || "", league: d.league };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function getLeagueDefaultAccentColor(lgCode) {
+  if (lgCode === "NPB") return "#15803d";
+  if (lgCode === "MLB") return "#1e3a8a";
+  if (lgCode === "KBO") return "#0f766e";
+  if (lgCode === "CPBL") return "#b45309";
+  if (lgCode === "独立L") return "#4f46e5";
+  if (lgCode === "NPB2軍") return "#0284c7";
+  return "#475569";
+}
+
+function getPlayerCurrentTeamTrailSafe(p) {
+  if (!p) return [];
+  if (typeof collectPlayerTeamTrail === "function") {
+    try {
+      return collectPlayerTeamTrail(p) || [];
+    } catch (e) { /* fallback below */ }
+  }
+  const seen = new Set();
+  const list = [];
+  const pushTeam = (tn) => {
+    const clean = String(tn || "").split("(")[0].trim();
+    if (!clean || clean === "不明" || /兵役|尚武/.test(clean) || seen.has(clean)) return;
+    seen.add(clean);
+    list.push(clean);
+  };
+  if (Array.isArray(p.history)) p.history.forEach(h => h && pushTeam(h.teamName));
+  if (p.teamName) pushTeam(p.teamName);
+  return list;
+}
+
+function collectPlayerContextBadges(opts = {}) {
+  const res = [];
+  const p = typeof player !== "undefined" && player && typeof player === "object" ? player : null;
+  if (!p || !p.name) return res;
+
+  const {
+    targetLeague = "",
+    targetTeamKey = "",
+    targetTeamName = "",
+    targetSalary = 0,
+    isStayChoice = false,
+    isTransferChoice = false,
+    isOffseasonPhase = false
+  } = opts;
+
+  // 1. 球団制覇（NPB12球団制覇）判定
+  if (targetLeague === "NPB" && typeof loadNpb12Mastery === "function" && typeof resolveNpb12TeamKey === "function") {
+    try {
+      const mData = loadNpb12Mastery();
+      const n12Key = resolveNpb12TeamKey(targetTeamKey, targetTeamName, "NPB");
+      if (n12Key && mData && mData.teams && mData.teams[n12Key]) {
+        const rec = mData.teams[n12Key];
+        if (!rec.played) {
+          res.push({ text: "🆕 12球団未所属", cls: "badge-mastery" });
+        } else if (!rec.champ) {
+          res.push({ text: "👑 12球団未優勝", cls: "badge-mastery" });
+        }
+      }
+    } catch (e) { /* safe ignore */ }
+  }
+
+  // 2. 縛り称号との関わり判定
+  const trail = getPlayerCurrentTeamTrailSafe(p);
+  const trailLen = trail.length;
+  const curTeamObj = typeof getTeamInfo === "function" && p.teamKey ? getTeamInfo(p.teamKey) : null;
+  const curTeamBase = String((curTeamObj && curTeamObj.name) || p.teamName || "").split("(")[0].trim();
+  const targetBase = String(targetTeamName || "").split("(")[0].trim();
+  const isDifferentTeam = Boolean(targetBase && curTeamBase && targetBase !== curTeamBase);
+  const isSingleTeamAlive = trailLen <= 1 && (p.proYear || 0) >= 2 && !p.hasChangedTeam;
+
+  if (isSingleTeamAlive && isStayChoice) {
+    res.push({ text: "🏟️ 一生一球団継続", cls: "badge-challenge" });
+  } else if (isSingleTeamAlive && isTransferChoice && isDifferentTeam) {
+    res.push({ text: "⚠️ 単一球団途切れ", cls: "badge-warning" });
+  } else if (isTransferChoice && isDifferentTeam && trailLen >= 2 && trailLen < 6 && targetBase && !trail.includes(targetBase)) {
+    res.push({ text: `🧳 旅人(${trailLen + 1}/6球団)`, cls: "badge-challenge" });
+  }
+
+  if (targetLeague === "MLB" && !p.hasPlayedMLB && p.leagueMode !== "MLB") {
+    if (p.draftType === "育成" || p.wasIkusei) {
+      res.push({ text: "🏛️ 育成→MLB挑戦", cls: "badge-challenge" });
+    } else {
+      res.push({ text: "🌍 4大L未踏(MLB)", cls: "badge-challenge" });
+    }
+  } else if (targetLeague === "KBO" && !p.hasPlayedKBO && p.leagueMode !== "KBO") {
+    res.push({ text: "🌍 4大L未踏(KBO)", cls: "badge-challenge" });
+  } else if (targetLeague === "CPBL" && !p.hasPlayedCPBL && p.leagueMode !== "CPBL") {
+    res.push({ text: "🌍 4大L未踏(CPBL)", cls: "badge-challenge" });
+  } else if (targetLeague === "NPB" && !p.hasPlayedNPB && p.leagueMode !== "NPB") {
+    res.push({ text: "🌍 4大L未踏(NPB)", cls: "badge-challenge" });
+  }
+
+  if ((p.age || 0) >= 28 && (isOffseasonPhase || p.wasReleased) && targetSalary >= 10000) {
+    res.push({ text: "🔥 1億下剋上圏", cls: "badge-challenge" });
+  }
+
+  return res;
+}
+
+function buildEventSummarySpecData(evData, phaseInfo, currentFunds, hasPaidChoice, parsedChoices = []) {
   const ev = evData && typeof evData === "object" ? evData : {};
+  const htmlStr = String(ev.html ?? "");
+  if (/draft-contract-grid|season-summary-card/i.test(htmlStr) || phaseInfo.key === "info") {
+    return null;
+  }
+
   if (Array.isArray(ev.summaryItems) && ev.summaryItems.length > 0) {
-    return ev.summaryItems
+    const details = ev.summaryItems
       .filter(it => it && it.label)
       .map(it => ({
         label: String(it.label),
         value: it.value !== undefined && it.value !== null && it.value !== "" ? String(it.value) : "—",
         tone: it.tone || ""
       }));
+    return details.length > 0 ? { kpis: [], details, tags: [] } : null;
   }
 
-  const htmlStr = String(ev.html ?? "");
-  if (/draft-contract-grid|season-summary-card|<table/i.test(htmlStr)) {
-    return [];
-  }
-
-  const items = [];
   const p = typeof player !== "undefined" && player && typeof player === "object" ? player : null;
   const textStr = String(ev.text ?? "");
-  const isMarketPhase = ["contract", "fa", "transfer", "offseason"].includes(phaseInfo.key);
+  const titleStr = String(ev.title ?? "");
+  const isMarketPhase = ["contract", "fa", "transfer", "offseason", "draft"].includes(phaseInfo.key);
+  const kpis = [];
+  const details = [];
+  const tags = [];
 
+  // 1. KPI（年俸・契約年数・総額・増減）抽出：オファー比較 > 本文交渉テキスト
+  const offerSpecs = Array.isArray(parsedChoices) ? parsedChoices.filter(pc => pc && pc.isOfferCard) : [];
+  if (offerSpecs.length > 0) {
+    const salNums = offerSpecs.map(o => o.salaryNum).filter(n => typeof n === "number" && n > 0);
+    const yrNums = offerSpecs.map(o => o.yearsNum).filter(n => typeof n === "number" && n > 0);
+    const totNums = offerSpecs.map(o => o.totalNum).filter(n => typeof n === "number" && n > 0);
+    const maxSal = salNums.length > 0 ? Math.max(...salNums) : 0;
+    const minSal = salNums.length > 0 ? Math.min(...salNums) : 0;
+    const maxTot = totNums.length > 0 ? Math.max(...totNums) : 0;
+    const minYr = yrNums.length > 0 ? Math.min(...yrNums) : 0;
+    const maxYr = yrNums.length > 0 ? Math.max(...yrNums) : 0;
+
+    if (maxSal > 0) {
+      kpis.push({
+        label: offerSpecs.length >= 2 ? "最高提示年俸" : "提示年俸",
+        value: safeFormatEventMoney(maxSal) || "—",
+        tone: "primary",
+        subHint: offerSpecs.length >= 2 && minSal !== maxSal ? `最低 ${safeFormatEventMoney(minSal)}` : ""
+      });
+    } else {
+      const firstSal = offerSpecs.find(o => o.salaryText)?.salaryText;
+      kpis.push({ label: "提示年俸", value: firstSal || "条件提示", tone: "primary" });
+    }
+
+    if (maxYr > 0) {
+      const yrText = minYr === maxYr
+        ? (maxYr === 1 ? "単年(1年)" : `${maxYr}年`)
+        : `${minYr}〜${maxYr}年`;
+      kpis.push({ label: "契約年数", value: yrText, tone: "" });
+    } else {
+      const firstYr = offerSpecs.find(o => o.yearsText)?.yearsText;
+      kpis.push({ label: "契約年数", value: firstYr || "—", tone: "" });
+    }
+
+    if (maxTot > 0) {
+      kpis.push({
+        label: offerSpecs.length >= 2 ? "最高契約総額" : "契約総額",
+        value: safeFormatEventMoney(maxTot) || "—",
+        tone: "special"
+      });
+    } else if (p && typeof p.salary === "number" && Number.isFinite(p.salary)) {
+      kpis.push({ label: "今季年俸", value: safeFormatEventMoney(p.salary) || "—", tone: "" });
+    }
+  } else if (isMarketPhase) {
+    const propSalaryMatch = textStr.match(/(?:提示年俸|年俸提示|来季年俸|査定年俸|提示)\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
+    const diffMatch = textStr.match(/([▲▼+\-±]\s*[0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万)円?(?:\s*[（(][+\-±]?[0-9.]+%[）)])?)/);
+    const yrMatch = `${titleStr} ${textStr}`.match(/(\d+)\s*年契約/);
+    const totMatch = textStr.match(/(?:契約)?総額\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
+
+    if (propSalaryMatch && propSalaryMatch[1]) {
+      kpis.push({ label: "提示年俸", value: propSalaryMatch[1], tone: "primary" });
+    } else if (p && typeof p.salary === "number" && Number.isFinite(p.salary) && p.salary > 0) {
+      kpis.push({ label: "今季年俸", value: safeFormatEventMoney(p.salary), tone: "" });
+    }
+
+    if (yrMatch && yrMatch[1]) {
+      kpis.push({ label: "契約年数", value: `${yrMatch[1]}年`, tone: "" });
+    } else if (p && typeof p.contractYearsLeft === "number" && p.contractYearsLeft > 0) {
+      kpis.push({ label: "契約年数", value: p.isMultiYearContract ? `残${p.contractYearsLeft}年` : "単年", tone: "" });
+    } else if (phaseInfo.key === "contract") {
+      kpis.push({ label: "契約年数", value: "単年更改", tone: "" });
+    }
+
+    if (totMatch && totMatch[1]) {
+      kpis.push({ label: "契約総額", value: totMatch[1], tone: "special" });
+    } else if (diffMatch && diffMatch[1]) {
+      const dTxt = diffMatch[1].replace(/円/g, "").trim();
+      const isUp = /^[▲+]/.test(dTxt);
+      const isDown = /^[▼\-]/.test(dTxt);
+      kpis.push({ label: "年俸増減", value: dTxt, tone: isUp ? "up" : (isDown ? "down" : "") });
+    } else if (/現状維持/.test(textStr)) {
+      kpis.push({ label: "年俸増減", value: "現状維持", tone: "" });
+    }
+  }
+
+  // 2. 所属・役割・条件の2列グリッド明細
   if (isMarketPhase && p && p.name) {
+    const elig = typeof getPlayerEligibility === "function"
+      ? getPlayerEligibility(p, typeof amateur !== "undefined" ? amateur : {})
+      : null;
     const tInfo = typeof getTeamInfo === "function" && p.teamKey ? getTeamInfo(p.teamKey) : null;
-    const lgLabel = p.leagueMode ? String(p.leagueMode) : "";
-    const teamLabel = tInfo && tInfo.name ? tInfo.name : "";
+    const lgLabel = (elig && elig.currentLeague) || (p.leagueMode ? String(p.leagueMode) : "");
+    const teamLabel = tInfo && tInfo.name && tInfo.name !== "不明" ? tInfo.name : "";
+    const slotLabel = elig && elig.slotLabel ? elig.slotLabel : (p.isIkusei ? "育成枠" : "支配下");
     if (lgLabel || teamLabel) {
-      items.push({
-        label: "現在の所属",
-        value: [lgLabel, teamLabel].filter(Boolean).join(" / ")
+      details.push({
+        label: "現在の所属／枠",
+        value: `${[lgLabel, teamLabel].filter(Boolean).join("・")}（${slotLabel}）`
       });
     }
-    if (typeof p.salary === "number" && Number.isFinite(p.salary)) {
-      items.push({
-        label: "今季年俸",
-        value: safeFormatEventMoney(p.salary) || "—"
-      });
-    }
-    const yearsLeft = typeof p.contractYearsLeft === "number" && Number.isFinite(p.contractYearsLeft) ? p.contractYearsLeft : 0;
-    if (yearsLeft > 0) {
-      items.push({
-        label: "契約状況",
-        value: p.isMultiYearContract ? `複数年（残${yearsLeft}年）` : `残${yearsLeft}年`
+
+    if (offerSpecs.length >= 2) {
+      const roles = [...new Set(offerSpecs.map(o => o.roleText).filter(Boolean))];
+      details.push({
+        label: "オファー・期待役割",
+        value: `${offerSpecs.length}件提示${roles.length > 0 ? `（${roles.slice(0, 2).join("・")}等）` : ""}`
       });
     } else if (p.posName) {
-      items.push({
+      details.push({
         label: "登録ポジション",
-        value: String(p.posName)
+        value: `${String(p.posName)}${p.age ? `（${p.age}歳）` : ""}`
       });
     }
-  }
 
-  const propSalaryMatch = textStr.match(/(?:提示年俸|年俸提示|来季年俸|査定年俸)\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
-  if (propSalaryMatch && propSalaryMatch[1]) {
-    items.push({
-      label: "提示年俸",
-      value: propSalaryMatch[1],
-      tone: "special"
-    });
-  }
+    if (p.salary > 0 && kpis.every(k => k.label !== "今季年俸")) {
+      details.push({ label: "現行年俸", value: safeFormatEventMoney(p.salary) || "—" });
+    }
 
-  const diffMatch = textStr.match(/([▲▼+\-±]\s*[0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万)円?(?:\s*[（(][+\-±]?[0-9.]+%[）)])?)/);
-  if (isMarketPhase && diffMatch && diffMatch[1]) {
-    const dTxt = diffMatch[1].replace(/円/g, "").trim();
-    const isUp = /^[▲+]/.test(dTxt);
-    const isDown = /^[▼\-]/.test(dTxt);
-    items.push({
-      label: "増減目安",
-      value: dTxt,
-      tone: isUp ? "positive" : (isDown ? "warning" : "")
-    });
+    const condParts = [];
+    if (p.hasDomesticFA) condParts.push("国内FA取得済");
+    if (p.mlbIsVeteranFA) condParts.push("MLB FA資格");
+    if (p.isMultiYearContract && (p.contractYearsLeft || 0) > 0) condParts.push(`複数年残${p.contractYearsLeft}年`);
+    if (p.pendingIncentiveBonus) condParts.push("出来高条項中");
+    const evalM = textStr.match(/査定[:：]\s*([^\n]+)/);
+    if (evalM && evalM[1]) {
+      condParts.push(evalM[1].trim().slice(0, 22));
+    }
+    if (condParts.length > 0) {
+      details.push({ label: "契約・資格条件", value: condParts.slice(0, 2).join(" / "), tone: "special" });
+    }
   }
 
   if (hasPaidChoice && Number.isFinite(currentFunds)) {
-    items.push({
+    details.push({
       label: "現在の所持金",
       value: safeFormatEventMoney(currentFunds) || "0万",
       tone: "special"
     });
   }
 
-  return items.length >= 2 || (hasPaidChoice && items.length >= 1) ? items : [];
+  // 3. 球団制覇・縛り称号リンクタグ（過度に増やさず最大3個）
+  if (isMarketPhase && p && p.name) {
+    if (typeof loadNpb12Mastery === "function" && (p.leagueMode === "NPB" || offerSpecs.some(o => o.leagueCode === "NPB"))) {
+      try {
+        const mSum = typeof getNpb12MasterySummary === "function" ? getNpb12MasterySummary() : null;
+        if (mSum && mSum.total) {
+          tags.push({ text: `🏆 NPB制覇 ${mSum.playedCount}/${mSum.total}球団（V:${mSum.champCount}）`, cls: "is-mastery" });
+        }
+      } catch (e) { /* safe ignore */ }
+    }
+    const hasUnplayedOffer = offerSpecs.some(o => o.badges && o.badges.some(b => /12球団未所属|12球団未優勝/.test(b.text)));
+    if (hasUnplayedOffer) {
+      tags.push({ text: "🆕 未制覇NPB球団オファーあり", cls: "is-mastery" });
+    }
+    const trail = getPlayerCurrentTeamTrailSafe(p);
+    if (trail.length <= 1 && (p.proYear || 0) >= 2 && !p.hasChangedTeam) {
+      tags.push({ text: "🏟️ 一生フランチャイズ維持中", cls: "is-challenge" });
+    } else if (trail.length >= 2 && trail.length < 6) {
+      tags.push({ text: `🧳 球団遍歴 ${trail.length}/6球団`, cls: "is-challenge" });
+    }
+    if (p.agentPolicy === "MONEY") {
+      tags.push({ text: "💰 MONEY代理人方針", cls: "is-challenge" });
+    }
+  }
+
+  const hasContent = kpis.length > 0 || details.length >= 2 || (hasPaidChoice && details.length >= 1) || tags.length > 0;
+  if (!hasContent) return null;
+  if (kpis.length === 0 && details.length < 2 && !hasPaidChoice) return null;
+  return { kpis: kpis.slice(0, 3), details: details.slice(0, 4), tags: tags.slice(0, 3) };
+}
+
+function buildEventSummarySpecItems(evData, phaseInfo, currentFunds, hasPaidChoice) {
+  const data = buildEventSummarySpecData(evData, phaseInfo, currentFunds, hasPaidChoice, []);
+  if (!data) return [];
+  const merged = [];
+  data.kpis.forEach(k => merged.push({ label: k.label, value: k.value, tone: k.tone === "up" ? "positive" : (k.tone === "down" ? "warning" : (k.tone === "primary" || k.tone === "special" ? "special" : "")) }));
+  data.details.forEach(d => merged.push(d));
+  return merged;
 }
 
 function splitChoiceTopLevelSegments(str) {
@@ -313,7 +622,6 @@ function splitChoiceTopLevelSegments(str) {
 function extractTrailingChoiceParen(text) {
   const s = String(text || "").trim();
   if (!s.endsWith("）") && !s.endsWith(")")) return null;
-  const closeCh = s[s.length - 1];
   let depth = 0;
   let openIdx = -1;
   for (let i = s.length - 1; i >= 0; i--) {
@@ -331,9 +639,22 @@ function extractTrailingChoiceParen(text) {
   const main = s.slice(0, openIdx).trim();
   const inner = s.slice(openIdx + 1, -1).trim();
   if (!main || !inner) return null;
-  // 括弧前の文字が助詞等のごく短い接頭辞のみなら分割しない
   if (main.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\s]/gu, "").length < 2) return null;
   return { main, inner };
+}
+
+function parseJapanMoneyTokenToMan(token) {
+  const s = String(token || "").replace(/,/g, "").replace(/円/g, "").trim();
+  if (!s) return NaN;
+  const okuM = s.match(/^([0-9]+(?:\.[0-9]+)?)\s*億(?:\s*([0-9]+(?:\.[0-9]+)?)\s*万)?$/);
+  if (okuM) {
+    return Math.round(parseFloat(okuM[1]) * 10000 + (okuM[2] ? parseFloat(okuM[2]) : 0));
+  }
+  const manM = s.match(/^([0-9]+(?:\.[0-9]+)?)\s*万$/);
+  if (manM) {
+    return Math.round(parseFloat(manM[1]));
+  }
+  return NaN;
 }
 
 function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
@@ -347,18 +668,27 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
   const isExplicitDisabled = Boolean(c.disabled);
   const isDisabled = isInsufficient || isExplicitDisabled;
 
+  // 構造化オファーデータ（mlbOffer / offer / prebuiltOffer / value直接）を安全にアンラップ
+  const rawVal = c.value && typeof c.value === "object" ? c.value : null;
+  const nestedVal = rawVal
+    ? (rawVal.mlbOffer || rawVal.offer || rawVal.prebuiltOffer || rawVal)
+    : null;
+  const offerObj = nestedVal && typeof nestedVal === "object" ? nestedVal : {};
+  const wrapperType = String((rawVal && rawVal.type) || offerObj.type || "");
+  const isUnifiedGroupSummary = Boolean(rawVal && typeof rawVal.__unifiedGroupIdx === "number");
+  const isBackAction = c.value === "__BACK_TO_UNIFIED_BOARD__" || /^⬅️|^←|統合オファーボードに戻る/.test(rawLabel);
+
   const lines = rawLabel.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const firstLine = lines[0] || "";
   const extraLines = lines.slice(1);
 
   let title = c.title ? String(c.title).trim() : firstLine;
-  let headTag = c.league || c.leagueMode || "";
+  let headTag = c.league || c.leagueMode || offerObj.targetMode || offerObj.leagueMode || "";
   const noteParts = [];
   if (c.subtitle || c.desc || c.note) {
     noteParts.push(String(c.subtitle || c.desc || c.note).trim());
   }
 
-  // 1行目に括弧外の「｜」「 / 」で条件が続く場合、見出しと条件セグメントを分離
   const conditionTokens = [];
   if (!c.title && firstLine) {
     const segs = splitChoiceTopLevelSegments(firstLine);
@@ -372,7 +702,6 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     conditionTokens.push(...segs);
   });
 
-  // 見出し末尾の補足括弧を条件・補足側へ分離（短いポジション記号等は見出しに残す）
   if (!c.title) {
     const paren = extractTrailingChoiceParen(title);
     if (paren) {
@@ -393,21 +722,47 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
   }
   if (!title) title = rawLabel || "選択する";
 
-  // リーグ・球団タグ検出
-  const combinedText = `${rawLabel} ${c.league || ""} ${c.team || ""} ${c.role || ""}`;
-  if (!headTag) {
-    const lgM = combinedText.match(/\b(MLB|NPB|KBO|CPBL)\b|(セ・リーグ|パ・リーグ|独立リーグ|独立L)/);
-    if (lgM) headTag = lgM[1] || lgM[2];
-  }
+  // 球団情報の解決
+  const rawTeamKey = c.teamKey || offerObj.teamKey || (rawVal && rawVal.teamKey) || "";
+  const rawTeamName = c.teamName || offerObj.teamName || (rawVal && rawVal.teamName) || "";
+  const teamLookup = lookupTeamMetaForOffer(rawTeamKey, rawTeamName, rawLabel);
+  const resolvedTeamKey = rawTeamKey || (teamLookup ? teamLookup.teamKey : "");
+  const resolvedTeamName = rawTeamName || (teamLookup ? teamLookup.name : "");
+  const leagueCode = normalizeOfferLeagueCode(
+    headTag || offerObj.targetMode || offerObj.leagueMode || offerObj.leagueLabel || (teamLookup && teamLookup.league) || "",
+    resolvedTeamKey && typeof getTeamInfo === "function" ? getTeamInfo(resolvedTeamKey) : null,
+    rawLabel
+  );
+  const teamColor = c.teamBg || offerObj.teamBg || (teamLookup && teamLookup.bg) || getLeagueDefaultAccentColor(leagueCode);
 
-  // 構造化プロパティ優先 + テキスト抽出フォールバック
-  let salaryText = safeFormatEventMoney(c.salary ?? c.annualSalary ?? c.offerSalary);
-  let yearsText = (typeof c.years === "number" && Number.isFinite(c.years))
-    ? (c.years === 1 ? "単年（1年）" : `${c.years}年`)
-    : (typeof c.years === "string" ? c.years.trim() : "");
-  let totalText = safeFormatEventMoney(c.total ?? c.totalValue ?? c.totalSalary);
+  if (!headTag && leagueCode) headTag = leagueCode;
+
+  // 数値スペックの抽出（構造化優先 → テキストフォールバック）
+  let salaryNum = NaN;
+  const rawSalaryProp = c.salary ?? c.annualSalary ?? c.offerSalary ?? offerObj.annualSalary ?? offerObj.salary ?? offerObj.majorSalary;
+  if (typeof rawSalaryProp === "number" && Number.isFinite(rawSalaryProp) && rawSalaryProp > 0) {
+    salaryNum = rawSalaryProp;
+  }
+  let salaryText = safeFormatEventMoney(rawSalaryProp);
+
+  let yearsNum = NaN;
+  const rawYearsProp = c.years ?? offerObj.years;
+  if (typeof rawYearsProp === "number" && Number.isFinite(rawYearsProp) && rawYearsProp > 0) {
+    yearsNum = rawYearsProp;
+  }
+  let yearsText = Number.isFinite(yearsNum)
+    ? (yearsNum === 1 ? "単年(1年)" : `${yearsNum}年`)
+    : (typeof rawYearsProp === "string" ? rawYearsProp.trim() : "");
+
+  let totalNum = NaN;
+  const rawTotalProp = c.total ?? c.totalValue ?? c.totalSalary ?? offerObj.totalValue ?? offerObj.totalSalary;
+  if (typeof rawTotalProp === "number" && Number.isFinite(rawTotalProp) && rawTotalProp > 0) {
+    totalNum = rawTotalProp;
+  }
+  let totalText = safeFormatEventMoney(rawTotalProp);
   let diffText = c.diff !== undefined && c.diff !== null ? String(c.diff).trim() : "";
-  let roleText = c.role || c.roleLabel || c.expectedRole ? String(c.role || c.roleLabel || c.expectedRole).trim() : "";
+  let roleText = c.role || c.roleLabel || c.expectedRole || offerObj.promisedRole || offerObj.startStatus || "";
+  roleText = roleText ? String(roleText).trim() : "";
 
   const isContractLikePhase = ["contract", "fa", "transfer", "offseason", "draft"].includes(phaseInfo.key);
   const leftoverNotes = [];
@@ -416,10 +771,18 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     let remaining = tok;
 
     if (!salaryText) {
-      const sM = remaining.match(/(?:提示)?年俸\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
+      const sM = remaining.match(/(?:提示|最高)?(?:年俸|年額)\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
       if (sM && sM[1]) {
         salaryText = sM[1];
+        if (isNaN(salaryNum)) salaryNum = parseJapanMoneyTokenToMan(sM[1]);
         remaining = remaining.replace(sM[0], "").trim();
+      } else {
+        const mOnly = remaining.match(/^([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?$/);
+        if (mOnly && mOnly[1] && isContractLikePhase) {
+          salaryText = mOnly[1];
+          if (isNaN(salaryNum)) salaryNum = parseJapanMoneyTokenToMan(mOnly[1]);
+          remaining = "";
+        }
       }
     }
     if (!yearsText) {
@@ -430,10 +793,12 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
       const yM = yExplicitM || yPlainM;
       const yNum = yM ? Number(yM[1] || yM[2] || yM[3]) : NaN;
       if (Number.isFinite(yNum) && yNum >= 1 && yNum <= 20) {
-        yearsText = yNum === 1 ? "単年（1年）" : `${yNum}年`;
+        yearsNum = yNum;
+        yearsText = yNum === 1 ? "単年(1年)" : `${yNum}年`;
         remaining = remaining.replace(yM[0], "").trim();
       } else if (/単年(?:契約)?/.test(remaining)) {
-        yearsText = "単年（1年）";
+        yearsNum = 1;
+        yearsText = "単年(1年)";
         remaining = remaining.replace(/単年(?:契約)?/, "").trim();
       }
     }
@@ -441,6 +806,7 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
       const tM = remaining.match(/(?:契約)?総額\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
       if (tM && tM[1]) {
         totalText = tM[1];
+        if (isNaN(totalNum)) totalNum = parseJapanMoneyTokenToMan(tM[1]);
         remaining = remaining.replace(tM[0], "").trim();
       }
     }
@@ -471,17 +837,114 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     }
   });
 
-  if (typeof c.salary === "number" && Number.isFinite(c.salary) && typeof c.years === "number" && Number.isFinite(c.years) && c.years >= 2 && !totalText) {
-    totalText = safeFormatEventMoney(c.salary * c.years);
+  if (Number.isFinite(salaryNum) && Number.isFinite(yearsNum) && yearsNum >= 1 && !totalText) {
+    totalNum = salaryNum * yearsNum;
+    totalText = safeFormatEventMoney(totalNum);
+  }
+  if (Number.isFinite(salaryNum) && !salaryText) salaryText = safeFormatEventMoney(salaryNum);
+
+  // 育成 / マイナー / 外国人枠等の所属枠ラベル決定
+  const isIkusei = Boolean(c.isIkusei || offerObj.isIkuseiOffer || offerObj.isIkusei || wrapperType === "IKUSEI" || /育成契約|育成枠|育成オファー/.test(rawLabel));
+  const isMinorOffer = Boolean(
+    offerObj.contractType === "MINOR" ||
+    offerObj.contractType === "MINOR_INVITE" ||
+    offerObj.contractType === "UNDER_25_RULE" ||
+    offerObj.startStatus === "MINORS" ||
+    offerObj.offeredMinorLevel ||
+    /マイナー契約|招待選手|マイナー招待/.test(rawLabel)
+  );
+  const isSplitContract = Boolean(offerObj.contractType === "SPLIT" || /スプリット/.test(rawLabel));
+
+  let slotTag = "";
+  let slotClass = "";
+  if (leagueCode === "MLB") {
+    if (isMinorOffer) {
+      slotTag = `MLB・${offerObj.offeredMinorLevel ? `${offerObj.offeredMinorLevel}` : "マイナー"}`;
+      slotClass = "is-minor";
+    } else if (isSplitContract) {
+      slotTag = "MLB・スプリット";
+      slotClass = "is-mlb";
+    } else {
+      slotTag = "MLB・メジャー枠";
+      slotClass = "is-mlb";
+    }
+  } else if (leagueCode === "NPB") {
+    slotTag = isIkusei ? "NPB・育成枠" : "NPB・支配下";
+    slotClass = isIkusei ? "is-ikusei" : "is-npb";
+  } else if (leagueCode === "KBO" || leagueCode === "CPBL") {
+    const subSlot = offerObj.shortSlot || offerObj.kboSlotType || "";
+    slotTag = `${leagueCode}${subSlot ? `・${subSlot.replace(/枠$/, "")}枠` : "・登録枠"}`;
+    slotClass = "is-asian";
+  } else if (leagueCode) {
+    slotTag = leagueCode;
   }
 
-  // 補足行は最大1〜2節の簡潔な1行テキストへ整形（空なら表示しない）
-  leftoverNotes.forEach(n => {
-    if (n && !noteParts.includes(n)) noteParts.push(n);
-  });
-  const note = noteParts.filter(Boolean).join(" / ");
+  // 退団・引退・戻る判定
+  const parsedYearsNum = Number.isFinite(yearsNum) ? yearsNum : 0;
+  const isExitChoice = Boolean(
+    c.tone === "danger" ||
+    c.tone === "exit" ||
+    c.isExit ||
+    wrapperType === "retire" ||
+    (/(?:現役引退|引退する|引退へ|引退を受け入れ|引退を決断|セカンドキャリア|自由契約を選|自由契約へ|戦力外.*受け入れ|交渉決裂|断念|やり直す|削除する|すべて削除|履歴をクリア)/.test(rawLabel) &&
+      !/撤回|取り消|続行|キャンセル/.test(rawLabel))
+  );
+  const isStayChoice = Boolean(
+    rawVal === null ||
+    c.value === "sign" ||
+    c.value === "holdout" ||
+    c.value === "incentive" ||
+    /宣言残留|残留する|残留交渉|再契約/.test(rawLabel)
+  );
 
-  // メリット・リスクバッジ抽出
+  // オファーカード対象判定（構造化オファー or 球団獲得オファー）
+  const hasStructuredOffer = Boolean(
+    !isExitChoice &&
+    !isBackAction &&
+    !isUnifiedGroupSummary &&
+    (resolvedTeamKey || resolvedTeamName || offerObj.contractType || offerObj.promisedRole || offerObj.isIkuseiOffer !== undefined || (offerObj.annualSalary && (leagueCode || yearsText || totalText))) &&
+    !(c.value === "sign" || c.value === "holdout" || c.value === "incentive" || rawVal === null)
+  );
+  const isOfferCard = Boolean(
+    hasStructuredOffer ||
+    (!isExitChoice && !isBackAction && !isUnifiedGroupSummary && !isStayChoice && resolvedTeamName && (salaryText || yearsText || totalText || roleText) && ["fa", "transfer", "offseason", "draft"].includes(phaseInfo.key))
+  );
+
+  // オファータイトル整形（球団名＋簡潔な特徴、重複する球団名プレフィックスを整理）
+  let displayTeamTitle = title;
+  if (isOfferCard && resolvedTeamName) {
+    const oldTag = /【古巣】/.test(rawLabel) ? "【古巣】" : "";
+    const rankStr = offerObj.lastRankText ? ` ${offerObj.lastRankText}` : "";
+    displayTeamTitle = `${oldTag}${resolvedTeamName}${rankStr}`.trim();
+  }
+
+  // 期待される役割・契約条件タグ
+  if (isOfferCard && !roleText) {
+    if (isIkusei) roleText = "育成枠・支配下昇格狙い";
+    else if (isMinorOffer) roleText = `${offerObj.offeredMinorLevel || "3A"}昇格挑戦枠`;
+    else if (offerObj.startStatus === "MAJORS") roleText = "開幕メジャー保証";
+    else if (offerObj.contenderLabel) roleText = offerObj.contenderLabel;
+    else roleText = "支配下戦力";
+  }
+
+  const termTags = [];
+  const pushTermTag = (t) => {
+    if (t && !termTags.includes(t) && termTags.length < 3) termTags.push(t);
+  };
+  if (offerObj.hasOptOut || /オプトアウト/.test(rawLabel)) pushTermTag(offerObj.optOutYear ? `${offerObj.optOutYear}年目オプトアウト` : "オプトアウト付");
+  if (offerObj.hasNTC || /NTC|トレード拒否/.test(rawLabel)) pushTermTag("NTC(拒否権)");
+  if (offerObj.isDeferredContract || /後払い/.test(rawLabel)) pushTermTag("年俸後払いあり");
+  if (typeof offerObj.signingBonus === "number" && offerObj.signingBonus > 0) pushTermTag(`契約金${safeFormatEventMoney(offerObj.signingBonus)}`);
+  if (offerObj.isUnder25Posting || /25歳未満ルール/.test(rawLabel)) pushTermTag("25歳未満ルール");
+  if (isSplitContract) pushTermTag("メジャー/マイナー連動");
+  if (offerObj.isNeedMatch) pushTermTag("補強ポジション合致");
+  if (isOfferCard && termTags.length === 0) {
+    if (parsedYearsNum >= 2) pushTermTag("複数年保証");
+    else if (parsedYearsNum === 1) pushTermTag("単年契約");
+    else if (offerObj.styleTag) pushTermTag(String(offerObj.styleTag));
+  }
+
+  // メリット／リスク／コレクション・縛りバッジ抽出
   const badges = [];
   const pushBadge = (text, cls) => {
     if (!text || badges.some(b => b.text === text)) return;
@@ -497,12 +960,8 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
       else if (b && b.text) pushBadge(String(b.text), b.cls || "badge-neutral");
     });
   }
-  if (Array.isArray(c.pros)) {
-    c.pros.forEach(p => { if (p) pushBadge(String(p), "badge-positive"); });
-  }
-  if (Array.isArray(c.cons)) {
-    c.cons.forEach(con => { if (con) pushBadge(String(con), "badge-warning"); });
-  }
+  if (Array.isArray(c.pros)) c.pros.forEach(pr => { if (pr) pushBadge(String(pr), "badge-positive"); });
+  if (Array.isArray(c.cons)) c.cons.forEach(co => { if (co) pushBadge(String(co), "badge-warning"); });
 
   if (cost > 0) {
     const costLabel = `費用 ${safeFormatEventMoney(cost)}`;
@@ -511,43 +970,63 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     if (isHighCost) pushBadge("資金注意", "badge-warning");
   }
 
-  const parsedYearsNum = (() => {
-    const m = String(yearsText || "").match(/(\d+)/);
-    return m ? Number(m[1]) : (typeof c.years === "number" ? c.years : 0);
-  })();
-  const isExitChoice = Boolean(
-    c.tone === "danger" ||
-    c.tone === "exit" ||
-    c.isExit ||
-    (/(?:現役引退|引退する|引退へ|引退を受け入れ|引退を決断|セカンドキャリア|自由契約を選|自由契約へ|戦力外.*受け入れ|交渉決裂|断念|やり直す|削除する|すべて削除|履歴をクリア)/.test(rawLabel) &&
-      !/撤回|取り消|続行|キャンセル/.test(rawLabel))
-  );
-
   if (isExitChoice) {
     if (/引退|セカンドキャリア/.test(rawLabel)) pushBadge("キャリア終了", "badge-danger");
     else if (/自由契約/.test(rawLabel)) pushBadge("退団・自由契約", "badge-danger");
     else if (/撤退|辞退|断念|見送/.test(rawLabel)) pushBadge("見送り・撤退", "badge-danger");
     else pushBadge("要注意操作", "badge-danger");
-  } else {
-    if (parsedYearsNum >= 2) pushBadge(`複数年(${parsedYearsNum}年)`, "badge-special");
+  } else if (!isBackAction) {
+    // 球団制覇・縛り称号関連バッジを優先追加
+    const ctxBadges = collectPlayerContextBadges({
+      targetLeague: leagueCode,
+      targetTeamKey: resolvedTeamKey,
+      targetTeamName: resolvedTeamName,
+      targetSalary: Number.isFinite(salaryNum) ? salaryNum : 0,
+      isStayChoice,
+      isTransferChoice: isOfferCard || (phaseInfo.key === "transfer" && !isStayChoice),
+      isOffseasonPhase: phaseInfo.key === "offseason"
+    });
+    ctxBadges.forEach(b => pushBadge(b.text, b.cls));
+
+    // メリット判定
+    const curSalPlayer = typeof player !== "undefined" && player && typeof player.salary === "number" ? player.salary : 0;
+    if (offerObj.isNeedMatch || /補強最優先/.test(rawLabel)) pushBadge("補強最優先", "badge-positive");
+    if (/主力|レギュラー保証|エース|4番|守護神|開幕メジャー/.test(`${roleText} ${rawLabel}`)) pushBadge("主力・中核保証", "badge-positive");
+    if ((Number.isFinite(salaryNum) && curSalPlayer > 0 && salaryNum >= curSalPlayer * 1.15) || /^▲/.test(diffText) || /大幅昇給|大幅増|破格/.test(rawLabel)) {
+      pushBadge("年俸UP", "badge-positive");
+    } else if (parsedYearsNum >= 2 && !isOfferCard) {
+      pushBadge(`複数年(${parsedYearsNum}年)`, "badge-special");
+    }
+    if (offerObj.hasOptOut || offerObj.hasNTC) pushBadge("選手有利条項", "badge-positive");
+
+    // リスク判定
+    if (isIkusei) pushBadge("育成スタート", "badge-warning");
+    else if (isMinorOffer) pushBadge("マイナー契約", "badge-warning");
+    else if (isSplitContract) pushBadge("スプリット条件", "badge-warning");
     else if (parsedYearsNum === 1 && ["contract", "fa", "transfer"].includes(phaseInfo.key)) pushBadge("単年契約", "badge-warning");
 
-    if (/主力|レギュラー保証|エース|4番|守護神/.test(`${roleText} ${rawLabel}`)) pushBadge("主力・中核枠", "badge-positive");
-    if (/高年俸|大型|年俸\s*[1-9]\d*億/.test(`${salaryText} ${rawLabel}`) || (typeof c.salary === "number" && c.salary >= 10000)) {
-      pushBadge("大型・高年俸", "badge-special");
+    if ((Number.isFinite(salaryNum) && curSalPlayer > 0 && salaryNum < curSalPlayer * 0.9) || /^▼/.test(diffText) || /減俸|減額/.test(rawLabel)) {
+      pushBadge("減額条件", "badge-warning");
     }
+    if (/競争激化|競争が激|定位置争い|控え/.test(rawLabel)) pushBadge("競争注意", "badge-warning");
     if (/出来高|インセンティブ/.test(rawLabel)) pushBadge("出来高条件", "badge-warning");
-    if (/競争激化|競争が激|控え|育成|マイナー|降格/.test(rawLabel)) pushBadge("競争・立場注意", "badge-warning");
-    if (/信頼低下|リスク|故障|ケガ.*リスク|減俸/.test(rawLabel) || /^▼/.test(diffText)) pushBadge("リスク注意", "badge-warning");
-    if (/大幅増|昇格|支配下|オプトアウト|確定|保証/.test(rawLabel) || /^▲/.test(diffText)) pushBadge("好条件", "badge-positive");
+    if (/信頼低下|リスク|故障|ケガ.*リスク/.test(rawLabel)) pushBadge("リスク注意", "badge-warning");
+    if (Number.isFinite(salaryNum) && salaryNum >= 10000 && badges.length < 4) pushBadge("1億円プレーヤー級", "badge-special");
   }
+
+  // 補足行は最大1〜2節の簡潔な1行テキストへ整形（オファー時はスカウト評・チーム特徴等）
+  if (offerObj.identity && !noteParts.includes(offerObj.identity)) noteParts.push(offerObj.identity);
+  leftoverNotes.forEach(n => {
+    if (n && !noteParts.includes(n)) noteParts.push(n);
+  });
+  const note = noteParts.filter(Boolean).join(" / ");
 
   let tone = "neutral";
   if (["neutral", "positive", "warning", "special", "exit"].includes(c.tone)) {
     tone = c.tone;
   } else if (isExitChoice) {
     tone = "exit";
-  } else if (parsedYearsNum >= 2 || /MLB|ポスティング|FA宣言|FA行使|大型|メジャー契約/.test(rawLabel)) {
+  } else if (isOfferCard || parsedYearsNum >= 2 || /MLB|ポスティング|FA宣言|FA行使|大型|メジャー契約/.test(rawLabel)) {
     tone = "special";
   } else if (badges.some(b => b.cls === "badge-positive") && !badges.some(b => b.cls === "badge-warning")) {
     tone = "positive";
@@ -558,18 +1037,32 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
   const hasAnySpec = Boolean(salaryText || yearsText || totalText || roleText || diffText);
   return {
     title,
+    displayTeamTitle,
     headTag,
+    leagueCode,
+    slotTag,
+    slotClass,
+    teamColor,
     salaryText,
+    salaryNum,
     yearsText,
+    yearsNum,
     totalText,
+    totalNum,
     diffText,
     roleText,
+    termTags,
     hasAnySpec,
+    isOfferCard,
+    isUnifiedGroupSummary,
+    isBackAction,
+    isStayChoice,
     badges,
     note,
     tone,
     isExitChoice,
     isDisabled,
+    isSelectedDefault: Boolean(c.selected || c.isSelected),
     rawLabel
   };
 }
@@ -598,17 +1091,48 @@ function triggerEvent(evData) {
     }
 
     const phaseInfo = detectEventPhaseInfo(evData);
+    const parsedChoices = choices.map(ch => parseChoiceCardData(ch, evData, phaseInfo, currentFunds));
+    const offerCards = parsedChoices.filter(p => p.isOfferCard);
+    const offerCardsCount = offerCards.length;
+    const specCardsCount = parsedChoices.filter(p => p.hasAnySpec && !p.isBackAction && !p.isExitChoice).length;
+    const useOfferGrid = offerCardsCount >= 2 || (specCardsCount >= 2 && ["fa", "transfer", "offseason", "contract"].includes(phaseInfo.key));
+
+    // 複数オファー比較時は最高総額（または最高年俸）カードを控えめに強調
+    let bestOfferIdx = -1;
+    if (offerCardsCount >= 2) {
+      let bestScore = 0;
+      parsedChoices.forEach((p, idx) => {
+        if (!p.isOfferCard) return;
+        const sc = Number.isFinite(p.totalNum) && p.totalNum > 0 ? p.totalNum : (Number.isFinite(p.salaryNum) ? p.salaryNum : 0);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestOfferIdx = idx;
+        }
+      });
+    }
+
     const modalContent = document.querySelector("#eventModal .modal-content");
     if (modalContent) {
-      modalContent.classList.toggle("modal-wide", Boolean(evData.wide));
+      modalContent.classList.toggle("modal-wide", Boolean(evData.wide || useOfferGrid));
+      modalContent.setAttribute("data-phase", phaseInfo.key || "event");
       modalContent.classList.remove("event-tone-neutral", "event-tone-positive", "event-tone-warning", "event-tone-special");
       modalContent.classList.add(`event-tone-${phaseInfo.tone}`);
     }
 
     const phaseRow = document.getElementById("eventPhaseRow");
     const phaseLbl = document.getElementById("eventPhaseLabel");
+    const phaseMeta = document.getElementById("eventPhaseMeta");
     if (phaseRow && phaseLbl) {
       phaseLbl.textContent = `${phaseInfo.icon} ${phaseInfo.label}`;
+      if (phaseMeta) {
+        if (offerCardsCount >= 2) {
+          phaseMeta.textContent = `${offerCardsCount}球団オファー比較`;
+        } else if (typeof player !== "undefined" && player && player.name && ["contract", "fa", "transfer", "offseason"].includes(phaseInfo.key)) {
+          phaseMeta.textContent = `${player.leagueMode || "NPB"}${player.proYear ? ` ・ プロ${player.proYear}年目` : ""}`;
+        } else {
+          phaseMeta.textContent = "";
+        }
+      }
       phaseRow.style.display = "flex";
     }
 
@@ -619,14 +1143,26 @@ function triggerEvent(evData) {
     }
 
     const summaryEl = document.getElementById("eventSpecSummary");
-    const summaryItems = buildEventSummarySpecItems(evData, phaseInfo, currentFunds, hasPaidChoice);
+    const summaryData = buildEventSummarySpecData(evData, phaseInfo, currentFunds, hasPaidChoice, parsedChoices);
     if (summaryEl) {
-      if (summaryItems.length > 0) {
-        const itemsHtml = summaryItems.map(it => {
-          const toneCls = it.tone === "positive" ? "is-positive" : (it.tone === "warning" ? "is-warning" : (it.tone === "special" ? "is-special" : ""));
-          return `<div class="event-spec-kv"><span class="event-spec-k">${escapeEventModalHtml(it.label)}</span><span class="event-spec-v ${toneCls}">${escapeEventModalHtml(it.value)}</span></div>`;
-        }).join("");
-        summaryEl.innerHTML = `<div class="event-spec-summary-head"><span>📋 状況・条件サマリー</span></div><div class="event-spec-summary-grid">${itemsHtml}</div>`;
+      if (summaryData) {
+        const kpiHtml = summaryData.kpis.length > 0
+          ? `<div class="event-spec-kpi-row ${summaryData.kpis.length === 2 ? "cols-2" : ""}">${summaryData.kpis.map(k => {
+              const cardCls = k.tone === "primary" ? "is-primary" : (k.tone === "up" ? "is-up" : (k.tone === "down" ? "is-down" : ""));
+              const valCls = k.tone === "up" ? "is-up" : (k.tone === "down" ? "is-down" : (k.tone === "primary" || k.tone === "special" ? "is-special" : ""));
+              return `<div class="event-spec-kpi-card ${cardCls}"><span class="event-spec-kpi-lbl">${escapeEventModalHtml(k.label)}</span><span class="event-spec-kpi-val ${valCls}">${escapeEventModalHtml(k.value)}</span></div>`;
+            }).join("")}</div>`
+          : "";
+        const gridHtml = summaryData.details.length > 0
+          ? `<div class="event-spec-summary-grid">${summaryData.details.map(it => {
+              const toneCls = it.tone === "positive" ? "is-positive" : (it.tone === "warning" ? "is-warning" : (it.tone === "special" ? "is-special" : ""));
+              return `<div class="event-spec-kv"><span class="event-spec-k">${escapeEventModalHtml(it.label)}</span><span class="event-spec-v ${toneCls}">${escapeEventModalHtml(it.value)}</span></div>`;
+            }).join("")}</div>`
+          : "";
+        const tagsHtml = summaryData.tags.length > 0
+          ? `<div class="event-spec-tags">${summaryData.tags.map(tg => `<span class="event-spec-tag ${tg.cls || ""}">${escapeEventModalHtml(tg.text)}</span>`).join("")}</div>`
+          : "";
+        summaryEl.innerHTML = `<div class="event-spec-summary-head"><span>📋 状況・条件サマリー</span></div>${kpiHtml}${gridHtml}${tagsHtml}`;
         summaryEl.style.display = "block";
       } else {
         summaryEl.innerHTML = "";
@@ -642,18 +1178,18 @@ function triggerEvent(evData) {
       } else {
         textEl.style.whiteSpace = "pre-line";
         const bodyTxt = evData.text !== undefined && evData.text !== null ? String(evData.text) : "";
-        textEl.innerText = (hasPaidChoice && summaryItems.length === 0)
+        textEl.innerText = (hasPaidChoice && !summaryData)
           ? `${bodyTxt}\n\n💰 現在の所持金: ${safeFormatEventMoney(currentFunds)}`.trim()
           : bodyTxt;
       }
     }
 
     const choicesContainer = document.getElementById("eventChoices");
+    let settled = false;
     if (choicesContainer) {
       choicesContainer.innerHTML = "";
-      const parsedChoices = choices.map(ch => parseChoiceCardData(ch, evData, phaseInfo, currentFunds));
-      const offerCardsCount = parsedChoices.filter(p => p.hasAnySpec).length;
-      const isComparisonModal = offerCardsCount >= 2;
+      choicesContainer.classList.toggle("is-offer-grid", useOfferGrid);
+      const isComparisonModal = specCardsCount >= 2 || offerCardsCount >= 2;
       const useDiffCol = isComparisonModal && parsedChoices.some(p => Boolean(p.diffText));
 
       parsedChoices.forEach((parsed, idx) => {
@@ -662,70 +1198,146 @@ function triggerEvent(evData) {
           : { label: parsed.rawLabel, value: choices[idx] };
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = `modal-choice-btn choice-tone-${parsed.tone}`;
+        const spanFull = useOfferGrid && !parsed.isOfferCard;
+        const isHighlighted = idx === bestOfferIdx && offerCardsCount >= 2;
+        btn.className = [
+          "modal-choice-btn",
+          `choice-tone-${parsed.tone}`,
+          parsed.isOfferCard ? "is-offer-card" : "",
+          isHighlighted ? "is-highlighted-offer" : "",
+          parsed.isSelectedDefault ? "is-selected" : "",
+          spanFull ? "choice-span-full" : ""
+        ].filter(Boolean).join(" ");
+
+        if (parsed.isOfferCard && parsed.teamColor) {
+          btn.style.setProperty("--offer-team-color", parsed.teamColor);
+        }
         if (parsed.rawLabel) {
           btn.title = parsed.rawLabel;
         }
 
-        const headTagHtml = parsed.headTag
-          ? `<span class="choice-head-tag ${parsed.isExitChoice ? "is-exit" : (parsed.tone === "special" ? "is-special" : "")}">${escapeEventModalHtml(parsed.headTag)}</span>`
-          : "";
-        const headHtml = `<div class="choice-row-head"><span class="choice-title">${escapeEventModalHtml(parsed.title)}</span>${headTagHtml}</div>`;
+        if (parsed.isOfferCard) {
+          // 統一3段オファーカード（全オファー同一順序・同一構造）
+          const topSlotHtml = parsed.slotTag
+            ? `<span class="offer-slot-pill ${parsed.slotClass || ""}">${escapeEventModalHtml(parsed.slotTag)}</span>`
+            : "";
+          const topHtml = `
+            <div class="offer-card-top">
+              <div class="offer-team-wrap">
+                <span class="offer-team-dot"></span>
+                <span class="offer-team-name">${escapeEventModalHtml(parsed.displayTeamTitle || parsed.title)}</span>
+              </div>
+              <div class="offer-top-right">${topSlotHtml}</div>
+            </div>
+          `;
 
-        let specGridHtml = "";
-        const showSpecGrid = parsed.hasAnySpec && (isComparisonModal || [parsed.salaryText, parsed.yearsText, parsed.totalText, parsed.roleText, parsed.diffText].filter(Boolean).length >= 2);
-        if (showSpecGrid) {
-          const cells = [];
-          if (isComparisonModal || parsed.salaryText) {
-            cells.push({ lbl: "提示年俸", val: parsed.salaryText || "—" });
+          const salCellVal = parsed.salaryText || "—";
+          const yrCellVal = parsed.yearsText || "—";
+          const thirdLbl = useDiffCol && parsed.diffText && !parsed.totalText ? "年俸増減" : "契約総額";
+          const thirdVal = (thirdLbl === "年俸増減" ? parsed.diffText : parsed.totalText) || "—";
+          const thirdCls = thirdVal === "—"
+            ? "is-muted"
+            : (thirdLbl === "年俸増減"
+              ? (/^▲|^\+/.test(thirdVal) ? "is-up" : (/^▼|^-/.test(thirdVal) ? "is-down" : ""))
+              : "is-total");
+          const specsHtml = `
+            <div class="offer-card-specs">
+              <div class="offer-spec-cell">
+                <span class="offer-spec-lbl">提示年俸</span>
+                <span class="offer-spec-val ${salCellVal === "—" ? "is-muted" : "is-salary"}">${escapeEventModalHtml(salCellVal)}</span>
+              </div>
+              <div class="offer-spec-cell">
+                <span class="offer-spec-lbl">契約年数</span>
+                <span class="offer-spec-val ${yrCellVal === "—" ? "is-muted" : ""}">${escapeEventModalHtml(yrCellVal)}</span>
+              </div>
+              <div class="offer-spec-cell">
+                <span class="offer-spec-lbl">${escapeEventModalHtml(thirdLbl)}</span>
+                <span class="offer-spec-val ${thirdCls}">${escapeEventModalHtml(thirdVal)}</span>
+              </div>
+            </div>
+          `;
+
+          const renderBadges = isHighlighted && !parsed.badges.some(b => b.text === "最高額条件")
+            ? [{ text: "✨ 最高額条件", cls: "badge-positive" }, ...parsed.badges].slice(0, 4)
+            : parsed.badges;
+          const termsHtml = `
+            <div class="offer-role-terms">
+              <span class="offer-role-pill">役割: ${escapeEventModalHtml(parsed.roleText || "チーム査定")}</span>
+              ${parsed.termTags.map(t => `<span class="offer-term-pill">${escapeEventModalHtml(t)}</span>`).join("")}
+            </div>
+          `;
+          const badgeRowHtml = renderBadges.length > 0
+            ? `<div class="choice-badge-row">${renderBadges.map(b => `<span class="choice-badge ${b.cls}">${escapeEventModalHtml(b.text)}</span>`).join("")}</div>`
+            : "";
+          const noteHtml = parsed.note
+            ? `<div class="choice-row-note">${escapeEventModalHtml(parsed.note)}</div>`
+            : "";
+          const bottomHtml = `<div class="offer-card-bottom">${termsHtml}${badgeRowHtml}${noteHtml}</div>`;
+
+          btn.innerHTML = `${topHtml}${specsHtml}${bottomHtml}`;
+        } else {
+          // 一般選択肢・契約更改・グループ選択・戻る/引退カード
+          const headTagHtml = parsed.headTag
+            ? `<span class="choice-head-tag ${parsed.isExitChoice ? "is-exit" : (parsed.tone === "special" ? "is-special" : "")}">${escapeEventModalHtml(parsed.headTag)}</span>`
+            : "";
+          const headHtml = `<div class="choice-row-head"><span class="choice-title">${escapeEventModalHtml(parsed.title)}</span>${headTagHtml}</div>`;
+
+          let specGridHtml = "";
+          const showSpecGrid = parsed.hasAnySpec && !parsed.isBackAction && !parsed.isExitChoice &&
+            ([parsed.salaryText, parsed.yearsText, parsed.totalText, parsed.roleText, parsed.diffText].filter(Boolean).length >= 2);
+          if (showSpecGrid) {
+            const cells = [];
+            if (parsed.salaryText) cells.push({ lbl: "提示年俸", val: parsed.salaryText });
+            if (parsed.yearsText) cells.push({ lbl: "契約年数", val: parsed.yearsText });
+            if (parsed.diffText) {
+              const dCls = /^▲|^\+/.test(parsed.diffText) ? "is-up" : (/^▼|^-/.test(parsed.diffText) ? "is-down" : "");
+              cells.push({ lbl: "年俸増減", val: parsed.diffText, cls: dCls });
+            } else if (parsed.totalText) {
+              cells.push({ lbl: "契約総額", val: parsed.totalText });
+            }
+            if (parsed.roleText) cells.push({ lbl: "期待役割", val: parsed.roleText });
+            const colsCls = cells.length === 2 ? "cols-2" : (cells.length === 3 ? "cols-3" : "");
+            const cellsHtml = cells.map(cell => {
+              const valCls = cell.val === "—" ? "is-muted" : (cell.cls || "");
+              return `<div class="choice-spec-item"><span class="choice-spec-lbl">${escapeEventModalHtml(cell.lbl)}</span><span class="choice-spec-val ${valCls}">${escapeEventModalHtml(cell.val)}</span></div>`;
+            }).join("");
+            specGridHtml = `<div class="choice-spec-grid ${colsCls}">${cellsHtml}</div>`;
+          } else if (parsed.hasAnySpec && !parsed.isBackAction) {
+            if (parsed.salaryText) parsed.badges.unshift({ text: `年俸 ${parsed.salaryText}`, cls: "badge-special" });
+            if (parsed.yearsText) parsed.badges.unshift({ text: parsed.yearsText, cls: "badge-neutral" });
+            if (parsed.diffText) parsed.badges.unshift({ text: parsed.diffText, cls: /^▲|^\+/.test(parsed.diffText) ? "badge-positive" : (/^▼|^-/.test(parsed.diffText) ? "badge-warning" : "badge-neutral") });
+            if (parsed.roleText) parsed.badges.unshift({ text: parsed.roleText, cls: "badge-neutral" });
           }
-          if (isComparisonModal || parsed.yearsText) {
-            cells.push({ lbl: "契約年数", val: parsed.yearsText || "—" });
-          }
-          if (useDiffCol || parsed.diffText) {
-            const dCls = /^▲|^\+/.test(parsed.diffText) ? "is-up" : (/^▼|^-/.test(parsed.diffText) ? "is-down" : "");
-            cells.push({ lbl: "年俸増減", val: parsed.diffText || "—", cls: dCls });
-          } else if (isComparisonModal || parsed.totalText) {
-            cells.push({ lbl: "契約総額", val: parsed.totalText || "—" });
-          }
-          if (isComparisonModal || parsed.roleText) {
-            cells.push({ lbl: "期待役割", val: parsed.roleText || "—" });
-          }
-          const colsCls = cells.length === 2 ? "cols-2" : (cells.length === 3 ? "cols-3" : "");
-          const cellsHtml = cells.map(cell => {
-            const valCls = cell.val === "—" ? "is-muted" : (cell.cls || "");
-            return `<div class="choice-spec-item"><span class="choice-spec-lbl">${escapeEventModalHtml(cell.lbl)}</span><span class="choice-spec-val ${valCls}">${escapeEventModalHtml(cell.val)}</span></div>`;
-          }).join("");
-          specGridHtml = `<div class="choice-spec-grid ${colsCls}">${cellsHtml}</div>`;
-        } else if (parsed.hasAnySpec) {
-          // 単一項目のみの場合はバッジ群へ統合
-          if (parsed.salaryText) parsed.badges.unshift({ text: `年俸 ${parsed.salaryText}`, cls: "badge-special" });
-          if (parsed.yearsText) parsed.badges.unshift({ text: parsed.yearsText, cls: "badge-neutral" });
-          if (parsed.diffText) parsed.badges.unshift({ text: parsed.diffText, cls: /^▲|^\+/.test(parsed.diffText) ? "badge-positive" : (/^▼|^-/.test(parsed.diffText) ? "badge-warning" : "badge-neutral") });
-          if (parsed.roleText) parsed.badges.unshift({ text: parsed.roleText, cls: "badge-neutral" });
+
+          const badgeRowHtml = parsed.badges.length > 0
+            ? `<div class="choice-badge-row">${parsed.badges.slice(0, 4).map(b => `<span class="choice-badge ${b.cls}">${escapeEventModalHtml(b.text)}</span>`).join("")}</div>`
+            : "";
+          const metaHtml = (specGridHtml || badgeRowHtml)
+            ? `<div class="choice-row-meta">${specGridHtml}${badgeRowHtml}</div>`
+            : "";
+          const noteHtml = parsed.note
+            ? `<div class="choice-row-note">${escapeEventModalHtml(parsed.note)}</div>`
+            : "";
+
+          btn.innerHTML = `${headHtml}${metaHtml}${noteHtml}`;
         }
-
-        const badgeRowHtml = parsed.badges.length > 0
-          ? `<div class="choice-badge-row">${parsed.badges.map(b => `<span class="choice-badge ${b.cls}">${escapeEventModalHtml(b.text)}</span>`).join("")}</div>`
-          : "";
-
-        const metaHtml = (specGridHtml || badgeRowHtml)
-          ? `<div class="choice-row-meta">${specGridHtml}${badgeRowHtml}</div>`
-          : "";
-
-        const noteHtml = parsed.note
-          ? `<div class="choice-row-note">${escapeEventModalHtml(parsed.note)}</div>`
-          : "";
-
-        btn.innerHTML = `${headHtml}${metaHtml}${noteHtml}`;
 
         if (parsed.isDisabled) {
           btn.disabled = true;
         } else {
           btn.onclick = () => {
-            document.getElementById("eventModal").style.display = "none";
-            const result = typeof rawChoice.action === "function" ? rawChoice.action() : rawChoice.value;
-            resolve(result);
+            if (settled) return;
+            settled = true;
+            choicesContainer.querySelectorAll(".modal-choice-btn").forEach(el => {
+              el.classList.remove("is-selected");
+            });
+            btn.classList.add("is-selected");
+            setTimeout(() => {
+              const modalEl = document.getElementById("eventModal");
+              if (modalEl) modalEl.style.display = "none";
+              const result = typeof rawChoice.action === "function" ? rawChoice.action() : rawChoice.value;
+              resolve(result);
+            }, 60);
           };
         }
         choicesContainer.appendChild(btn);
@@ -735,7 +1347,8 @@ function triggerEvent(evData) {
     if (document.activeElement && typeof document.activeElement.blur === "function") {
       document.activeElement.blur();
     }
-    document.getElementById("eventModal").style.display = "flex";
+    const modalEl = document.getElementById("eventModal");
+    if (modalEl) modalEl.style.display = "flex";
   });
 }
 
@@ -810,12 +1423,14 @@ function showEventResultModal(evTitle, resultText, explicitOutcome = null) {
 function getTypeCardEntries(isPitcher) {
   if (isPitcher) {
     return [
-      { value: "powerPitcher",    title: "🔥 速球派",      desc: "球速○・剛速球型" },
-      { value: "controlPitcher",  title: "🎯 技巧派",      desc: "制球と守備○" },
-      { value: "sinkerAce",       title: "🌀 軟投派",      desc: "変化球○・多彩な球種" },
-      { value: "ironman",         title: "💪 本格派",      desc: "スタミナと回復○" },
-      { value: "doctorK",         title: "⚡ ドクターK型", desc: "球速と変化球○" },
-      { value: "allRoundPitcher", title: "⚖️ バランス型",  desc: "総合力○・万能型" }
+      { value: "powerPitcher",    title: "🔥 速球派",          desc: "球速○・剛速球型" },
+      { value: "controlPitcher",  title: "🎯 技巧派",          desc: "制球と守備○" },
+      { value: "sinkerAce",       title: "🌀 軟投派",          desc: "変化球○・多彩な球種" },
+      { value: "ironman",         title: "💪 本格派",          desc: "スタミナと回復○" },
+      { value: "doctorK",         title: "⚡ ドクターK型",     desc: "球速と変化球○" },
+      { value: "allRoundPitcher", title: "⚖️ バランス型",      desc: "総合力○・万能型" },
+      { value: "groundballer",    title: "🧱 省エネ職人",       desc: "制球・スタミナ・守備○" },
+      { value: "trickster",       title: "🪄 変則魔球マスター", desc: "変化球極振り・変則向き" }
     ];
   }
   return [
@@ -824,7 +1439,9 @@ function getTypeCardEntries(isPitcher) {
     { value: "speedstar",  title: "🏃 スピードスター",     desc: "走力○・盗塁と守備範囲" },
     { value: "defender",   title: "🛡️ 守備職人",           desc: "守備と肩力○" },
     { value: "athlete",    title: "🌟 アスリート",         desc: "身体能力○・走攻守型" },
-    { value: "allRounder", title: "⚖️ バランス型",         desc: "総合力○・万能型" }
+    { value: "allRounder", title: "⚖️ バランス型",         desc: "総合力○・万能型" },
+    { value: "obpMaster",  title: "👁️ 出塁の鬼",           desc: "選球眼極振り・四球と出塁率" },
+    { value: "powerSpeed", title: "⚡ 核弾頭スラッガー",   desc: "パワー＆走力・トリプルスリー" }
   ];
 }
 
@@ -1255,6 +1872,8 @@ function onPositionSelectChange() {
       <option value="ironman">本格派（スタミナ・回復特化の完投型）</option>
       <option value="doctorK">ドクターK型（球速・変化球特化の奪三振型）</option>
       <option value="allRoundPitcher">バランス型（総合力重視の万能投手）</option>
+      <option value="groundballer">省エネ職人（制球・スタミナ・守備重視の打たせて取る型）</option>
+      <option value="trickster">変則魔球マスター（変化球極振り・サイド/アンダー好相性）</option>
     `;
   } else {
     typeSelect.innerHTML = `
@@ -1264,6 +1883,8 @@ function onPositionSelectChange() {
       <option value="defender">守備職人（守備力・肩力特化）</option>
       <option value="athlete">アスリート（身体能力重視・走攻守の素材型）</option>
       <option value="allRounder">バランス型（弱点の少ない万能タイプ）</option>
+      <option value="obpMaster">出塁の鬼（選球眼特化・四球と高出塁率の1・2番型）</option>
+      <option value="powerSpeed">核弾頭スラッガー（パワー＆走力両立・トリプルスリー型）</option>
     `;
   }
   if (Array.from(typeSelect.options).some(o => o.value === prevType)) {
@@ -2220,6 +2841,7 @@ async function resetGame() {
       if (typeof initCreateScreenCards === "function") initCreateScreenCards();
       if (typeof switchMobileProTab === "function") switchMobileProTab("home");
       if (typeof switchTab === "function") switchTab("1軍");
+      currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
       renderResumeBanner();
       renderArchiveSection();
     }
@@ -2277,6 +2899,7 @@ function startNewCareerFromRetirement() {
   if (typeof initCreateScreenCards === "function") initCreateScreenCards();
   if (typeof switchMobileProTab === "function") switchMobileProTab("home");
   if (typeof switchTab === "function") switchTab("1軍");
+  currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
   if (typeof renderResumeBanner === "function") renderResumeBanner();
   if (typeof renderArchiveSection === "function") renderArchiveSection();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2305,14 +2928,20 @@ function renderUZRCellHtml(statsObj, posKeyOrName = "", isCareer = false) {
 function renderTitles(titlesArr) {
   if (!titlesArr || titlesArr.length === 0) return "-";
   const shortNames = {
-    "MVP": "MVP", "MVP(MLB)": "MVP", "新人王": "新", "新人王(MLB)": "新",
+    "MVP": "MVP", "MVP(MLB)": "MVP", "MVP(KBO)": "MVP", "MVP(CPBL)": "MVP",
+    "新人王": "新", "新人王(MLB)": "新", "新人王(KBO)": "新", "新人王(CPBL)": "新",
     "B9": "B9", "B9(DH)": "B9(DH)", "SS": "SS", "SS(DH)": "SS(DH)",
-    "GG": "GG", "GG(MLB)": "GG",
+    "最佳十人(CPBL)": "十人", "最佳十人(DH)": "十人(DH)",
+    "GG": "GG", "GG(MLB)": "GG", "GG(KBO)": "GG", "GG(DH/KBO)": "GG(DH)", "金手套(CPBL)": "GG",
     "首位打者": "首", "本塁打王": "本", "打点王": "打", "盗塁王": "盗", "最高出塁率": "出",
     "首位打者(MLB)": "首", "本塁打王(MLB)": "本", "打点王(MLB)": "打", "盗塁王(MLB)": "盗", "最高出塁率(MLB)": "出",
+    "首位打者(KBO)": "首", "本塁打王(KBO)": "本", "打点王(KBO)": "打", "盗塁王(KBO)": "盗", "最高出塁率(KBO)": "出", "最多安打(KBO)": "安",
+    "首位打者(CPBL)": "首", "本塁打王(CPBL)": "本", "打点王(CPBL)": "打", "盗塁王(CPBL)": "盗", "最高出塁率(CPBL)": "出", "安打王(CPBL)": "安",
     "2軍首位打者": "2首", "2軍本塁打王": "2本", "2軍打点王": "2打", "2軍盗塁王": "2盗",
     "最優秀防御率": "防", "最多勝利": "勝", "最多奪三振": "振", "最高勝率": "率", "最多セーブ": "S", "最優秀中継ぎ": "H", "沢村賞": "沢",
     "最優秀防御率(MLB)": "防", "最多勝利(MLB)": "勝", "最多奪三振(MLB)": "振", "最多セーブ(MLB)": "S", "最優秀救援(MLB)": "救", "サイ・ヤング賞": "CY",
+    "最優秀防御率(KBO)": "防", "最多勝利(KBO)": "勝", "最多奪三振(KBO)": "振", "最高勝率(KBO)": "率", "最多セーブ(KBO)": "S", "最多ホールド(KBO)": "H",
+    "最優秀防御率(CPBL)": "防", "最多勝利(CPBL)": "勝", "最多奪三振(CPBL)": "振", "最高勝率(CPBL)": "率", "最多セーブ(CPBL)": "S", "中繼王(CPBL)": "H",
     "2軍最優秀防御率": "2防", "2軍最多勝": "2勝", "2軍最多奪三振": "2振", "2軍最多セーブ": "2S"
   };
   return titlesArr.map(t => `<span class="title-badge ${t.class}" title="${t.name}">${shortNames[t.name] || t.name}</span>`).join("");
@@ -2471,6 +3100,861 @@ function openGameGuideModal() {
   });
 }
 
+let currentRecordsAndDexTab = "records";
+let isMyRecordsResetConfirmOpen = false;
+let currentCollectionLeagueFilter = "ALL";
+let currentCollectionStatusFilter = "ALL";
+let isReplayDexResetConfirmOpen = false;
+let currentNpb12MasteryFilter = "all";
+let isNpb12MasteryResetConfirmOpen = false;
+
+function buildRecordsTabHtml() {
+  const recs = typeof loadMyRecords === "function" ? loadMyRecords() : { singleSeason: {}, career: {} };
+  const singleDefs = [
+    { key: "avg",    label: "最高打率",       note: "規定打席到達" },
+    { key: "h",      label: "最多安打",       note: "1軍公式戦" },
+    { key: "hr",     label: "最多本塁打",     note: "1軍公式戦" },
+    { key: "rbi",    label: "最多打点",       note: "1軍公式戦" },
+    { key: "sb",     label: "最多盗塁",       note: "1軍公式戦" },
+    { key: "obp",    label: "最高出塁率",     note: "規定打席到達" },
+    { key: "ops",    label: "最高OPS",        note: "規定打席到達" },
+    { key: "w",      label: "最多勝",         note: "1軍公式戦" },
+    { key: "era",    label: "最優秀防御率",   note: "規定投球回・低い順" },
+    { key: "so",     label: "最多奪三振",     note: "1軍公式戦" },
+    { key: "k9",     label: "最高奪三振率",   note: "規定投球回到達" },
+    { key: "sv",     label: "最多セーブ",     note: "1軍公式戦" },
+    { key: "hold",   label: "最多ホールド",   note: "1軍公式戦" },
+    { key: "war",    label: "最高単年WAR",    note: "1軍公式戦" },
+    { key: "salary", label: "最高年俸",       note: "単年契約年俸" }
+  ];
+  const careerDefs = [
+    { key: "h",           label: "通算安打",               note: "1軍通算" },
+    { key: "hr",          label: "通算本塁打",             note: "1軍通算" },
+    { key: "rbi",         label: "通算打点",               note: "1軍通算" },
+    { key: "sb",          label: "通算盗塁",               note: "1軍通算" },
+    { key: "w",           label: "通算勝利",               note: "1軍通算" },
+    { key: "sv",          label: "通算セーブ",             note: "1軍通算" },
+    { key: "hold",        label: "通算ホールド",           note: "1軍通算" },
+    { key: "so",          label: "通算奪三振",             note: "1軍通算" },
+    { key: "ip",          label: "通算投球回",             note: "1軍通算" },
+    { key: "g",           label: "通算試合出場",           note: "1軍通算" },
+    { key: "titleCount",  label: "通算個人タイトル獲得数", note: "1軍個人タイトル" },
+    { key: "war",         label: "通算WAR",                note: "1軍公式戦通算" },
+    { key: "totalSalary", label: "生涯獲得年俸",           note: "プロ通算総額" }
+  ];
+
+  const renderRows = (defs, bucket) => defs.map((d, idx) => {
+    const r = bucket && bucket[d.key];
+    const rowBg = idx % 2 === 1 ? "#f8fafc" : "#ffffff";
+    if (!r) {
+      return `<tr style="background:${rowBg}; border-bottom:1px solid #e2e8f0;">
+        <td style="padding:5px 7px; font-weight:700; color:#1e293b; white-space:nowrap;">${d.label}<div style="font-size:10px; font-weight:400; color:#64748b;">${d.note}</div></td>
+        <td style="padding:5px 7px; text-align:right; font-weight:700; color:#94a3b8; white-space:nowrap;">—</td>
+        <td style="padding:5px 7px; font-size:11.5px; color:#94a3b8;">未記録</td>
+      </tr>`;
+    }
+    const lgBadge = r.leagueMode
+      ? `<span style="display:inline-block; padding:1px 5px; border-radius:4px; background:#e2e8f0; color:#334155; font-size:10px; font-weight:700; margin-left:4px;">${escapeEventModalHtml(r.leagueMode)}</span>`
+      : "";
+    const meta = `${escapeEventModalHtml(r.playerName || "不明")} (${escapeEventModalHtml(r.posName || "-")}) ｜ ${r.year || "-"}年(${r.age || "-"}歳) ｜ ${escapeEventModalHtml(r.teamName || "-")}${lgBadge}`;
+    return `<tr style="background:${rowBg}; border-bottom:1px solid #e2e8f0;">
+      <td style="padding:5px 7px; font-weight:700; color:#1e293b; white-space:nowrap;">${d.label}<div style="font-size:10px; font-weight:400; color:#64748b;">${d.note}</div></td>
+      <td style="padding:5px 7px; text-align:right; font-weight:800; color:#b45309; white-space:nowrap;">${escapeEventModalHtml(r.display || "—")}</td>
+      <td style="padding:5px 7px; font-size:11.5px; color:#334155;">${meta}</td>
+    </tr>`;
+  }).join("");
+
+  const resetPanelHtml = isMyRecordsResetConfirmOpen
+    ? `<div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:8px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:8px; margin-top:8px;">
+        <span style="font-size:12px; font-weight:700; color:#991b1b;">⚠️ 保存されている単年・通算マイレコードをすべてリセットしますか？</span>
+        <div style="display:flex; gap:6px;">
+          <button type="button" onclick="confirmResetMyRecordsInModal()" style="background:#dc2626; color:#fff; border:none; padding:5px 10px; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; margin:0;">はい、リセットする</button>
+          <button type="button" onclick="toggleMyRecordsResetConfirm(false)" style="background:#e2e8f0; color:#334155; border:none; padding:5px 10px; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; margin:0;">キャンセル</button>
+        </div>
+      </div>`
+    : `<div style="text-align:right; margin-top:8px;">
+        <button type="button" onclick="toggleMyRecordsResetConfirm(true)" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:5px 12px; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer; margin:0;">🗑️ マイレコードをリセット</button>
+      </div>`;
+
+  return `
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:10px;">
+      <div style="border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; background:#fff;">
+        <div style="background:#1e3a8a; color:#fff; padding:6px 10px; font-weight:700; font-size:12.5px;">🔥 単年レコード（15部門・1軍公式戦）</div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:12px; margin:0; text-align:left;">
+            <thead><tr style="background:#f1f5f9; color:#334155; font-size:10.5px; border-bottom:1px solid #cbd5e1;"><th style="padding:4px 7px;">部門</th><th style="padding:4px 7px; text-align:right;">記録</th><th style="padding:4px 7px;">保持選手・詳細</th></tr></thead>
+            <tbody>${renderRows(singleDefs, recs.singleSeason)}</tbody>
+          </table>
+        </div>
+      </div>
+      <div style="border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; background:#fff;">
+        <div style="background:#0f766e; color:#fff; padding:6px 10px; font-weight:700; font-size:12.5px;">🏛️ 通算レコード（13部門・キャリア累計）</div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:12px; margin:0; text-align:left;">
+            <thead><tr style="background:#f1f5f9; color:#334155; font-size:10.5px; border-bottom:1px solid #cbd5e1;"><th style="padding:4px 7px;">部門</th><th style="padding:4px 7px; text-align:right;">記録</th><th style="padding:4px 7px;">保持選手・詳細</th></tr></thead>
+            <tbody>${renderRows(careerDefs, recs.career)}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    ${resetPanelHtml}
+  `;
+}
+
+function buildMilestoneDexTabHtml() {
+  if (typeof milestoneDefs === "undefined") {
+    return `<div style="padding:12px; color:#64748b;">称号データを読み込めませんでした。</div>`;
+  }
+  if (typeof player !== "undefined" && player && Array.isArray(player.milestones) && player.milestones.length > 0 && typeof unlockMilestonesInDex === "function") {
+    unlockMilestonesInDex(player.milestones, player);
+  }
+  const rareDefs = (typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS)) ? RARE_MILESTONE_DEFS : [];
+  const rareIdSet = new Set(rareDefs.map(r => r.id));
+  const normalDefs = milestoneDefs.filter(m => !rareIdSet.has(m.id));
+  const dex = typeof loadMilestoneDex === "function" ? loadMilestoneDex() : { unlocked: {} };
+  const unlockedMap = dex.unlocked || {};
+  const totalCount = normalDefs.length + rareDefs.length;
+  const unlockedCount = normalDefs.filter(m => Boolean(unlockedMap[m.id])).length + rareDefs.filter(r => Boolean(unlockedMap[r.id])).length;
+  const pct = totalCount > 0 ? Math.round((unlockedCount / totalCount) * 100) : 0;
+
+  const rareCatLabels = {
+    batter: "🏏 打撃・走塁",
+    pitcher: "⚾ 投手",
+    career: "🛤️ キャリア境遇・やりこみ",
+    asia: "🌏 アジア・KBO/CPBL",
+    mythic: "👑 超高難易度・WAR/マネー"
+  };
+  const rareUnlockedCount = rareDefs.filter(r => Boolean(unlockedMap[r.id])).length;
+  const rareCardsHtml = rareDefs.map(r => {
+    const info = unlockedMap[r.id];
+    const isMythic = r.tier === "mythic";
+    const tierBadgeText = isMythic ? "MYTHIC" : "RARE";
+    const catLabel = rareCatLabels[r.category] || "🌟 レア";
+    if (info) {
+      const metaTxt = `${escapeEventModalHtml(info.firstPlayerName || "不明")}・${info.firstYear || "-"}年(${escapeEventModalHtml(info.firstTeamName || "-")})`;
+      const cardBg = isMythic
+        ? "background:linear-gradient(135deg, #3b0764 0%, #7c2d12 100%); border:1.5px solid #f59e0b; color:#fef3c7;"
+        : "background:linear-gradient(135deg, #1e1b4b 0%, #312e81 100%); border:1.5px solid #a78bfa; color:#eef2ff;";
+      const tierBg = isMythic ? "background:linear-gradient(90deg,#f59e0b,#ef4444); color:#fff;" : "background:#7c3aed; color:#fff;";
+      const subColor = isMythic ? "#fde68a" : "#c7d2fe";
+      const metaBorder = isMythic ? "#b45309" : "#6366f1";
+      return `
+        <div style="${cardBg} border-radius:8px; padding:7px 9px; font-size:11.5px; line-height:1.4; box-shadow:0 2px 6px rgba(15,23,42,0.18);">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; font-weight:800;">
+            <span>${r.icon || "🌟"} ${escapeEventModalHtml(r.name)}</span>
+            <span style="font-size:9.5px; padding:1px 6px; border-radius:999px; ${tierBg} font-weight:800;">${tierBadgeText}</span>
+          </div>
+          <div style="font-size:10px; color:${subColor}; opacity:0.9; margin-top:1px;">${catLabel}</div>
+          <div style="font-size:10.5px; margin-top:3px;">${escapeEventModalHtml(r.desc)}</div>
+          <div style="font-size:10px; color:${subColor}; margin-top:4px; border-top:1px dashed ${metaBorder}; padding-top:3px;">初獲得: ${metaTxt}</div>
+        </div>
+      `;
+    }
+    return `
+      <div style="border:1px solid #94a3b8; background:linear-gradient(135deg, #f1f5f9 0%, #e2e8f0 100%); border-radius:8px; padding:7px 9px; font-size:11.5px; line-height:1.4; opacity:0.88;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; font-weight:700; color:#334155;">
+          <span>🔒 ${escapeEventModalHtml(r.name)}</span>
+          <span style="font-size:9.5px; padding:1px 6px; border-radius:999px; background:${isMythic ? "#cbd5e1" : "#e2e8f0"}; color:#475569; font-weight:800;">${tierBadgeText}</span>
+        </div>
+        <div style="font-size:10px; color:#64748b; margin-top:1px;">${catLabel}</div>
+        <div style="font-size:10.5px; color:#475569; margin-top:3px;">条件: ${escapeEventModalHtml(r.desc)}</div>
+      </div>
+    `;
+  }).join("");
+
+  const rareSectionHtml = rareDefs.length > 0 ? `
+    <div style="margin-bottom:12px; border:1.5px solid #f59e0b; border-radius:9px; overflow:hidden; background:#fffdf7; box-shadow:0 2px 8px rgba(180,83,9,0.12);">
+      <div style="background:linear-gradient(90deg, #4c1d95 0%, #9a3412 100%); color:#fef3c7; padding:6px 11px; font-weight:800; font-size:12.5px; display:flex; justify-content:space-between; align-items:center;">
+        <span>🌟 レア・超高難易度称号コレクション（全${rareDefs.length}種）</span>
+        <span style="font-size:11px; background:rgba(255,255,255,0.16); padding:1px 8px; border-radius:999px;">${rareUnlockedCount} / ${rareDefs.length}</span>
+      </div>
+      <div style="padding:9px; display:grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap:8px;">
+        ${rareCardsHtml}
+      </div>
+    </div>
+  ` : "";
+
+  const groups = [
+    { key: "batter", title: "🏏 野手称号", color: "#1d4ed8", items: normalDefs.filter(m => m.role === "batter") },
+    { key: "pitcher", title: "⚾ 投手称号", color: "#0f766e", items: normalDefs.filter(m => m.role === "pitcher") },
+    { key: "common", title: "🌟 共通称号", color: "#b45309", items: normalDefs.filter(m => !m.role) }
+  ];
+
+  const groupsHtml = groups.map(g => {
+    const gDone = g.items.filter(m => Boolean(unlockedMap[m.id])).length;
+    const cardsHtml = g.items.map(m => {
+      const info = unlockedMap[m.id];
+      if (info) {
+        const metaTxt = `${escapeEventModalHtml(info.firstPlayerName || "不明")}・${info.firstYear || "-"}年(${escapeEventModalHtml(info.firstTeamName || "-")})`;
+        return `
+          <div style="border:1px solid #f59e0b; background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-radius:7px; padding:6px 8px; font-size:11.5px; line-height:1.4;">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; font-weight:800; color:#92400e;">
+              <span>${m.icon} ${escapeEventModalHtml(m.name)}</span>
+              <span style="font-size:10px; padding:1px 5px; border-radius:999px; background:#f59e0b; color:#fff;">達成</span>
+            </div>
+            <div style="font-size:10.5px; color:#78350f; margin-top:2px;">${escapeEventModalHtml(m.desc)}</div>
+            <div style="font-size:10px; color:#b45309; margin-top:3px; border-top:1px dashed #fcd34d; padding-top:2px;">初獲得: ${metaTxt}</div>
+          </div>
+        `;
+      }
+      return `
+        <div style="border:1px solid #cbd5e1; background:#f1f5f9; border-radius:7px; padding:6px 8px; font-size:11.5px; line-height:1.4; opacity:0.86;">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; font-weight:700; color:#475569;">
+            <span>🔒 ${escapeEventModalHtml(m.name)}</span>
+            <span style="font-size:10px; padding:1px 5px; border-radius:999px; background:#cbd5e1; color:#475569;">未解放</span>
+          </div>
+          <div style="font-size:10.5px; color:#64748b; margin-top:2px;">条件: ${escapeEventModalHtml(m.desc)}</div>
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div style="margin-bottom:10px; border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; background:#fff;">
+        <div style="background:${g.color}; color:#fff; padding:5px 10px; font-weight:700; font-size:12.5px; display:flex; justify-content:space-between; align-items:center;">
+          <span>${g.title}</span>
+          <span style="font-size:11px; opacity:0.95;">${gDone} / ${g.items.length}</span>
+        </div>
+        <div style="padding:8px; display:grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap:7px;">
+          ${cardsHtml}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  return `
+    <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:9px 12px; margin-bottom:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+        <span style="font-weight:800; color:#0f2942; font-size:13px;">🎖️ 全称号・マイルストーン図鑑 達成率</span>
+        <span style="font-weight:800; color:#b45309; font-size:13.5px;">${unlockedCount} / ${totalCount} 達成 (${pct}%)</span>
+      </div>
+      <div style="width:100%; height:8px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+        <div style="width:${pct}%; height:100%; background:linear-gradient(90deg, #f59e0b 0%, #d97706 100%); border-radius:999px;"></div>
+      </div>
+    </div>
+    ${rareSectionHtml}
+    ${groupsHtml}
+  `;
+}
+
+function buildLegendBenchmarksTabHtml() {
+  if (typeof LEGEND_RECORD_BENCHMARKS === "undefined") {
+    return `<div style="padding:12px; color:#64748b;">歴代記録マスターが見つかりません。</div>`;
+  }
+  const isActiveOrRetiredPro = Boolean(
+    typeof player !== "undefined" &&
+    player &&
+    player.name &&
+    (currentPhase === "pro" || currentPhase === "retired" || (player.proYear || 0) > 0)
+  );
+  const progressAll = (isActiveOrRetiredPro && typeof evaluateLegendRecordProgress === "function")
+    ? evaluateLegendRecordProgress(player, { includeUnplayed: false })
+    : [];
+  const progressMap = {};
+  progressAll.forEach(item => {
+    progressMap[`${item.league}:${item.key}`] = item;
+  });
+
+  const statOrder = ["h", "hr", "rbi", "sb", "w", "sv", "so"];
+  const renderLeagueSection = (lgKey, title, headerBg, isMlb) => {
+    const bmSet = LEGEND_RECORD_BENCHMARKS[lgKey];
+    if (!bmSet) return "";
+    const hasMyProgress = progressAll.some(it => it.league === lgKey);
+    const rowsHtml = statOrder.map((k, idx) => {
+      const bm = bmSet[k];
+      if (!bm) return "";
+      const prog = progressMap[`${lgKey}:${k}`] || null;
+      const isHighlighted = Boolean(prog && prog.stageLevel >= 1);
+      const rowBg = isHighlighted ? "#fffbeb" : (idx % 2 === 1 ? "#f8fafc" : "#ffffff");
+      let myCellHtml = "";
+      if (hasMyProgress) {
+        if (prog) {
+          const stBadge = prog.stageText
+            ? `<div style="display:inline-block; padding:1px 6px; border-radius:999px; background:${prog.stageLevel >= 3 ? "#fef3c7" : "#dbeafe"}; color:${prog.stageLevel >= 3 ? "#92400e" : "#1e40af"}; font-weight:800; font-size:10.5px; margin-top:2px;">${escapeEventModalHtml(prog.stageText)}</div>`
+            : "";
+          const nextTxt = prog.nextGoalText
+            ? `<div style="font-size:10.5px; color:#475569; margin-top:2px;">次目標: ${escapeEventModalHtml(prog.nextGoalText)}</div>`
+            : "";
+          myCellHtml = `<td style="padding:5px 7px; font-size:11.5px; vertical-align:top;">
+            <b style="color:#0f2942;">${prog.current.toLocaleString()}${bm.unit}</b>
+            ${stBadge}${nextTxt}
+          </td>`;
+        } else {
+          myCellHtml = `<td style="padding:5px 7px; font-size:11px; color:#94a3b8;">対象外</td>`;
+        }
+      }
+      return `
+        <tr style="background:${rowBg}; border-bottom:1px solid #e2e8f0;">
+          <td style="padding:5px 7px; font-weight:700; color:#1e293b; white-space:nowrap;">${bm.label}</td>
+          <td style="padding:5px 7px; text-align:right; white-space:nowrap;">${bm.top10.toLocaleString()}${bm.unit}</td>
+          <td style="padding:5px 7px; text-align:right; white-space:nowrap;">${bm.top5.toLocaleString()}${bm.unit}</td>
+          <td style="padding:5px 7px; text-align:right; font-weight:800; color:#b45309; white-space:nowrap;">${bm.first.toLocaleString()}${bm.unit}<div style="font-size:10px; font-weight:600; color:#64748b;">${escapeEventModalHtml(bm.firstHolder)}</div></td>
+          ${myCellHtml}
+        </tr>
+      `;
+    }).join("");
+
+    return `
+      <div style="border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; background:#fff; margin-bottom:10px;">
+        <div style="background:${headerBg}; color:#fff; padding:6px 10px; font-weight:700; font-size:12.5px; display:flex; justify-content:space-between; align-items:center;">
+          <span>${title}</span>
+          ${hasMyProgress ? `<span style="font-size:11px; background:rgba(255,255,255,0.2); padding:1px 7px; border-radius:999px;">現在選手の${lgKey}通算を表示中</span>` : ""}
+        </div>
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:12px; margin:0; text-align:left;">
+            <thead>
+              <tr style="background:#f1f5f9; color:#334155; font-size:10.5px; border-bottom:1px solid #cbd5e1;">
+                <th style="padding:4px 7px;">部門</th>
+                <th style="padding:4px 7px; text-align:right;">${isMlb ? "節目 / TOP圏" : "TOP10目安"}</th>
+                <th style="padding:4px 7px; text-align:right;">${isMlb ? "TOP10目安" : "TOP5目安"}</th>
+                <th style="padding:4px 7px; text-align:right;">歴代1位</th>
+                ${hasMyProgress ? `<th style="padding:4px 7px;">${escapeEventModalHtml(player.name || "現在選手")}の通算進捗</th>` : ""}
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  };
+
+  let highlightBanner = "";
+  if (isActiveOrRetiredPro && progressAll.length > 0) {
+    const achieved = progressAll.filter(it => it.stageLevel >= 1);
+    const achHtml = achieved.length > 0
+      ? `<div style="margin-bottom:4px;"><b>🏆 到達済み：</b>${achieved.map(it => `<span style="display:inline-block; padding:1px 7px; margin:2px 4px 2px 0; border-radius:999px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-size:11px; font-weight:700;">${escapeEventModalHtml(it.label)}: ${escapeEventModalHtml(it.stageText)}</span>`).join("")}</div>`
+      : "";
+    const nearest = progressAll
+      .filter(it => it.remaining !== null && it.remaining > 0)
+      .sort((a, b) => (a.remaining / (a.nextTargetValue || 1)) - (b.remaining / (b.nextTargetValue || 1)))
+      .slice(0, 2);
+    const nearHtml = nearest.length > 0
+      ? `<div style="font-size:11.5px; color:#1e3a8a;"><b>🎯 次の大目標：</b>${nearest.map(it => `${escapeEventModalHtml(it.label)} ${escapeEventModalHtml(it.nextGoalText)}`).join(" ／ ")}</div>`
+      : "";
+    if (achHtml || nearHtml) {
+      highlightBanner = `<div style="background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #2563eb; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:12px;">${achHtml}${nearHtml}</div>`;
+    }
+  }
+
+  return `
+    ${highlightBanner}
+    ${renderLeagueSection("NPB", "🇯🇵 NPB（日本プロ野球）歴代記録目安", "#1e3a8a", false)}
+    ${renderLeagueSection("MLB", "🇺🇸 MLB（メジャーリーグ）歴代記録目安", "#991b1b", true)}
+  `;
+}
+
+function switchCollectionLeagueFilter(leagueId) {
+  currentCollectionLeagueFilter = leagueId || "ALL";
+  const root = document.getElementById("recordsDexModalRoot");
+  if (!root || !root.parentNode) return;
+  root.outerHTML = buildRecordsAndDexModalHtml("collection");
+}
+
+function switchCollectionStatusFilter(statusId) {
+  currentCollectionStatusFilter = statusId || "ALL";
+  const root = document.getElementById("recordsDexModalRoot");
+  if (!root || !root.parentNode) return;
+  root.outerHTML = buildRecordsAndDexModalHtml("collection");
+}
+
+function toggleReplayDexResetConfirm(show) {
+  isReplayDexResetConfirmOpen = Boolean(show);
+  const root = document.getElementById("recordsDexModalRoot");
+  if (!root || !root.parentNode) return;
+  root.outerHTML = buildRecordsAndDexModalHtml("collection");
+}
+
+function confirmResetReplayDexInModal() {
+  if (typeof clearReplayDex === "function") clearReplayDex();
+  isReplayDexResetConfirmOpen = false;
+  const root = document.getElementById("recordsDexModalRoot");
+  if (root && root.parentNode) {
+    root.outerHTML = buildRecordsAndDexModalHtml("collection");
+  }
+  if (typeof pushGameToast === "function") {
+    pushGameToast("🗑️ 踏破記録をリセット", "球団・経路・ポジション踏破記録を初期化しました。");
+  }
+}
+
+function buildReplayCollectionTabHtml() {
+  if (
+    typeof updateReplayDexFromPlayer === "function" &&
+    typeof player !== "undefined" &&
+    player &&
+    player.name &&
+    ((player.proYear || 0) > 0 || (Array.isArray(player.history) && player.history.length > 0))
+  ) {
+    updateReplayDexFromPlayer(player);
+  }
+
+  const dex = typeof loadReplayDex === "function" ? loadReplayDex() : { teams: {}, paths: {}, positions: {} };
+  const summary = typeof getReplayDexSummaryStats === "function"
+    ? getReplayDexSummaryStats(dex)
+    : {
+        totalTeams: 0, playedTeamsCount: 0, champTeamsCount: 0, byLeague: {},
+        totalPaths: 0, clearedPathsCount: 0, champPathsCount: 0,
+        totalPositions: 0, playedPositionsCount: 0, titlePositionsCount: 0, champPositionsCount: 0
+      };
+  const groups = typeof getReplayTeamGroups === "function" ? getReplayTeamGroups() : [];
+  const pathDefs = typeof REPLAY_PATH_DEFS !== "undefined" ? REPLAY_PATH_DEFS : [];
+  const posDefs = typeof REPLAY_POSITION_DEFS !== "undefined" ? REPLAY_POSITION_DEFS : [];
+
+  const pct = (num, den) => den > 0 ? Math.round((num / den) * 100) : 0;
+  const teamPlayedPct = pct(summary.playedTeamsCount, summary.totalTeams);
+  const teamChampPct = pct(summary.champTeamsCount, summary.totalTeams);
+  const pathPct = pct(summary.clearedPathsCount, summary.totalPaths);
+  const posPct = pct(summary.playedPositionsCount, summary.totalPositions);
+
+  const chipStyle = (active, activeBg = "#1e3a8a") => active
+    ? `background:${activeBg}; color:#fff; border:1px solid ${activeBg}; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700; cursor:pointer; margin:0; box-shadow:none;`
+    : "background:#f8fafc; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:600; cursor:pointer; margin:0; box-shadow:none;";
+
+  const leagueTabs = [
+    { id: "ALL", label: `全リーグ (${summary.playedTeamsCount}/${summary.totalTeams})` },
+    { id: "NPB", label: `NPB (${summary.byLeague.NPB ? `${summary.byLeague.NPB.played}/${summary.byLeague.NPB.total}` : "0/12"})` },
+    { id: "MLB", label: `MLB (${summary.byLeague.MLB ? `${summary.byLeague.MLB.played}/${summary.byLeague.MLB.total}` : "0/30"})` },
+    { id: "KBO", label: `KBO (${summary.byLeague.KBO ? `${summary.byLeague.KBO.played}/${summary.byLeague.KBO.total}` : "0/10"})` },
+    { id: "CPBL", label: `CPBL (${summary.byLeague.CPBL ? `${summary.byLeague.CPBL.played}/${summary.byLeague.CPBL.total}` : "0/6"})` },
+    { id: "NPB_FARM_EXP", label: `NPB2軍 (${summary.byLeague.NPB_FARM_EXP ? `${summary.byLeague.NPB_FARM_EXP.played}/${summary.byLeague.NPB_FARM_EXP.total}` : "0/2"})` },
+    { id: "JP_INDIE", label: `独立L (${summary.byLeague.JP_INDIE ? `${summary.byLeague.JP_INDIE.played}/${summary.byLeague.JP_INDIE.total}` : "0"})` }
+  ];
+
+  const statusTabs = [
+    { id: "ALL", label: "すべて" },
+    { id: "CHAMP", label: "👑 優勝・制覇" },
+    { id: "PLAYED", label: "✅ 在籍済" },
+    { id: "UNPLAYED", label: "🔒 未踏破" }
+  ];
+
+  const filteredGroups = groups.filter(g => currentCollectionLeagueFilter === "ALL" || g.id === currentCollectionLeagueFilter);
+  const teamSectionsHtml = filteredGroups.map(g => {
+    const filteredTeams = g.teams.filter(t => {
+      const rec = dex.teams && dex.teams[t.teamKey];
+      const played = Boolean(rec && rec.played);
+      const champ = Boolean(rec && rec.wonTitleOrChamp);
+      if (currentCollectionStatusFilter === "CHAMP") return champ;
+      if (currentCollectionStatusFilter === "PLAYED") return played;
+      if (currentCollectionStatusFilter === "UNPLAYED") return !played;
+      return true;
+    });
+    if (filteredTeams.length === 0) return "";
+    const stInfo = summary.byLeague[g.id] || { played: 0, champ: 0, total: g.teams.length };
+
+    const cardsHtml = filteredTeams.map(t => {
+      const rec = dex.teams && dex.teams[t.teamKey];
+      const played = Boolean(rec && rec.played);
+      const champ = Boolean(rec && rec.wonTitleOrChamp);
+      const cardBg = champ ? "#fffbeb" : (played ? "#f0f9ff" : "#f8fafc");
+      const cardBorder = champ ? "#f59e0b" : (played ? "#38bdf8" : "#e2e8f0");
+      const statusBadge = champ
+        ? `<span style="font-size:10.5px; font-weight:800; padding:1px 6px; border-radius:999px; background:#f59e0b; color:#fff;">👑 制覇${rec.championshipsCount > 1 ? `×${rec.championshipsCount}` : ""}</span>`
+        : (played
+          ? `<span style="font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:999px; background:#0284c7; color:#fff;">✅ 在籍</span>`
+          : `<span style="font-size:10.5px; font-weight:600; padding:1px 6px; border-radius:999px; background:#e2e8f0; color:#64748b;">🔒 未踏破</span>`);
+
+      const detailHtml = played
+        ? `
+          <div style="font-size:11px; color:#334155; margin-top:4px; line-height:1.45; font-variant-numeric:tabular-nums;">
+            <div>在籍: <b>${rec.yearsCount || 1}年</b>${rec.wonPersonalTitle ? ` ・ <span style="color:#b45309; font-weight:700;">タイトル有</span>` : ""}</div>
+            ${rec.bestSummary ? `<div style="color:#1e3a8a; font-weight:700;">代表: ${escapeEventModalHtml(rec.bestSummary)}</div>` : ""}
+            ${rec.bestPlayerName ? `<div style="font-size:10.5px; color:#64748b;">(${escapeEventModalHtml(rec.bestPlayerName)})</div>` : ""}
+          </div>
+        `
+        : `<div style="font-size:10.5px; color:#94a3b8; margin-top:4px;">${escapeEventModalHtml(t.subLabel || "未所属")}</div>`;
+
+      return `
+        <div style="border:1px solid ${cardBorder}; background:${cardBg}; border-radius:8px; padding:7px 9px; display:flex; flex-direction:column; justify-content:space-between;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
+            <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+              <span style="width:9px; height:9px; border-radius:999px; background:${escapeEventModalHtml(t.color || "#334155")}; flex-shrink:0;"></span>
+              <b style="font-size:12px; color:${played ? "#0f172a" : "#64748b"}; line-height:1.25;">${escapeEventModalHtml(t.name)}</b>
+            </div>
+            ${statusBadge}
+          </div>
+          ${detailHtml}
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div style="margin-bottom:12px; border:1px solid #cbd5e1; border-radius:8px; overflow:hidden; background:#fff;">
+        <div style="background:#f1f5f9; padding:6px 10px; border-bottom:1px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <b style="font-size:12.5px; color:#0f172a;">${escapeEventModalHtml(g.label)}</b>
+          <span style="font-size:11.5px; color:#334155; font-variant-numeric:tabular-nums;">在籍 <b>${stInfo.played}/${stInfo.total}</b> ・ 優勝/制覇 <b style="color:#b45309;">${stInfo.champ}/${stInfo.total}</b></span>
+        </div>
+        <div style="padding:8px; display:grid; grid-template-columns:repeat(auto-fill, minmax(185px, 1fr)); gap:7px;">
+          ${cardsHtml}
+        </div>
+      </div>
+    `;
+  }).filter(Boolean).join("");
+
+  const pathCardsHtml = pathDefs.map(def => {
+    const rec = dex.paths && dex.paths[def.id];
+    const cleared = Boolean(rec && rec.cleared);
+    const champ = Boolean(rec && rec.wonChamp);
+    const bg = champ ? "#fffbeb" : (cleared ? "#f0fdf4" : "#f8fafc");
+    const bd = champ ? "#f59e0b" : (cleared ? "#34d399" : "#e2e8f0");
+    const badges = [];
+    if (cleared) badges.push(`<span style="padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:700; background:#16a34a; color:#fff;">✅ 踏破</span>`);
+    else badges.push(`<span style="padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:600; background:#e2e8f0; color:#64748b;">🔒 未踏破</span>`);
+    if (rec && rec.firstTeamPlayed) badges.push(`<span style="padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:700; background:#dbeafe; color:#1e40af;">1軍出場</span>`);
+    if (rec && rec.wonTitle) badges.push(`<span style="padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:700; background:#fef3c7; color:#92400e;">タイトル</span>`);
+    if (champ) badges.push(`<span style="padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:800; background:#f59e0b; color:#fff;">👑 優勝</span>`);
+
+    return `
+      <div style="border:1px solid ${bd}; background:${bg}; border-radius:8px; padding:8px 10px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:6px;">
+          <div>
+            <span style="font-size:10px; font-weight:700; color:#475569; background:#e2e8f0; padding:1px 5px; border-radius:4px;">${escapeEventModalHtml(def.category)}</span>
+            <div style="font-size:12.5px; font-weight:800; color:${cleared ? "#0f172a" : "#64748b"}; margin-top:2px;">${escapeEventModalHtml(def.label)}</div>
+          </div>
+        </div>
+        <div style="font-size:11px; color:#64748b; margin:3px 0 5px;">${escapeEventModalHtml(def.desc)}</div>
+        <div style="display:flex; flex-wrap:wrap; gap:4px; align-items:center;">
+          ${badges.join("")}
+          ${cleared ? `<span style="font-size:10.5px; color:#334155; margin-left:auto; font-variant-numeric:tabular-nums;">${rec.runsCount || 1}回${rec.bestPlayerName ? ` / 代表:${escapeEventModalHtml(rec.bestPlayerName)}` : ""}</span>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  const renderPosGroup = (title, roleType) => {
+    const items = posDefs.filter(d => d.roleType === roleType);
+    const cards = items.map(def => {
+      const rec = dex.positions && dex.positions[def.id];
+      const played = Boolean(rec && rec.firstTeamPlayed);
+      const hasTitle = Boolean(rec && rec.wonTitle);
+      const hasChamp = Boolean(rec && rec.wonChamp);
+      const bg = hasChamp ? "#fffbeb" : (played ? "#eff6ff" : "#f8fafc");
+      const bd = hasChamp ? "#f59e0b" : (played ? "#60a5fa" : "#e2e8f0");
+      const pill = (ok, text, okBg, okCol) =>
+        `<span style="padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:700; background:${ok ? okBg : "#e2e8f0"}; color:${ok ? okCol : "#94a3b8"};">${ok ? "✓ " : ""}${text}</span>`;
+
+      return `
+        <div style="border:1px solid ${bd}; background:${bg}; border-radius:8px; padding:8px 10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+            <b style="font-size:12.5px; color:${played ? "#0f172a" : "#64748b"};">${escapeEventModalHtml(def.label)} <span style="font-size:11px; color:#64748b;">(${escapeEventModalHtml(def.id)})</span></b>
+            ${rec && rec.runsCount ? `<span style="font-size:10.5px; color:#475569; font-variant-numeric:tabular-nums;">${rec.runsCount}人</span>` : ""}
+          </div>
+          <div style="display:flex; flex-wrap:wrap; gap:4px;">
+            ${pill(played, "1軍出場", "#2563eb", "#fff")}
+            ${pill(hasTitle, "タイトル", "#d97706", "#fff")}
+            ${pill(hasChamp, "優勝/制覇", "#b91c1c", "#fff")}
+          </div>
+          ${rec && rec.bestPlayerName ? `<div style="font-size:10.5px; color:#475569; margin-top:4px;">代表選手: <b>${escapeEventModalHtml(rec.bestPlayerName)}</b></div>` : ""}
+        </div>
+      `;
+    }).join("");
+    return `
+      <div style="margin-bottom:8px;">
+        <div style="font-size:12px; font-weight:800; color:#1e3a8a; margin-bottom:5px;">${title}</div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(175px, 1fr)); gap:7px;">${cards}</div>
+      </div>
+    `;
+  };
+
+  const resetBarHtml = isReplayDexResetConfirmOpen
+    ? `
+      <div style="margin-top:10px; padding:8px 10px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:12px;">
+        <span style="color:#991b1b; font-weight:700;">⚠️ すべての球団・経路・ポジション踏破記録を初期化しますか？</span>
+        <div style="display:flex; gap:6px;">
+          <button type="button" onclick="confirmResetReplayDexInModal()" style="background:#dc2626; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; margin:0;">初期化する</button>
+          <button type="button" onclick="toggleReplayDexResetConfirm(false)" style="background:#e2e8f0; color:#334155; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; margin:0;">キャンセル</button>
+        </div>
+      </div>
+    `
+    : `
+      <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+        <button type="button" onclick="toggleReplayDexResetConfirm(true)" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; border-radius:6px; padding:4px 10px; font-size:11px; margin:0; box-shadow:none;">🗑️ 踏破記録をリセット</button>
+      </div>
+    `;
+
+  return `
+    <div style="background:linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%); border:1px solid #bfdbfe; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px; font-variant-numeric:tabular-nums;">
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:7px 9px;">
+          <div style="font-size:11px; color:#64748b; font-weight:700;">🏟️ 全球団 在籍 / 制覇</div>
+          <div style="font-size:15px; font-weight:800; color:#0f172a;">${summary.playedTeamsCount} <span style="font-size:11.5px; color:#64748b;">/ ${summary.totalTeams} (${teamPlayedPct}%)</span></div>
+          <div style="font-size:11px; color:#b45309; font-weight:700;">👑 優勝・制覇: ${summary.champTeamsCount}球団 (${teamChampPct}%)</div>
+        </div>
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:7px 9px;">
+          <div style="font-size:11px; color:#64748b; font-weight:700;">🛤️ スタート経路踏破</div>
+          <div style="font-size:15px; font-weight:800; color:#0f766e;">${summary.clearedPathsCount} <span style="font-size:11.5px; color:#64748b;">/ ${summary.totalPaths} (${pathPct}%)</span></div>
+          <div style="font-size:11px; color:#475569;">優勝達成経路: ${summary.champPathsCount}種類</div>
+        </div>
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:7px 9px;">
+          <div style="font-size:11px; color:#64748b; font-weight:700;">⚾ ポジション・役割踏破</div>
+          <div style="font-size:15px; font-weight:800; color:#1d4ed8;">${summary.playedPositionsCount} <span style="font-size:11.5px; color:#64748b;">/ ${summary.totalPositions} (${posPct}%)</span></div>
+          <div style="font-size:11px; color:#475569;">タイトル ${summary.titlePositionsCount} ・ 優勝 ${summary.champPositionsCount}</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="margin-bottom:14px;">
+      <div style="font-weight:800; font-size:13px; color:#0f172a; margin-bottom:6px;">🏟️ 球団・リーグ制覇コレクション</div>
+      <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:6px;">
+        ${leagueTabs.map(t => `<button type="button" style="${chipStyle(currentCollectionLeagueFilter === t.id, "#1e3a8a")}" onclick="switchCollectionLeagueFilter('${t.id}')">${escapeEventModalHtml(t.label)}</button>`).join("")}
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:9px;">
+        ${statusTabs.map(s => `<button type="button" style="${chipStyle(currentCollectionStatusFilter === s.id, "#0f766e")}" onclick="switchCollectionStatusFilter('${s.id}')">${escapeEventModalHtml(s.label)}</button>`).join("")}
+      </div>
+      ${teamSectionsHtml || `<div style="padding:14px; text-align:center; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; color:#64748b; font-size:12px;">条件に一致する球団はありません。</div>`}
+    </div>
+
+    <div style="margin-bottom:14px; padding-top:10px; border-top:1px solid #e2e8f0;">
+      <div style="font-weight:800; font-size:13px; color:#0f172a; margin-bottom:6px;">🛤️ スタート経路別踏破記録 (${summary.clearedPathsCount}/${summary.totalPaths})</div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:7px;">
+        ${pathCardsHtml}
+      </div>
+    </div>
+
+    <div style="padding-top:10px; border-top:1px solid #e2e8f0;">
+      <div style="font-weight:800; font-size:13px; color:#0f172a; margin-bottom:6px;">⚾ ポジション・投手役割別踏破記録 (${summary.playedPositionsCount}/${summary.totalPositions})</div>
+      ${renderPosGroup("🏏 野手ポジション", "batter")}
+      ${renderPosGroup("🔥 投手役割", "pitcher")}
+    </div>
+    ${resetBarHtml}
+  `;
+}
+
+function switchNpb12MasteryFilter(filterKey) {
+  currentNpb12MasteryFilter = ["all", "champ", "unclaimed"].includes(filterKey) ? filterKey : "all";
+  const root = document.getElementById("recordsDexModalRoot");
+  if (!root || !root.parentNode) return;
+  root.outerHTML = buildRecordsAndDexModalHtml("npb12");
+}
+
+function toggleNpb12MasteryResetConfirm(show) {
+  isNpb12MasteryResetConfirmOpen = Boolean(show);
+  const root = document.getElementById("recordsDexModalRoot");
+  if (!root || !root.parentNode) return;
+  root.outerHTML = buildRecordsAndDexModalHtml("npb12");
+}
+
+function confirmResetNpb12MasteryInModal() {
+  if (typeof clearNpb12Mastery === "function") clearNpb12Mastery();
+  isNpb12MasteryResetConfirmOpen = false;
+  const root = document.getElementById("recordsDexModalRoot");
+  if (root && root.parentNode) {
+    root.outerHTML = buildRecordsAndDexModalHtml("npb12");
+  }
+  renderNpb12QuickSummaryBar();
+  if (typeof pushGameToast === "function") {
+    pushGameToast("🗑️ NPB12球団制覇をリセット", "NPB12球団の出場・優勝記録を初期化しました。");
+  }
+}
+
+function buildNpb12MasteryTabHtml() {
+  if (
+    typeof updateNpb12MasteryFromPlayer === "function" &&
+    typeof player !== "undefined" &&
+    player &&
+    player.name &&
+    ((player.proYear || 0) > 0 || (Array.isArray(player.history) && player.history.length > 0))
+  ) {
+    updateNpb12MasteryFromPlayer(player);
+  }
+
+  const summary = typeof getNpb12MasterySummary === "function"
+    ? getNpb12MasterySummary()
+    : { total: 12, playedCount: 0, champCount: 0, centralPlayed: 0, centralChamp: 0, pacificPlayed: 0, pacificChamp: 0, items: [] };
+
+  const filterKey = ["all", "champ", "unclaimed"].includes(currentNpb12MasteryFilter) ? currentNpb12MasteryFilter : "all";
+  const playedPct = summary.total > 0 ? Math.round((summary.playedCount / summary.total) * 100) : 0;
+  const champPct = summary.total > 0 ? Math.round((summary.champCount / summary.total) * 100) : 0;
+
+  const filterBtnStyle = (active) => active
+    ? "background:#1e3a8a; color:#fff; border:1px solid #1e3a8a; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; margin:0; box-shadow:none;"
+    : "background:#f8fafc; color:#334155; border:1px solid #cbd5e1; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:600; cursor:pointer; margin:0; box-shadow:none;";
+
+  const renderLeagueColumn = (leagueCode, leagueTitle, headerBg, lgPlayed, lgChamp) => {
+    const lgItems = summary.items.filter(it => it.league === leagueCode);
+    const visibleItems = lgItems.filter(it => {
+      if (filterKey === "champ") return Boolean(it.champ);
+      if (filterKey === "unclaimed") return !it.champ;
+      return true;
+    });
+
+    const cardsHtml = visibleItems.length > 0
+      ? visibleItems.map(it => {
+          const isChamp = Boolean(it.champ);
+          const isPlayed = Boolean(it.played);
+          const cardBg = isChamp ? "#fffbeb" : (isPlayed ? "#f0f9ff" : "#f8fafc");
+          const cardBorder = isChamp ? "#f59e0b" : (isPlayed ? "#7dd3fc" : "#e2e8f0");
+          const statusBadge = isChamp
+            ? `<span style="padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800; background:#d97706; color:#fff; white-space:nowrap;">👑 制覇済</span>`
+            : (isPlayed
+              ? `<span style="padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; background:#0284c7; color:#fff; white-space:nowrap;">✅ 出場済</span>`
+              : `<span style="padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; background:#e2e8f0; color:#64748b; white-space:nowrap;">🔒 未到達</span>`);
+
+          const champDetails = [];
+          if ((it.leagueChampCount || 0) > 0) champDetails.push(`🏆 リーグ優勝${it.leagueChampCount}回`);
+          if ((it.japanSeriesChampCount || 0) > 0) champDetails.push(`👑 日本一${it.japanSeriesChampCount}回`);
+          const line2Right = isChamp
+            ? `<span style="color:#b45309; font-weight:700;">${champDetails.join("・") || "🏆 優勝経験あり"}</span>`
+            : (isPlayed ? `<span style="color:#475569;">優勝・日本一 未達成</span>` : `<span style="color:#94a3b8;">1軍出場・在籍なし</span>`);
+
+          const memoLine = isPlayed && it.bestPlayer
+            ? `代表：<b>${escapeEventModalHtml(it.bestPlayer)}</b>${it.bestYear ? `（${it.bestYear}年）` : ""}${it.bestNote ? ` ・ ${escapeEventModalHtml(it.bestNote)}` : ""}`
+            : (isPlayed ? "在籍記録あり" : "まだ所属履歴がありません");
+
+          return `
+            <div style="border:1px solid ${cardBorder}; border-left:4px solid ${escapeEventModalHtml(it.color || "#334155")}; background:${cardBg}; border-radius:8px; padding:8px 10px; font-variant-numeric:tabular-nums;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+                  <span style="width:9px; height:9px; border-radius:999px; background:${escapeEventModalHtml(it.color || "#334155")}; flex-shrink:0; border:1px solid rgba(15,23,42,0.18);"></span>
+                  <b style="font-size:13px; color:${isPlayed ? "#0f172a" : "#64748b"}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeEventModalHtml(it.name)}</b>
+                  <span style="font-size:11px; color:#64748b; flex-shrink:0;">(${escapeEventModalHtml(it.shortName)})</span>
+                </div>
+                ${statusBadge}
+              </div>
+              <div style="font-size:11.5px; color:#334155; margin-top:4px; display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px;">
+                <span>在籍：<b>${it.years || 0}年</b></span>
+                <span>${line2Right}</span>
+              </div>
+              <div style="font-size:11px; color:${isPlayed ? "#1e3a8a" : "#94a3b8"}; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeEventModalHtml(memoLine.replace(/<[^>]+>/g, ""))}">
+                ${memoLine}
+              </div>
+            </div>
+          `;
+        }).join("")
+      : `<div style="padding:14px; text-align:center; color:#64748b; font-size:12px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px;">該当する球団はありません。</div>`;
+
+    return `
+      <div style="border:1px solid #cbd5e1; border-radius:10px; overflow:hidden; background:#fff;">
+        <div style="background:${headerBg}; color:#fff; padding:7px 11px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-variant-numeric:tabular-nums;">
+          <b style="font-size:13px;">${leagueTitle}（6球団）</b>
+          <span style="font-size:11.5px; background:rgba(255,255,255,0.16); padding:2px 8px; border-radius:999px;">出場 ${lgPlayed}/6 ・ 👑 制覇 ${lgChamp}/6</span>
+        </div>
+        <div style="padding:9px; display:grid; grid-template-columns:1fr; gap:7px;">
+          ${cardsHtml}
+        </div>
+      </div>
+    `;
+  };
+
+  const resetBarHtml = isNpb12MasteryResetConfirmOpen
+    ? `
+      <div style="margin-top:12px; padding:8px 10px; border-radius:8px; background:#fef2f2; border:1px solid #fecaca; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:12px;">
+        <span style="color:#991b1b; font-weight:700;">⚠️ NPB12球団の出場・制覇記録を初期化しますか？</span>
+        <div style="display:flex; gap:6px;">
+          <button type="button" onclick="confirmResetNpb12MasteryInModal()" style="background:#dc2626; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; margin:0;">初期化する</button>
+          <button type="button" onclick="toggleNpb12MasteryResetConfirm(false)" style="background:#e2e8f0; color:#334155; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; margin:0;">キャンセル</button>
+        </div>
+      </div>
+    `
+    : `
+      <div style="margin-top:12px; display:flex; justify-content:flex-end;">
+        <button type="button" onclick="toggleNpb12MasteryResetConfirm(true)" style="background:#f1f5f9; color:#64748b; border:1px solid #cbd5e1; border-radius:6px; padding:4px 10px; font-size:11px; margin:0; box-shadow:none;">🗑️ 12球団記録をリセット</button>
+      </div>
+    `;
+
+  return `
+    <div style="background:linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%); border:1px solid #bfdbfe; border-radius:10px; padding:10px 12px; margin-bottom:10px; font-variant-numeric:tabular-nums;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:center;">
+          <div style="background:#fff; border:1px solid #bae6fd; border-radius:8px; padding:6px 12px;">
+            <div style="font-size:10.5px; color:#0369a1; font-weight:700;">✅ 1軍出場・在籍</div>
+            <div style="font-size:15px; font-weight:800; color:#0f172a;">出場：${summary.playedCount} / ${summary.total}球団 <span style="font-size:11.5px; color:#64748b;">(${playedPct}%)</span></div>
+          </div>
+          <div style="background:#fff; border:1px solid #fde68a; border-radius:8px; padding:6px 12px;">
+            <div style="font-size:10.5px; color:#b45309; font-weight:700;">👑 リーグ優勝・日本一</div>
+            <div style="font-size:15px; font-weight:800; color:#b45309;">👑 制覇：${summary.champCount} / ${summary.total}球団 <span style="font-size:11.5px; color:#92400e;">(${champPct}%)</span></div>
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+          <button type="button" style="${filterBtnStyle(filterKey === "all")}" onclick="switchNpb12MasteryFilter('all')">すべて (12)</button>
+          <button type="button" style="${filterBtnStyle(filterKey === "champ")}" onclick="switchNpb12MasteryFilter('champ')">👑 制覇済 (${summary.champCount})</button>
+          <button type="button" style="${filterBtnStyle(filterKey === "unclaimed")}" onclick="switchNpb12MasteryFilter('unclaimed')">🔒 未制覇 (${summary.total - summary.champCount})</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:12px;">
+      ${renderLeagueColumn("C", "セ・リーグ", "#1e3a8a", summary.centralPlayed, summary.centralChamp)}
+      ${renderLeagueColumn("P", "パ・リーグ", "#0f766e", summary.pacificPlayed, summary.pacificChamp)}
+    </div>
+    ${resetBarHtml}
+  `;
+}
+
+function buildRecordsAndDexModalHtml(activeTab = "records") {
+  const tab = ["records", "dex", "npb12", "collection", "legends"].includes(activeTab) ? activeTab : "records";
+  currentRecordsAndDexTab = tab;
+  const tabBtnStyle = (isAct) => isAct
+    ? "background:#1e3a8a; color:#fff; border:1px solid #1e3a8a; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; margin:0; box-shadow:none;"
+    : "background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:6px 12px; border-radius:999px; font-size:12px; font-weight:700; cursor:pointer; margin:0; box-shadow:none;";
+
+  let contentHtml = "";
+  if (tab === "records") contentHtml = buildRecordsTabHtml();
+  else if (tab === "dex") contentHtml = buildMilestoneDexTabHtml();
+  else if (tab === "npb12") contentHtml = buildNpb12MasteryTabHtml();
+  else if (tab === "collection") contentHtml = buildReplayCollectionTabHtml();
+  else contentHtml = buildLegendBenchmarksTabHtml();
+
+  return `
+    <div id="recordsDexModalRoot" style="text-align:left;">
+      <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid #e2e8f0;">
+        <button type="button" style="${tabBtnStyle(tab === "records")}" onclick="switchRecordsAndDexTab('records')">🏆 歴代マイレコード</button>
+        <button type="button" style="${tabBtnStyle(tab === "dex")}" onclick="switchRecordsAndDexTab('dex')">🎖️ 全称号図鑑</button>
+        <button type="button" style="${tabBtnStyle(tab === "npb12")}" onclick="switchRecordsAndDexTab('npb12')">🏟️ NPB12球団制覇</button>
+        <button type="button" style="${tabBtnStyle(tab === "collection")}" onclick="switchRecordsAndDexTab('collection')">🗺️ 全球団・経路踏破</button>
+        <button type="button" style="${tabBtnStyle(tab === "legends")}" onclick="switchRecordsAndDexTab('legends')">📊 NPB・MLB歴代目安</button>
+      </div>
+      <div>${contentHtml}</div>
+    </div>
+  `;
+}
+
+function switchRecordsAndDexTab(tabKey) {
+  isMyRecordsResetConfirmOpen = false;
+  isReplayDexResetConfirmOpen = false;
+  isNpb12MasteryResetConfirmOpen = false;
+  const root = document.getElementById("recordsDexModalRoot");
+  if (!root || !root.parentNode) return;
+  root.outerHTML = buildRecordsAndDexModalHtml(tabKey);
+}
+
+function toggleMyRecordsResetConfirm(show) {
+  isMyRecordsResetConfirmOpen = Boolean(show);
+  const root = document.getElementById("recordsDexModalRoot");
+  if (!root || !root.parentNode) return;
+  root.outerHTML = buildRecordsAndDexModalHtml("records");
+}
+
+function confirmResetMyRecordsInModal() {
+  if (typeof clearMyRecords === "function") clearMyRecords();
+  isMyRecordsResetConfirmOpen = false;
+  const root = document.getElementById("recordsDexModalRoot");
+  if (root && root.parentNode) {
+    root.outerHTML = buildRecordsAndDexModalHtml("records");
+  }
+  if (typeof pushGameToast === "function") {
+    pushGameToast("🗑️ マイレコードをリセット", "歴代マイレコードを初期化しました。");
+  }
+}
+
+function openRecordsAndDexModal(activeTab = "records") {
+  const modal = document.getElementById("eventModal");
+  if (modal && modal.style.display === "flex") {
+    if (typeof pushGameToast === "function") {
+      pushGameToast("ℹ️ お知らせ", "表示中のダイアログを閉じてから記録帳・図鑑を開いてください。");
+    }
+    return;
+  }
+  isMyRecordsResetConfirmOpen = false;
+  return triggerEvent({
+    title: "🏆 記録帳・全称号図鑑",
+    phaseLabel: "キャリア記録帳",
+    phaseIcon: "🏆",
+    tone: "neutral",
+    html: buildRecordsAndDexModalHtml(activeTab),
+    wide: true,
+    forceShow: true,
+    choices: [{ label: "閉じる", value: true }]
+  });
+}
+
 function getNextActionTickerInfo() {
   if (!player || player.isRetired) return null;
   const c1 = player.current1 || {};
@@ -2520,6 +4004,24 @@ function getNextActionTickerInfo() {
   }
   if (bestNear) {
     return { text: bestNear.text, cls: "is-hot" };
+  }
+
+  // 2.5. NPB/MLB 実在レジェンド記録目安への接近通知
+  if ((player.leagueMode === "NPB" || player.leagueMode === "MLB") && typeof evaluateLegendRecordProgress === "function") {
+    const legList = evaluateLegendRecordProgress(player, { includeUnplayed: false });
+    let bestLeg = null;
+    legList.forEach(item => {
+      if (item.league !== player.leagueMode || item.remaining === null || item.remaining <= 0) return;
+      const thresh = (item.key === "h" || item.key === "so") ? 50 : 15;
+      if (item.remaining <= thresh) {
+        if (!bestLeg || item.remaining < bestLeg.remaining) {
+          bestLeg = item;
+        }
+      }
+    });
+    if (bestLeg && bestLeg.nextGoalText) {
+      return { text: `📊 ${bestLeg.nextGoalText}！`, cls: "is-hot" };
+    }
   }
 
   // 3. 2軍（またはマイナー）で好成績
@@ -4149,9 +5651,61 @@ function updatePitcherTables(tInfo) {
   decorateCareerStatsTable(document.getElementById("tablePitcher2"), "pitcher2");
 }
 
+function showRareMilestoneToast(rareList) {
+  if (!Array.isArray(rareList) || rareList.length === 0 || typeof document === "undefined") return;
+  let host = document.getElementById("rareMilestoneToastHost");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "rareMilestoneToastHost";
+    host.style.cssText = "position:fixed; top:16px; right:16px; z-index:99999; display:flex; flex-direction:column; gap:8px; max-width:340px; pointer-events:none;";
+    document.body.appendChild(host);
+  }
+  rareList.forEach(m => {
+    const isMythic = m.tier === "mythic";
+    const toast = document.createElement("div");
+    toast.style.cssText = isMythic
+      ? "background:linear-gradient(135deg,#3b0764 0%,#7c2d12 100%); color:#fef3c7; border:1.5px solid #f59e0b; border-radius:10px; padding:10px 13px; box-shadow:0 8px 24px rgba(0,0,0,0.32); pointer-events:auto; transition:opacity 0.35s ease, transform 0.35s ease; font-size:12.5px;"
+      : "background:linear-gradient(135deg,#1e1b4b 0%,#312e81 100%); color:#eef2ff; border:1.5px solid #a78bfa; border-radius:10px; padding:10px 13px; box-shadow:0 8px 24px rgba(0,0,0,0.28); pointer-events:auto; transition:opacity 0.35s ease, transform 0.35s ease; font-size:12.5px;";
+    const tierBadge = isMythic
+      ? `<span style="background:linear-gradient(90deg,#f59e0b,#ef4444); color:#fff; font-size:10px; font-weight:800; padding:1px 6px; border-radius:999px; margin-left:6px;">MYTHIC</span>`
+      : `<span style="background:#7c3aed; color:#fff; font-size:10px; font-weight:800; padding:1px 6px; border-radius:999px; margin-left:6px;">RARE</span>`;
+    toast.innerHTML = `
+      <div style="font-weight:800; font-size:12px; color:#fde68a; margin-bottom:2px;">🌟 レア称号獲得！${tierBadge}</div>
+      <div style="font-weight:800; font-size:13.5px;">${m.icon || "🌟"} ${escapeEventModalHtml(m.name)}</div>
+      <div style="font-size:11px; opacity:0.92; margin-top:2px;">${escapeEventModalHtml(m.desc)}</div>
+    `;
+    host.appendChild(toast);
+    setTimeout(() => {
+      toast.style.opacity = "0";
+      toast.style.transform = "translateY(-6px)";
+      setTimeout(() => {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, 380);
+    }, 5200);
+  });
+}
+
+function buildRareMilestoneBadgeHtml(m, compact = false) {
+  const isMythic = m.tier === "mythic";
+  const bg = isMythic
+    ? "background:linear-gradient(135deg,#4c1d95 0%,#9a3412 100%); color:#fef3c7; border:1px solid #f59e0b; box-shadow:0 1px 4px rgba(217,119,6,0.35);"
+    : "background:linear-gradient(135deg,#312e81 0%,#4338ca 100%); color:#eef2ff; border:1px solid #a78bfa; box-shadow:0 1px 4px rgba(79,70,229,0.28);";
+  const tierLabel = isMythic ? "MYTHIC" : "RARE";
+  const pad = compact ? "2px 8px" : "3px 9px";
+  return `<span class="milestone-badge milestone-badge-rare" style="display:inline-flex; align-items:center; gap:4px; padding:${pad}; border-radius:999px; font-weight:800; font-size:11.5px; ${bg}" title="${escapeEventModalHtml(m.desc)}"><span style="font-size:9px; padding:0 4px; border-radius:4px; background:rgba(255,255,255,0.22);">${tierLabel}</span>${m.icon || "🌟"} ${escapeEventModalHtml(m.name)}</span>`;
+}
+
 function getUnlockedMilestoneObjects() {
-  const ids = player.milestones || [];
-  return milestoneDefs.filter(m => ids.includes(m.id));
+  if (typeof getUnlockedNormalMilestoneObjects === "function") {
+    return getUnlockedNormalMilestoneObjects(player);
+  }
+  const ids = (player && Array.isArray(player.milestones)) ? player.milestones : [];
+  const rareIds = new Set(
+    (typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS))
+      ? RARE_MILESTONE_DEFS.map(r => r.id)
+      : []
+  );
+  return milestoneDefs.filter(m => !rareIds.has(m.id) && ids.includes(m.id));
 }
 
 function renderMilestoneBar() {
@@ -4159,16 +5713,52 @@ function renderMilestoneBar() {
   if (!bar) return;
   bar.style.display = "";
   const isP = Boolean(player.isPitcher);
-  const eligibleTotal = milestoneDefs.filter(m => !m.role || m.role === (isP ? "pitcher" : "batter")).length;
-  const unlocked = getUnlockedMilestoneObjects();
-  if (unlocked.length === 0) {
-    bar.innerHTML = `<span><b>🎖️ 獲得称号:</b> まだありません</span>`;
-    return;
+  const rareDefs = (typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS)) ? RARE_MILESTONE_DEFS : [];
+  const rareIdSet = new Set(rareDefs.map(r => r.id));
+  const eligibleNormalTotal = milestoneDefs.filter(m => !rareIdSet.has(m.id) && (!m.role || m.role === (isP ? "pitcher" : "batter"))).length;
+  const eligibleRareTotal = rareDefs.filter(m => !m.role || m.role === (isP ? "pitcher" : "batter")).length;
+  const eligibleTotal = eligibleNormalTotal + eligibleRareTotal;
+
+  const unlockedNormal = getUnlockedMilestoneObjects();
+  const unlockedRare = typeof getUnlockedRareMilestoneObjects === "function"
+    ? getUnlockedRareMilestoneObjects(player)
+    : [];
+  const totalUnlocked = unlockedNormal.length + unlockedRare.length;
+
+  let summaryEl = document.getElementById("milestoneBarSummary");
+  let listEl = document.getElementById("milestoneBadgeList");
+  if (!summaryEl || !listEl) {
+    bar.innerHTML = `
+      <div class="milestone-bar-header" style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;">
+        <span id="milestoneBarSummary"></span>
+        <button type="button" id="milestoneToggleBtn" onclick="toggleMilestoneBar()" aria-expanded="true" aria-controls="milestoneBadgeList" style="background:#ffffff; color:#92400e; border:1px solid #f59e0b; border-radius:999px; padding:2px 10px; font-size:11px; font-weight:700; cursor:pointer; margin:0; box-shadow:none; white-space:nowrap;">▲ 称号を折りたたむ</button>
+      </div>
+      <div id="milestoneBadgeList" style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; width:100%;"></div>
+    `;
+    summaryEl = document.getElementById("milestoneBarSummary");
+    listEl = document.getElementById("milestoneBadgeList");
   }
-  const badges = unlocked
-    .map(m => `<span class="milestone-badge" title="${m.desc}">${m.icon} ${m.name}</span>`)
-    .join("");
-  bar.innerHTML = `<span><b>🎖️ 獲得称号 (${unlocked.length}/${eligibleTotal}):</b></span>${badges}`;
+
+  const rareSummaryTag = unlockedRare.length > 0
+    ? ` <span style="display:inline-block; background:linear-gradient(90deg,#7c3aed,#d97706); color:#fff; padding:1px 7px; border-radius:999px; font-size:10.5px; font-weight:800; margin-left:4px;">🌟 レア ${unlockedRare.length}/${eligibleRareTotal}</span>`
+    : "";
+
+  if (totalUnlocked === 0) {
+    summaryEl.innerHTML = isMilestonesHidden
+      ? `<b>🎖️ 獲得称号 (0/${eligibleTotal}):</b> <span style="opacity:0.75;">折りたたみ中</span>`
+      : `<b>🎖️ 獲得称号:</b> まだありません`;
+    listEl.innerHTML = "";
+  } else {
+    summaryEl.innerHTML = isMilestonesHidden
+      ? `<b>🎖️ 獲得称号 (${totalUnlocked}/${eligibleTotal}):</b>${rareSummaryTag} <span style="opacity:0.75;">折りたたみ中</span>`
+      : `<b>🎖️ 獲得称号 (${totalUnlocked}/${eligibleTotal}):</b>${rareSummaryTag}`;
+    const rareHtml = unlockedRare.map(m => buildRareMilestoneBadgeHtml(m, true)).join("");
+    const normalHtml = unlockedNormal
+      .map(m => `<span class="milestone-badge" title="${escapeEventModalHtml(m.desc)}">${m.icon} ${escapeEventModalHtml(m.name)}</span>`)
+      .join("");
+    listEl.innerHTML = rareHtml + normalHtml;
+  }
+  syncMilestoneBarToggleState();
 }
 
 function getCareerHighlights() {
@@ -4762,24 +6352,58 @@ function buildChallengesBadgeHtml(p = player, showAllOnRetire = false) {
   const visibleCatalog = typeof getActiveChallengesCatalog === "function"
     ? getActiveChallengesCatalog(unlockedIds)
     : CHALLENGES_CATALOG;
-  const items = showAllOnRetire
-    ? visibleCatalog
-    : visibleCatalog.filter(c => unlockedIds.includes(c.id) || (p.challengeMode && p.challengeTargetId === c.id));
-  if (items.length === 0) return "";
+  const doneItems = visibleCatalog.filter(c => unlockedIds.includes(c.id));
+  const targetOnlyItems = visibleCatalog.filter(c => !unlockedIds.includes(c.id) && p.challengeMode && p.challengeTargetId === c.id);
+  const remainingItems = visibleCatalog.filter(c => !unlockedIds.includes(c.id) && !(p.challengeMode && p.challengeTargetId === c.id));
 
-  const pillsHtml = items.map(c => {
-    const done = unlockedIds.includes(c.id);
-    const isTarget = p.challengeMode && p.challengeTargetId === c.id;
-    const bg = done ? "#fef3c7" : "#f1f5f9";
-    const border = done ? "#f59e0b" : (isTarget ? "#3b82f6" : "#cbd5e1");
-    const col = done ? "#92400e" : "#64748b";
-    const prefix = done ? "✅ " : (isTarget ? "🎯 " : "");
-    return `<span title="${c.desc}" style="display:inline-block; padding:2px 8px; margin:2px 4px 2px 0; border-radius:999px; background:${bg}; border:1px solid ${border}; color:${col}; font-size:11.5px; font-weight:700;">${prefix}${c.badge} ${c.title}</span>`;
-  }).join("");
+  if (!showAllOnRetire && doneItems.length === 0 && targetOnlyItems.length === 0) return "";
+  if (showAllOnRetire && visibleCatalog.length === 0) return "";
 
-  return `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a;">
-    <div style="font-size:12px; font-weight:800; color:#92400e; margin-bottom:4px;">🏆 チャレンジ達成バッジ (${unlockedIds.length} / ${visibleCatalog.length})${p.challengeMode && p.agentPolicy === "MONEY" ? " ｜ 💰MONEY型" : ""}</div>
-    <div>${pillsHtml}</div>
+  const renderChallengePill = (c, mode) => {
+    const isDone = mode === "done";
+    const isTarget = mode === "target";
+    const bg = isDone
+      ? "linear-gradient(135deg, #ecfdf5 0%, #fef3c7 100%)"
+      : (isTarget ? "#eff6ff" : "#f8fafc");
+    const border = isDone ? "#10b981" : (isTarget ? "#3b82f6" : "#cbd5e1");
+    const col = isDone ? "#065f46" : (isTarget ? "#1e40af" : "#64748b");
+    const prefix = isDone ? "🔒 " : (isTarget ? "🎯 " : "");
+    return `<span title="${escapeEventModalHtml(c.desc)}" style="display:inline-flex; align-items:center; gap:3px; padding:3px 9px; border-radius:999px; background:${bg}; border:1px solid ${border}; color:${col}; font-size:11.5px; font-weight:700;">${prefix}${c.badge} ${escapeEventModalHtml(c.title)}</span>`;
+  };
+
+  const mainItemsHtml = [
+    ...doneItems.map(c => renderChallengePill(c, "done")),
+    ...targetOnlyItems.map(c => renderChallengePill(c, "target"))
+  ].join("");
+
+  const policyBadge = p.challengeMode && p.agentPolicy === "MONEY"
+    ? ` <span style="display:inline-block; padding:1px 7px; border-radius:999px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-size:11px; font-weight:700;">💰 MONEY型代理人縛り</span>`
+    : "";
+
+  const unachievedDetailsHtml = showAllOnRetire && remainingItems.length > 0
+    ? `<details style="margin-top:6px;">
+        <summary style="cursor:pointer; font-size:11.5px; font-weight:700; color:#475569; user-select:none;">未達成の縛り称号一覧 (${remainingItems.length}個)</summary>
+        <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:5px;">
+          ${remainingItems.map(c => renderChallengePill(c, "pending")).join("")}
+        </div>
+      </details>`
+    : "";
+
+  const headerLabel = showAllOnRetire ? "🔒 獲得縛り称号・チャレンジ実績" : "🔒 獲得縛り称号";
+  const boxBg = doneItems.length > 0
+    ? "linear-gradient(135deg, #f0fdf4 0%, #fffbeb 100%)"
+    : "#f8fafc";
+  const boxBorder = doneItems.length > 0 ? "#86efac" : "#cbd5e1";
+  const headerColor = doneItems.length > 0 ? "#065f46" : "#334155";
+
+  return `<div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:${boxBg}; border:1px solid ${boxBorder};">
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; font-weight:800; color:${headerColor}; margin-bottom:${(doneItems.length + targetOnlyItems.length) > 0 ? "5px" : "2px"};">
+      <span>${headerLabel} (${doneItems.length} / ${visibleCatalog.length})</span>${policyBadge}
+    </div>
+    ${(doneItems.length + targetOnlyItems.length) > 0
+      ? `<div style="display:flex; flex-wrap:wrap; gap:5px;">${mainItemsHtml}</div>`
+      : `<div style="font-size:11.5px; color:#64748b;">獲得済みの縛り称号はまだありません</div>`}
+    ${unachievedDetailsHtml}
   </div>`;
 }
 
@@ -4800,6 +6424,70 @@ function renderCareerReport(canvasId, listId, abilityCanvasId = null) {
   listEl.innerHTML = challengeBadgesHtml + entries.map(e =>
     `<div style="padding:4px 0; border-bottom:1px dashed #e2e8f0;"><span style="color:#1e40af; font-weight:700;">${e.year}年（${e.age}歳）：</span>${e.text}</div>`
   ).join("");
+}
+
+function collectPlayerTeamTrail(p) {
+  const list = [];
+  const seen = new Set();
+  if (!p) return list;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  hist.forEach(h => {
+    if (!h) return;
+    const tn = (h.teamName || (h.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(h.teamKey)?.name : "") || "").trim();
+    if (!tn || tn === "不明" || tn.includes("兵役") || tn.includes("尚武")) return;
+    const base = tn.split("(")[0].trim();
+    if (base && !seen.has(base)) {
+      seen.add(base);
+      list.push(base);
+    }
+  });
+  const curName = p.teamKey && typeof getTeamInfo === "function" ? (getTeamInfo(p.teamKey)?.name || "").split("(")[0].trim() : "";
+  if (curName && curName !== "不明" && !curName.includes("兵役") && !curName.includes("尚武") && !seen.has(curName)) {
+    seen.add(curName);
+    list.push(curName);
+  }
+  return list;
+}
+
+function collectPlayerTitleSummary(p) {
+  const map = {};
+  if (!p || !Array.isArray(p.history)) return [];
+  p.history.forEach(h => {
+    if (!h || !Array.isArray(h.titles)) return;
+    h.titles.forEach(t => {
+      if (!t) return;
+      const tn = typeof t === "string" ? t.trim() : String(t.name || "").trim();
+      if (!tn || tn.startsWith("兵役完了")) return;
+      const tc = (typeof t === "object" && t.class) ? String(t.class) : "t-awd";
+      if (!map[tn]) map[tn] = { name: tn, class: tc, count: 0 };
+      map[tn].count += 1;
+    });
+  });
+  return Object.values(map).sort((a, b) => {
+    const aMonthly = a.name.startsWith("月間MVP") ? 1 : 0;
+    const bMonthly = b.name.startsWith("月間MVP") ? 1 : 0;
+    if (aMonthly !== bMonthly) return aMonthly - bMonthly;
+    return b.count - a.count;
+  });
+}
+
+function selectLegacyTopHighlights(entries, maxCount = 5) {
+  if (!Array.isArray(entries) || entries.length === 0) return [];
+  if (entries.length <= maxCount) return entries;
+  const ranked = entries.map((e, idx) => {
+    const txt = String((e && e.text) || "");
+    let w = 0;
+    if (/殿堂|名球会|永久欠番|2000本|200勝|250セーブ|400本|300勝|三冠王/.test(txt)) w += 100;
+    if (/MVP|沢村賞|サイ・ヤング|日本一|ワールドシリーズ|WS|WBC|世界一/.test(txt)) w += 70;
+    if (/MLB|メジャー|ポスティング|FA/.test(txt)) w += 45;
+    if (/初タイトル|1000本|100勝|100セーブ|200本|2000奪三振|10億円|5億円/.test(txt)) w += 35;
+    if (/ドラフト|プロキャリア|1億円/.test(txt)) w += 20;
+    if (/現役生活に幕/.test(txt)) w += 15;
+    return { e, w, idx };
+  });
+  ranked.sort((a, b) => (b.w - a.w) || (b.idx - a.idx));
+  const pickedIdx = new Set(ranked.slice(0, maxCount).map(x => x.idx));
+  return entries.filter((_, idx) => pickedIdx.has(idx));
 }
 
 function processRetirement() {
@@ -4895,6 +6583,12 @@ function processRetirement() {
   }
   const unlockedMilestones = !isAmateurRetire ? getUnlockedMilestoneObjects() : [];
   if (!isAmateurRetire) {
+    if (typeof unlockMilestonesInDex === "function") {
+      unlockMilestonesInDex(player.milestones || [], player);
+    }
+    if (typeof updateCareerMyRecords === "function") {
+      updateCareerMyRecords(player, { includeCurrent: false });
+    }
     const histList = Array.isArray(player.history) ? player.history : [];
     const teamPath = [];
     histList.forEach(h => {
@@ -4924,6 +6618,13 @@ function processRetirement() {
         player.isMeikyukai = true;
       }
     }
+    if (typeof checkMilestones === "function") {
+      checkMilestones(null, []);
+    }
+    const unlockedMilestonesAfterLegacy = getUnlockedMilestoneObjects();
+    const unlockedRareAfterLegacy = typeof getUnlockedRareMilestoneObjects === "function"
+      ? getUnlockedRareMilestoneObjects(player)
+      : [];
     if (typeof evaluateAndUnlockChallenges === "function") {
       evaluateAndUnlockChallenges(player, {
         mlbHofInducted: Boolean(legacy && legacy.mlbHof && legacy.mlbHof.inducted),
@@ -4931,9 +6632,19 @@ function processRetirement() {
         isMeikyukai: Boolean(legacy && legacy.npbHof && legacy.npbHof.meikyukai)
       });
     }
-    if (unlockedMilestones.length > 0) {
-      const mStr = unlockedMilestones.map(m => `${m.icon}${m.name}`).join("・");
-      statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>獲得称号 (${unlockedMilestones.length}個):</b> ${mStr}</span><br>`;
+    if (typeof updateReplayDexFromPlayer === "function") {
+      updateReplayDexFromPlayer(player, { isRetired: true });
+    }
+    if (typeof updateNpb12MasteryFromPlayer === "function") {
+      updateNpb12MasteryFromPlayer(player, { isRetired: true });
+    }
+    if (unlockedRareAfterLegacy.length > 0) {
+      const rareStr = unlockedRareAfterLegacy.map(m => `${m.icon || "🌟"}${m.name}`).join("・");
+      statsHtml += `<span style="display:inline-block; margin-top:5px; color:#6d28d9;"><b>🌟 獲得レア称号 (${unlockedRareAfterLegacy.length}個):</b> ${rareStr}</span><br>`;
+    }
+    if (unlockedMilestonesAfterLegacy.length > 0) {
+      const mStr = unlockedMilestonesAfterLegacy.map(m => `${m.icon}${m.name}`).join("・");
+      statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>獲得称号 (${unlockedMilestonesAfterLegacy.length}個):</b> ${mStr}</span><br>`;
     }
     const highlights = getCareerHighlights();
     if (highlights) {
@@ -4962,7 +6673,27 @@ function processRetirement() {
   if (legacyCardEl) {
     const leg = !isAmateurRetire ? (player.careerLegacy || (typeof evaluateRetirementLegacy === "function" ? evaluateRetirementLegacy(player) : null)) : null;
     if (!isAmateurRetire && leg) {
+      const legacyScore = resolveArchiveScoreValue({
+        careerScore: finalScore,
+        totalSalary: tSalary,
+        hits: c1.h || 0,
+        hr: c1.hr || 0,
+        rbi: c1.rbi || 0,
+        sb: c1.sb || 0,
+        wins: c1.w || 0,
+        saves: c1.sv || 0,
+        holds: c1.hld || 0,
+        so: c1.so || 0,
+        games: cG1,
+        titlesCount: player.totalTitles || 0,
+        legacyGrade: leg.grade,
+        isPitcher: isP
+      });
+      const legacyScoreTier = getArchiveScoreTier(legacyScore);
       legacyCardEl.style.display = "block";
+      legacyCardEl.style.border = legacyScoreTier.cardBorder;
+      legacyCardEl.style.borderLeft = legacyScoreTier.cardBorderLeft;
+      legacyCardEl.style.background = legacyScoreTier.legacyCardBg;
       const gradeColors = {
         SSS: "#b91c1c", SS: "#b45309", S: "#1d4ed8", A: "#0f766e", B: "#334155", C: "#475569", D: "#64748b"
       };
@@ -4991,17 +6722,141 @@ function processRetirement() {
         ? `<div><b>🏅 永久欠番決定:</b> ${leg.retiredNumbers.map(r => `<span style="color:#b45309; font-weight:700;">${r.teamName}${r.uniformNumber ? `（#${r.uniformNumber}）` : ""}</span>[${r.years}年 / WAR ${r.war.toFixed(1)}]`).join("・")}</div>`
         : `<div><b>🏅 永久欠番:</b> <span style="color:#64748b;">該当なし</span></div>`;
 
-      legacyCardEl.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid #cbd5e1; padding-bottom:8px; margin-bottom:8px;">
-          <b style="font-size:15px; color:#0f172a;">🏛️ キャリアレガシー＆殿堂・JAWS評価</b>
-          <span style="padding:3px 10px; border-radius:999px; background:${gCol}; color:#fff; font-weight:800; font-size:13px;">総合評価 ${leg.grade}（${leg.gradeLabel}${leg.isPrimaryReliever ? " / リリーフ専任基準" : ""}）</span>
+      let legendBenchmarkHtml = "";
+      if (typeof evaluateLegendRecordProgress === "function") {
+        const legProg = evaluateLegendRecordProgress(player, { includeUnplayed: false });
+        const reached = legProg.filter(it => it.stageLevel >= 1).sort((a, b) => b.stageLevel - a.stageLevel);
+        const nearList = legProg
+          .filter(it => it.remaining !== null && it.remaining > 0 && ((it.key === "h" || it.key === "so") ? it.remaining <= 50 : it.remaining <= 15))
+          .sort((a, b) => a.remaining - b.remaining);
+        const lines = [];
+        if (reached.length > 0) {
+          lines.push(`<div><b>📊 歴代レジェンド記録目安：</b>${reached.slice(0, 4).map(it => `<span style="display:inline-block; padding:1px 7px; margin:1px 4px 1px 0; border-radius:999px; background:#fef3c7; border:1px solid #f59e0b; color:#92400e; font-size:11.5px; font-weight:700;">${escapeEventModalHtml(it.label)}(${it.current.toLocaleString()}${it.unit}): ${escapeEventModalHtml(it.stageText)}</span>`).join("")}</div>`);
+        }
+        if (nearList.length > 0) {
+          const prefix = reached.length > 0 ? "<b>到達目前：</b>" : "<b>📊 歴代レジェンド記録目安（到達目前）：</b>";
+          lines.push(`<div style="font-size:12px; color:#475569;">${prefix}${nearList.slice(0, 2).map(it => `${escapeEventModalHtml(it.label)} ${escapeEventModalHtml(it.nextGoalText)}`).join(" ／ ")}</div>`);
+        }
+        if (lines.length > 0) {
+          legendBenchmarkHtml = `<div style="margin-top:6px; padding-top:6px; border-top:1px dashed #cbd5e1;">${lines.join("")}</div>`;
+        }
+      }
+
+      const retiredRareList = (typeof getUnlockedRareMilestoneObjects === "function"
+        ? getUnlockedRareMilestoneObjects(player)
+        : []).slice().sort((a, b) => ((b.tier === "mythic" ? 1 : 0) - (a.tier === "mythic" ? 1 : 0)));
+      const retiredNormalList = typeof getUnlockedMilestoneObjects === "function"
+        ? getUnlockedMilestoneObjects()
+        : [];
+      const legacyTeamList = collectPlayerTeamTrail(player);
+      const legacyTitleSummary = collectPlayerTitleSummary(player).filter(t => !t.name.startsWith("月間MVP"));
+      const totalChampsLeg =
+        (player.leagueChampions || 0) +
+        (player.japanChampions || 0) +
+        (player.wsChampions || 0) +
+        (player.kboChampions || 0) +
+        (player.cpblChampions || 0);
+      const champParts = [];
+      if ((player.japanChampions || 0) > 0) champParts.push(`日本一${player.japanChampions}回`);
+      if ((player.wsChampions || 0) > 0) champParts.push(`WS制覇${player.wsChampions}回`);
+      if ((player.kboChampions || 0) > 0) champParts.push(`韓国S制覇${player.kboChampions}回`);
+      if ((player.cpblChampions || 0) > 0) champParts.push(`台湾S制覇${player.cpblChampions}回`);
+      if ((player.leagueChampions || 0) > 0) champParts.push(`リーグ優勝${player.leagueChampions}回`);
+      const retiredChallengeIds = Array.isArray(player.challengesUnlocked) ? player.challengesUnlocked : [];
+      const highlightGridHtml = `
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:6px; margin-bottom:8px; font-variant-numeric:tabular-nums;">
+          <div style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:6px 8px;">
+            <div style="font-size:10.5px; color:#64748b; font-weight:700;">🏟️ 在籍球団数</div>
+            <div style="font-size:13px; font-weight:800; color:#0f172a;">${legacyTeamList.length || 1}球団${player.hasPlayedMLB ? ` <span class="title-badge" style="background:#1a365d;">MLB</span>` : ""}</div>
+            ${legacyTeamList.length > 0 ? `<div style="font-size:10.5px; color:#475569; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeEventModalHtml(legacyTeamList.join(" → "))}">${escapeEventModalHtml(legacyTeamList.join(" → "))}</div>` : ""}
+          </div>
+          <div style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:6px 8px;">
+            <div style="font-size:10.5px; color:#64748b; font-weight:700;">👑 主要実績・優勝</div>
+            <div style="font-size:13px; font-weight:800; color:${totalChampsLeg > 0 ? "#1d4ed8" : "#0f172a"};">優勝${totalChampsLeg}回 / タイトル${player.totalTitles || 0}個</div>
+            <div style="font-size:10.5px; color:#475569;">${champParts.length > 0 ? escapeEventModalHtml(champParts.join("・")) : "チーム優勝未経験"}</div>
+          </div>
+          <div style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; padding:6px 8px;">
+            <div style="font-size:10.5px; color:#64748b; font-weight:700;">🌟 獲得称号サマリー</div>
+            <div style="font-size:13px; font-weight:800; color:${retiredRareList.length > 0 ? "#b45309" : "#0f172a"};">レア ${retiredRareList.length} / 縛り ${retiredChallengeIds.length} / 通常 ${retiredNormalList.length}</div>
+            <div style="font-size:10.5px; color:#b7791f; font-weight:700;">生涯年俸 ${formatMoney(tSalary)}円</div>
+          </div>
         </div>
-        <div><b>📊 通算JAWS（1軍公式戦）:</b> <span style="color:#1d4ed8; font-weight:800;">通算WAR ${leg.total.careerWAR.toFixed(1)}</span> / <b>Peak7 ${leg.total.peak7WAR.toFixed(1)}</b> / <b style="color:#0f766e;">JAWS ${leg.total.jaws.toFixed(1)}</b></div>
-        ${lgRows.length > 0 ? `<div style="font-size:12.5px; color:#334155; margin-top:2px;">${lgRows.join("")}</div>` : ""}
-        ${hofBadges.length > 0 ? `<div style="margin-top:6px;">${hofBadges.join("")}</div>` : ""}
-        <div style="margin-top:4px;">${mlbHofHtml}</div>
-        <div style="margin-top:4px;">${retiredNumHtml}</div>
+      `;
+
+      const legacyTitleBadgesHtml = legacyTitleSummary.length > 0
+        ? legacyTitleSummary.map(t => {
+            const cntTxt = t.count > 1 ? ` ×${t.count}` : "";
+            return `<span class="title-badge ${escapeEventModalHtml(t.class || "t-awd")}" style="font-size:11px; margin:1px 3px 1px 0;">👑 ${escapeEventModalHtml(t.name)}${cntTxt}</span>`;
+          }).join("")
+        : ((player.totalTitles || 0) > 0
+            ? `<span style="font-size:12px; color:#334155; font-weight:700;">計 ${player.totalTitles}個</span>`
+            : `<span style="font-size:12px; color:#64748b;">獲得タイトルなし</span>`);
+
+      const legacyAchievementsBoxHtml = `
+        <div style="margin-top:8px; padding:9px 11px; border-radius:8px; background:#ffffff; border:1px solid #cbd5e1; font-variant-numeric:tabular-nums;">
+          <div style="font-weight:800; font-size:12.5px; color:#0f172a; margin-bottom:5px;">🏆 主要実績・殿堂・タイトル</div>
+          <div><b>📊 通算JAWS（1軍公式戦）:</b> <span style="color:#1d4ed8; font-weight:800;">通算WAR ${leg.total.careerWAR.toFixed(1)}</span> / <b>Peak7 ${leg.total.peak7WAR.toFixed(1)}</b> / <b style="color:#0f766e;">JAWS ${leg.total.jaws.toFixed(1)}</b></div>
+          ${lgRows.length > 0 ? `<div style="font-size:12px; color:#334155; margin-top:2px;">${lgRows.join("")}</div>` : ""}
+          <div style="margin-top:5px;"><b>👑 獲得タイトル:</b> ${legacyTitleBadgesHtml}</div>
+          ${hofBadges.length > 0 ? `<div style="margin-top:5px;">${hofBadges.join("")}</div>` : ""}
+          <div style="margin-top:4px;">${mlbHofHtml}</div>
+          <div style="margin-top:3px;">${retiredNumHtml}</div>
+        </div>
+      `;
+
+      const legCareerHigh = typeof getCareerHighlights === "function" ? getCareerHighlights() : null;
+      const legCareerHighText = legCareerHigh
+        ? (legCareerHigh.isPitcher
+          ? `${legCareerHigh.yearLabel}: 防御率 ${legCareerHigh.eraStr} / ${legCareerHigh.w}勝 / ${legCareerHigh.hld}H / ${legCareerHigh.sv}S / ${legCareerHigh.so}振`
+          : `${legCareerHigh.yearLabel}: 打率 ${legCareerHigh.avgStr} / ${legCareerHigh.h}安 / ${legCareerHigh.hr}本 / ${legCareerHigh.rbi}点`)
+        : "";
+      const legHighlightEntries = typeof buildCareerHighlightEntries === "function" ? buildCareerHighlightEntries() : [];
+      const topHighlightLines = selectLegacyTopHighlights(legHighlightEntries, 5);
+      const careerHighlightsSummaryHtml = (legCareerHighText || topHighlightLines.length > 0)
+        ? `
+          <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#ffffff; border:1px solid #cbd5e1; font-variant-numeric:tabular-nums;">
+            <div style="font-weight:800; font-size:12.5px; color:#0f172a; margin-bottom:4px;">✨ キャリアハイ＆主なハイライト</div>
+            ${legCareerHighText ? `<div style="font-size:12px; color:#1e40af; font-weight:700; margin-bottom:${topHighlightLines.length > 0 ? "4px" : "0"};">🔥 キャリアハイ（${escapeEventModalHtml(legCareerHighText)}）</div>` : ""}
+            ${topHighlightLines.length > 0 ? `<div style="display:flex; flex-direction:column; gap:2px; font-size:11.5px; color:#334155;">${topHighlightLines.map(e => `<div>• <b>${e.year}年(${e.age}歳)</b> ${e.text}</div>`).join("")}</div>` : ""}
+          </div>
+        `
+        : "";
+
+      const retiredRareHtml = retiredRareList.length > 0
+        ? `
+          <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border:1.5px solid #f59e0b;">
+            <div style="font-weight:800; font-size:12.5px; color:#92400e; margin-bottom:5px;">🌟 獲得レア・超高難易度称号 (${retiredRareList.length}個)</div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              ${retiredRareList.map(m => buildRareMilestoneBadgeHtml(m, false)).join("")}
+            </div>
+          </div>
+        `
+        : "";
+      const retiredNormalHtml = retiredNormalList.length > 0
+        ? `
+          <div style="margin-top:8px; padding:8px 10px; border-radius:8px; background:#f8fafc; border:1px solid #cbd5e1;">
+            <div style="font-weight:800; font-size:12.5px; color:#334155; margin-bottom:5px;">🎖️ 獲得通常称号 (${retiredNormalList.length}個)</div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+              ${retiredNormalList.map(m => `<span class="milestone-badge" title="${escapeEventModalHtml(m.desc)}">${m.icon} ${escapeEventModalHtml(m.name)}</span>`).join("")}
+            </div>
+          </div>
+        `
+        : "";
+      legacyCardEl.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; border-bottom:1px solid ${legacyScoreTier.headerDivider}; padding-bottom:8px; margin-bottom:8px;">
+          <b style="font-size:15px; color:#0f172a;">🏛️ キャリアレガシー＆殿堂・JAWS評価</b>
+          <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-variant-numeric:tabular-nums;">
+            <span style="display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:12.5px; font-weight:800; white-space:nowrap; ${legacyScoreTier.badgeStyle}" title="キャリアスコア帯: ${escapeEventModalHtml(legacyScoreTier.label)}">⭐ ${legacyScore.toLocaleString()} pt（${escapeEventModalHtml(legacyScoreTier.label)}）</span>
+            <span style="padding:3px 10px; border-radius:999px; background:${gCol}; color:#fff; font-weight:800; font-size:13px; white-space:nowrap;">総合評価 ${leg.grade}（${leg.gradeLabel}${leg.isPrimaryReliever ? " / リリーフ専任基準" : ""}）</span>
+          </div>
+        </div>
+        ${highlightGridHtml}
+        ${legacyAchievementsBoxHtml}
+        ${careerHighlightsSummaryHtml}
+        ${retiredRareHtml}
         ${buildChallengesBadgeHtml(player, true)}
+        ${retiredNormalHtml}
+        ${legendBenchmarkHtml}
       `;
     } else {
       legacyCardEl.style.display = "none";
@@ -5191,18 +7046,90 @@ function processRetirement() {
   if (!isAmateurRetire && !player.archived) {
     player.archived = true;
     const prSummary = isP ? calcPitcherRates(c1) : null;
+    const brSummary = !isP ? calcRates(c1) : null;
     const hldPart = (c1.hld || 0) > 0 ? `${c1.hld}H ` : "";
     const statsSummaryText = isP
       ? `${c1.w || 0}勝${c1.l || 0}敗 ${hldPart}${c1.sv || 0}S ${c1.so || 0}振 (${prSummary.era})`
       : `${c1.h || 0}安 ${c1.hr || 0}本 ${c1.rbi || 0}点`;
+    const finalNormalMilestones = typeof getUnlockedMilestoneObjects === "function" ? getUnlockedMilestoneObjects() : unlockedMilestones;
+    const finalRareMilestones = typeof getUnlockedRareMilestoneObjects === "function" ? getUnlockedRareMilestoneObjects(player) : [];
+    const legArchive = player.careerLegacy || (typeof evaluateRetirementLegacy === "function" ? evaluateRetirementLegacy(player) : null);
+    const totalChampsArchive =
+      (player.leagueChampions || 0) +
+      (player.japanChampions || 0) +
+      (player.wsChampions || 0) +
+      (player.kboChampions || 0) +
+      (player.cpblChampions || 0);
+    const uniqueTeamNamesArchive = collectPlayerTeamTrail(player);
+
+    const unlockedChallengeIdsArchive = Array.isArray(player.challengesUnlocked) ? [...player.challengesUnlocked] : [];
+    const challengeCatalogRef = typeof CHALLENGES_CATALOG !== "undefined" ? CHALLENGES_CATALOG : [];
+    const unlockedChallengeObjsArchive = unlockedChallengeIdsArchive
+      .map(cid => challengeCatalogRef.find(c => c.id === cid))
+      .filter(Boolean);
+    const champHighlightParts = [];
+    if ((player.japanChampions || 0) > 0) champHighlightParts.push(`日本一${player.japanChampions}回`);
+    if ((player.wsChampions || 0) > 0) champHighlightParts.push(`WS制覇${player.wsChampions}回`);
+    if ((player.kboChampions || 0) > 0) champHighlightParts.push(`韓国S制覇${player.kboChampions}回`);
+    if ((player.cpblChampions || 0) > 0) champHighlightParts.push(`台湾S制覇${player.cpblChampions}回`);
+    if ((player.leagueChampions || 0) > 0) champHighlightParts.push(`リーグ優勝${player.leagueChampions}回`);
+
+    const seasonHistoryArchive = typeof buildCompactSeasonHistoryForArchive === "function"
+      ? buildCompactSeasonHistoryForArchive(player.history, player.psHistory, isP)
+      : [];
+
+    const startPathPartsArchive = [];
+    if (amateur && amateur.backgroundHistory) startPathPartsArchive.push(amateur.backgroundHistory);
+    if (player.wasDraftedIkusei || player.draftRank === "IKUSEI") {
+      startPathPartsArchive.push("育成ドラフト入団");
+    } else if (player.draftRank) {
+      startPathPartsArchive.push(`ドラフト${player.draftRank}位`);
+    }
+    if (player.hadIndieExperience && !startPathPartsArchive.some(s => String(s).includes("独立"))) {
+      startPathPartsArchive.push("独立リーグ経由");
+    }
+    if (player.studyAbroadLocalLeague) {
+      startPathPartsArchive.push(`海外留学(${player.studyAbroadLocalLeague})`);
+    }
+    const startPathLabelArchive = startPathPartsArchive.join(" / ");
+
+    const rawHlArchive = typeof buildCareerHighlightEntries === "function" ? buildCareerHighlightEntries() : [];
+    const highlightLinesArchive = rawHlArchive
+      .filter(ev => ev && ev.text)
+      .slice(0, 16)
+      .map(ev => (ev.year ? `${ev.year}年(${ev.age || "-"}歳) ` : "") + String(ev.text).trim());
+
+    const titleSummaryArchive = collectPlayerTitleSummary(player);
+
+    const warByLgArchive = typeof getCareerWARSummary === "function" ? getCareerWARSummary(player)?.byLeague : null;
+    const retiredNumsArchive = Array.isArray(player.retiredNumbers)
+      ? player.retiredNumbers
+      : (legArchive && Array.isArray(legArchive.retiredNumbers) ? legArchive.retiredNumbers : []);
+
+    const oneLinerPartsArchive = [];
+    if (legArchive && legArchive.grade) oneLinerPartsArchive.push(`総合${legArchive.grade}評価`);
+    if (rank) oneLinerPartsArchive.push(rank);
+    if (finalRareMilestones.length > 0) oneLinerPartsArchive.push(`🌟${finalRareMilestones[0].name}`);
+    else if (champHighlightParts.length > 0) oneLinerPartsArchive.push(`🏆${champHighlightParts[0]}`);
+    else if ((player.totalTitles || 0) > 0) oneLinerPartsArchive.push(`👑タイトル${player.totalTitles}回`);
+    if (statsSummaryText) oneLinerPartsArchive.push(statsSummaryText);
+
     const rankPos = savePlayerToArchive({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       savedAt: new Date().toISOString(),
+      retiredYear: player.calendarYear || null,
       name: player.name,
       isPitcher: isP,
       posName: player.posName,
       type: player.type,
+      throws: player.throws || null,
+      bats: player.bats || null,
+      pitchForm: player.pitchForm || null,
       backgroundHistory: amateur.backgroundHistory,
+      draftRank: player.draftRank || null,
+      wasDraftedIkusei: Boolean(player.wasDraftedIkusei || player.draftRank === "IKUSEI"),
+      hadIndieExperience: Boolean(player.hadIndieExperience),
+      startPathLabel: startPathLabelArchive,
       proYear: player.proYear,
       age: player.age,
       careerScore: finalScore,
@@ -5211,12 +7138,60 @@ function processRetirement() {
       hr: c1.hr || 0,
       rbi: c1.rbi || 0,
       sb: c1.sb || 0,
+      wins: c1.w || 0,
+      losses: c1.l || 0,
+      holds: c1.hld || 0,
+      saves: c1.sv || 0,
+      so: c1.so || 0,
+      era: prSummary ? prSummary.era : null,
+      avg: brSummary ? brSummary.avg : null,
+      ops: brSummary ? brSummary.ops : null,
       statsSummaryText,
       games: cG1,
       titlesCount: player.totalTitles || 0,
-      milestonesCount: unlockedMilestones.length,
+      titleSummary: titleSummaryArchive,
+      championshipsCount: totalChampsArchive,
+      japanChampions: player.japanChampions || 0,
+      wsChampions: player.wsChampions || 0,
+      kboChampions: player.kboChampions || 0,
+      cpblChampions: player.cpblChampions || 0,
+      leagueChampions: player.leagueChampions || 0,
+      champSummaryText: champHighlightParts.join("・"),
+      hasChampion: totalChampsArchive > 0,
+      hasTitleOrChamp: totalChampsArchive > 0 || (player.totalTitles || 0) > 0,
+      milestonesCount: finalNormalMilestones.length,
+      milestoneIds: finalNormalMilestones.map(m => m.id).filter(Boolean),
+      normalMilestoneNames: finalNormalMilestones.map(m => m.name),
+      rareMilestonesCount: finalRareMilestones.length,
+      rareMilestoneIds: finalRareMilestones.map(m => m.id).filter(Boolean),
+      rareMilestoneNames: finalRareMilestones.map(m => m.name),
+      challengesUnlocked: unlockedChallengeIdsArchive,
+      challengeTitles: unlockedChallengeObjsArchive.map(c => ({ id: c.id, title: c.title, badge: c.badge, desc: c.desc })),
+      challengesCount: unlockedChallengeIdsArchive.length,
+      challengeMode: Boolean(player.challengeMode),
+      challengeTargetId: player.challengeTargetId || null,
+      agentPolicy: player.agentPolicy || null,
+      totalMilestonesCount: finalNormalMilestones.length + finalRareMilestones.length + unlockedChallengeIdsArchive.length,
+      teamsCount: uniqueTeamNamesArchive.length || 1,
+      teamNames: uniqueTeamNamesArchive,
+      legacyGrade: legArchive ? legArchive.grade : null,
+      careerWAR: legArchive && legArchive.total ? Number(legArchive.total.careerWAR.toFixed(1)) : null,
+      jaws: legArchive && legArchive.total ? Number(legArchive.total.jaws.toFixed(1)) : null,
+      careerWarByLeague: warByLgArchive,
+      npbHof: Boolean(legArchive && legArchive.npbHof && legArchive.npbHof.inducted),
+      meikyukai: Boolean(legArchive && legArchive.npbHof && legArchive.npbHof.meikyukai),
+      mlbHof: Boolean(legArchive && legArchive.mlbHof && legArchive.mlbHof.inducted),
+      hasHof: Boolean(
+        (legArchive && legArchive.npbHof && (legArchive.npbHof.inducted || legArchive.npbHof.meikyukai)) ||
+        (legArchive && legArchive.mlbHof && legArchive.mlbHof.inducted)
+      ),
+      retiredNumbers: retiredNumsArchive,
+      secondCareer: player.secondCareer || null,
       rankTitle: rank,
-      hasPlayedMLB: Boolean(player.hasPlayedMLB)
+      hasPlayedMLB: Boolean(player.hasPlayedMLB),
+      careerOneLiner: oneLinerPartsArchive.join(" ／ "),
+      highlightLines: highlightLinesArchive,
+      seasonHistory: seasonHistoryArchive
     });
     if (rankPos > 0) {
       document.getElementById("retireScore").innerText = `⭐ キャリアスコア: ${finalScore.toLocaleString()} pt（歴代 ${rankPos}位！）`;
@@ -5345,7 +7320,8 @@ function renderLeagueSplitRows() {
       let rowsCount2 = 0;
       hist.forEach(h => {
         let rowLg = h.leagueMode;
-        if (isMlbTeamName(h.teamName)) rowLg = "MLB";
+        if (h.leagueMode === "NPB_FARM_EXP") rowLg = "NPB_FARM_EXP";
+        else if (isMlbTeamName(h.teamName)) rowLg = "MLB";
         else if (isKboTeamName(h.teamName)) rowLg = "KBO";
         else if (isCpblTeamName(h.teamName)) rowLg = "CPBL";
         else if (!rowLg) rowLg = "NPB";
@@ -5381,11 +7357,13 @@ function renderLeagueSplitRows() {
       </tr>`;
     };
     const fNpb = sumFarmBucket("NPB");
+    const fNpbFarmExp = sumFarmBucket("NPB_FARM_EXP");
     const fMlb = sumFarmBucket("MLB");
     const fKbo = sumFarmBucket("KBO");
     const fCpbl = sumFarmBucket("CPBL");
     let splitHtml2 = "";
     if (fNpb.rowsCount > 0) splitHtml2 += buildFarmRowHtml("🇯🇵 NPB 2軍通算", "#f0f9ff", fNpb);
+    if (fNpbFarmExp.rowsCount > 0) splitHtml2 += buildFarmRowHtml("⚾ NPB2軍参入通算", "#fff7ed", fNpbFarmExp);
     if (fMlb.rowsCount > 0) splitHtml2 += buildFarmRowHtml("🇺🇸 MLBマイナー通算", "#eff6ff", fMlb);
     if (fKbo.rowsCount > 0) splitHtml2 += buildFarmRowHtml("🇰🇷 KBO 2軍通算", "#fefce8", fKbo);
     if (fCpbl.rowsCount > 0) splitHtml2 += buildFarmRowHtml("🇹🇼 CPBL 2軍通算", "#f0fdf4", fCpbl);
@@ -5622,38 +7600,1923 @@ async function deleteSavedGame() {
   }
 }
 
-function renderArchiveSection() {
-  const section = document.getElementById("archiveSection");
-  const tbody = document.getElementById("archiveTableBody");
-  if (!section || !tbody) return;
+let currentArchiveFilter = "all";
+const ARCHIVE_PAGE_SIZE = 20;
+const ARCHIVE_LOAD_STEP = 30;
+let currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
 
-  const list = loadArchive();
-  if (list.length === 0) {
+const ARCHIVE_SCORE_TIERS = [
+  {
+    key: "legend",
+    label: "伝説級",
+    minScore: 350000,
+    cardBorder: "1.5px solid #d97706",
+    cardBorderLeft: "4px solid #b45309",
+    cardBg: "linear-gradient(135deg, #ffffff 0%, #fef6d8 100%)",
+    legacyCardBg: "linear-gradient(135deg, #fffef8 0%, #fef3c7 100%)",
+    headerDivider: "#fcd34d",
+    badgeStyle: "background:linear-gradient(135deg,#fef3c7 0%,#fde68a 100%); color:#78350f; border:1.5px solid #d97706;"
+  },
+  {
+    key: "star",
+    label: "好成績",
+    minScore: 150000,
+    cardBorder: "1.5px solid #f59e0b",
+    cardBorderLeft: "4px solid #f59e0b",
+    cardBg: "linear-gradient(135deg, #ffffff 0%, #fffbeb 100%)",
+    legacyCardBg: "linear-gradient(135deg, #ffffff 0%, #fffbeb 100%)",
+    headerDivider: "#fde68a",
+    badgeStyle: "background:#fffbeb; color:#92400e; border:1px solid #f59e0b;"
+  },
+  {
+    key: "solid",
+    label: "主力・中堅",
+    minScore: 50000,
+    cardBorder: "1px solid #93c5fd",
+    cardBorderLeft: "4px solid #3b82f6",
+    cardBg: "linear-gradient(135deg, #ffffff 0%, #f8fbff 100%)",
+    legacyCardBg: "linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%)",
+    headerDivider: "#bfdbfe",
+    badgeStyle: "background:#eff6ff; color:#1e40af; border:1px solid #bfdbfe;"
+  },
+  {
+    key: "standard",
+    label: "標準・挑戦",
+    minScore: 0,
+    cardBorder: "1px solid #cbd5e1",
+    cardBorderLeft: "4px solid #94a3b8",
+    cardBg: "#ffffff",
+    legacyCardBg: "linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%)",
+    headerDivider: "#cbd5e1",
+    badgeStyle: "background:#f1f5f9; color:#475569; border:1px solid #cbd5e1;"
+  }
+];
+
+function resolveArchiveScoreValue(scoreOrItem) {
+  if (typeof scoreOrItem === "number") {
+    return Number.isFinite(scoreOrItem) ? Math.max(0, Math.floor(scoreOrItem)) : 0;
+  }
+  if (!scoreOrItem || typeof scoreOrItem !== "object") {
+    const numVal = Number(scoreOrItem);
+    return Number.isFinite(numVal) ? Math.max(0, Math.floor(numVal)) : 0;
+  }
+
+  const rawScore = scoreOrItem.careerScore;
+  if (rawScore !== undefined && rawScore !== null && rawScore !== "") {
+    const parsedScore = Number(rawScore);
+    if (Number.isFinite(parsedScore) && parsedScore > 0) {
+      return Math.floor(parsedScore);
+    }
+  }
+
+  // careerScore が未保存・0・不正な過去データ向けの安全フォールバック算出
+  const sumStr = String(scoreOrItem.statsSummaryText || "");
+  const isP = typeof scoreOrItem.isPitcher === "boolean"
+    ? scoreOrItem.isPitcher
+    : (/勝.*敗|奪三振|振/.test(sumStr) || ["投手", "先発", "中継ぎ", "抑え"].some(k => String(scoreOrItem.posName || "").includes(k)));
+  const safeNum = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+
+  let est = safeNum(scoreOrItem.totalSalary) * 0.35;
+  const c1 = scoreOrItem.career1 && typeof scoreOrItem.career1 === "object" ? scoreOrItem.career1 : null;
+  if (isP) {
+    const w = safeNum(scoreOrItem.wins ?? (c1 ? c1.w : (sumStr.match(/(\d+)勝/) || [])[1]));
+    const sv = safeNum(scoreOrItem.saves ?? (c1 ? c1.sv : (sumStr.match(/(\d+)S/) || [])[1]));
+    const hld = safeNum(scoreOrItem.holds ?? (c1 ? c1.hld : (sumStr.match(/(\d+)H/) || [])[1]));
+    const so = safeNum(scoreOrItem.so ?? (c1 ? c1.so : (sumStr.match(/(\d+)振/) || [])[1]));
+    const g = safeNum(scoreOrItem.games ?? (c1 ? c1.g : 0));
+    const ip = c1 && safeNum(c1.ipOuts) > 0 ? Math.floor(safeNum(c1.ipOuts) / 3) : 0;
+    est += w * 650 + sv * 420 + hld * 320 + so * 45 + ip * 35 + g * 20;
+  } else {
+    const h = safeNum(scoreOrItem.hits ?? (c1 ? c1.h : (sumStr.match(/(\d+)安/) || [])[1]));
+    const hr = safeNum(scoreOrItem.hr ?? (c1 ? c1.hr : (sumStr.match(/(\d+)本/) || [])[1]));
+    const rbi = safeNum(scoreOrItem.rbi ?? (c1 ? c1.rbi : (sumStr.match(/(\d+)点/) || [])[1]));
+    const sb = safeNum(scoreOrItem.sb ?? (c1 ? c1.sb : 0));
+    const g = safeNum(scoreOrItem.games ?? (c1 ? c1.g : 0));
+    est += h * 60 + hr * 220 + rbi * 50 + sb * 50 + g * 15;
+  }
+
+  const titles = safeNum(scoreOrItem.titlesCount ?? scoreOrItem.totalTitles);
+  const milestones = safeNum(scoreOrItem.milestonesCount) + safeNum(scoreOrItem.rareMilestonesCount);
+  const champs = safeNum(scoreOrItem.championshipsCount);
+  est += titles * 5000 + milestones * 1500 + champs * 3500;
+
+  if (est <= 0 && scoreOrItem.legacyGrade) {
+    const gradeFallbackScore = { SSS: 400000, SS: 300000, S: 180000, A: 90000, B: 50000, C: 15000, D: 0 };
+    est = gradeFallbackScore[String(scoreOrItem.legacyGrade)] || 0;
+  }
+  return Number.isFinite(est) ? Math.max(0, Math.floor(est)) : 0;
+}
+
+function getArchiveScoreTier(scoreOrItem) {
+  const score = resolveArchiveScoreValue(scoreOrItem);
+  const tier = ARCHIVE_SCORE_TIERS.find(t => score >= t.minScore) || ARCHIVE_SCORE_TIERS[ARCHIVE_SCORE_TIERS.length - 1];
+  return { ...tier, score };
+}
+
+function getArchiveItemDerived(rawItem) {
+  const item = rawItem && typeof rawItem === "object" ? rawItem : {};
+  const sumStr = String(item.statsSummaryText || "");
+  const isPitcher = typeof item.isPitcher === "boolean"
+    ? item.isPitcher
+    : (/勝.*敗|奪三振|振/.test(sumStr) || ["投手", "先発", "中継ぎ", "抑え", "SP", "RP", "CP"].some(k => String(item.posName || "").includes(k)));
+
+  const seasonHist = Array.isArray(item.seasonHistory) ? item.seasonHistory : [];
+  let histHits = 0, histHr = 0, histRbi = 0, histAb = 0, histBb = 0, histHbp = 0, histSf = 0, histTb = 0;
+  let histWins = 0, histLosses = 0, histHolds = 0, histSaves = 0, histSo = 0, histIpOuts = 0, histEr = 0, histG = 0;
+  const histTeams = [];
+  const seenHistTeams = new Set();
+  let histHasTitleOrChamp = false;
+
+  if (seasonHist.length > 0) {
+    const yearsWithNonTot = new Set(seasonHist.filter(r => r && !r.tot && r.y).map(r => r.y));
+    seasonHist.forEach(row => {
+      if (!row) return;
+      const tmBase = String(row.tm || "").split("(")[0].trim();
+      if (tmBase && tmBase !== "不明" && !tmBase.includes("兵役") && !tmBase.includes("尚武") && !seenHistTeams.has(tmBase)) {
+        seenHistTeams.add(tmBase);
+        histTeams.push(tmBase);
+      }
+      if (row.wc || row.rk === 1 || (Array.isArray(row.t) && row.t.some(t => {
+        const tn = typeof t === "string" ? t : (t && (t.n || t.name) ? (t.n || t.name) : "");
+        return tn && !tn.startsWith("兵役完了");
+      }))) {
+        histHasTitleOrChamp = true;
+      }
+      if (row.tot && yearsWithNonTot.has(row.y)) return;
+      const s1 = row.s1 || {};
+      histG += Number(s1.g || 0);
+      if (isPitcher) {
+        histWins += Number(s1.w || 0);
+        histLosses += Number(s1.l || 0);
+        histHolds += Number(s1.hld || 0);
+        histSaves += Number(s1.sv || 0);
+        histSo += Number(s1.so || 0);
+        histIpOuts += Number(s1.ipOuts || 0);
+        histEr += Number(s1.er || 0);
+      } else {
+        const h = Number(s1.h || 0);
+        const hr = Number(s1.hr || 0);
+        histHits += h;
+        histHr += hr;
+        histRbi += Number(s1.rbi || 0);
+        histAb += Number(s1.ab || 0);
+        histBb += Number(s1.bb || 0);
+        histHbp += Number(s1.hbp || 0);
+        histSf += Number(s1.sf || 0);
+        histTb += s1.tb !== undefined ? Number(s1.tb || 0) : (h + Number(s1.double || 0) + Number(s1.triple || 0) * 2 + hr * 3);
+      }
+    });
+  }
+
+  const hits = typeof item.hits === "number"
+    ? item.hits
+    : (!isPitcher ? (Number((sumStr.match(/(\d+)安/) || [])[1] || 0) || histHits) : 0);
+  const hr = typeof item.hr === "number"
+    ? item.hr
+    : (!isPitcher ? (Number((sumStr.match(/(\d+)本/) || [])[1] || 0) || histHr) : 0);
+  const rbi = typeof item.rbi === "number"
+    ? item.rbi
+    : (!isPitcher ? (Number((sumStr.match(/(\d+)点/) || [])[1] || 0) || histRbi) : 0);
+  const wins = typeof item.wins === "number"
+    ? item.wins
+    : (isPitcher ? (Number((sumStr.match(/(\d+)勝/) || [])[1] || 0) || histWins) : 0);
+  const losses = typeof item.losses === "number"
+    ? item.losses
+    : (isPitcher ? (/(\d+)敗/.test(sumStr) ? Number((sumStr.match(/(\d+)敗/) || [])[1] || 0) : (seasonHist.length > 0 ? histLosses : null)) : null);
+  const holds = typeof item.holds === "number"
+    ? item.holds
+    : (isPitcher ? (Number((sumStr.match(/(\d+)H/) || [])[1] || 0) || histHolds) : 0);
+  const saves = typeof item.saves === "number"
+    ? item.saves
+    : (isPitcher ? (Number((sumStr.match(/(\d+)S/) || [])[1] || 0) || histSaves) : 0);
+  const so = typeof item.so === "number"
+    ? item.so
+    : (isPitcher ? (Number((sumStr.match(/(\d+)振/) || [])[1] || 0) || histSo) : 0);
+
+  let era = item.era != null && item.era !== ""
+    ? String(item.era)
+    : (isPitcher ? ((sumStr.match(/\(([^)]+)\)/) || [])[1] || null) : null);
+  if (isPitcher && !era && histIpOuts > 0) {
+    era = (((histEr * 9) / (histIpOuts / 3))).toFixed(2);
+  }
+  const fmtRate3 = (v) => (v >= 1 ? v.toFixed(3) : v.toFixed(3).replace(/^0/, ""));
+  let avg = item.avg != null && item.avg !== "" ? String(item.avg) : null;
+  if (!isPitcher && !avg && histAb > 0) {
+    avg = fmtRate3(histHits / histAb);
+  }
+  let ops = item.ops != null && item.ops !== "" ? String(item.ops) : null;
+  if (!isPitcher && !ops && histAb > 0) {
+    const den = histAb + histBb + histHbp + histSf;
+    const obpV = den > 0 ? (histHits + histBb + histHbp) / den : 0;
+    const slgV = histTb / histAb;
+    ops = fmtRate3(obpV + slgV);
+  }
+
+  const rDefsRef = typeof RARE_MILESTONE_DEFS !== "undefined" && Array.isArray(RARE_MILESTONE_DEFS) ? RARE_MILESTONE_DEFS : [];
+  const rareKeySet = new Set();
+  let hasMythic = false;
+  if (Array.isArray(item.rareMilestoneIds)) {
+    item.rareMilestoneIds.forEach(rid => {
+      if (!rid) return;
+      const found = rDefsRef.find(d => d.id === rid || d.name === rid);
+      if (found) {
+        rareKeySet.add(String(found.id));
+        if (found.tier === "mythic") hasMythic = true;
+      } else {
+        rareKeySet.add(String(rid));
+      }
+    });
+  }
+  if (Array.isArray(item.rareMilestoneNames)) {
+    item.rareMilestoneNames.forEach(rname => {
+      if (!rname) return;
+      const found = rDefsRef.find(d => d.name === rname || d.id === rname);
+      if (found) {
+        rareKeySet.add(String(found.id));
+        if (found.tier === "mythic") hasMythic = true;
+      } else {
+        rareKeySet.add(String(rname));
+      }
+    });
+  }
+  const rareCount = Math.max(Number(item.rareMilestonesCount || 0), rareKeySet.size);
+
+  const nDefsRef = typeof milestoneDefs !== "undefined" && Array.isArray(milestoneDefs) ? milestoneDefs : [];
+  const normalKeySet = new Set();
+  if (Array.isArray(item.milestoneIds)) {
+    item.milestoneIds.forEach(mid => {
+      if (!mid) return;
+      const found = nDefsRef.find(d => d.id === mid || d.name === mid);
+      normalKeySet.add(found ? String(found.id) : String(mid));
+    });
+  }
+  if (Array.isArray(item.normalMilestoneNames)) {
+    item.normalMilestoneNames.forEach(mname => {
+      if (!mname) return;
+      const found = nDefsRef.find(d => d.name === mname || d.id === mname);
+      normalKeySet.add(found ? String(found.id) : String(mname));
+    });
+  }
+  const normalCount = Math.max(Number(item.milestonesCount || 0), normalKeySet.size);
+
+  const catalogRef = typeof CHALLENGES_CATALOG !== "undefined" ? CHALLENGES_CATALOG : [];
+  let challengeTitlesList = [];
+  if (Array.isArray(item.challengeTitles) && item.challengeTitles.length > 0) {
+    challengeTitlesList = item.challengeTitles;
+  } else if (Array.isArray(item.challengesUnlocked) && item.challengesUnlocked.length > 0) {
+    challengeTitlesList = item.challengesUnlocked.map(cid => {
+      const found = catalogRef.find(c => c.id === cid);
+      return found ? { id: found.id, title: found.title, badge: found.badge } : { id: cid, title: cid, badge: "🔒" };
+    });
+  }
+  const challengeCount = Math.max(
+    Number(item.challengesCount || 0),
+    Array.isArray(item.challengesUnlocked) ? item.challengesUnlocked.length : 0,
+    challengeTitlesList.length
+  );
+  const hasChallenge = challengeCount > 0;
+  const totalMilestonesCount = Math.max(
+    typeof item.totalMilestonesCount === "number" ? item.totalMilestonesCount : 0,
+    normalCount + rareCount + challengeCount
+  );
+
+  const champsBreakdownSum =
+    Number(item.japanChampions || 0) +
+    Number(item.wsChampions || 0) +
+    Number(item.kboChampions || 0) +
+    Number(item.cpblChampions || 0) +
+    Number(item.leagueChampions || 0);
+  const champsCount = Math.max(Number(item.championshipsCount || 0), champsBreakdownSum);
+  const titleSummaryList = Array.isArray(item.titleSummary) ? item.titleSummary.filter(t => t && t.name) : [];
+  const titleSummarySum = titleSummaryList.reduce((acc, t) => acc + (Number(t.count) || 1), 0);
+  const titlesCount = Math.max(Number(item.titlesCount || 0), titleSummarySum);
+  const hasTitleOrChamp = Boolean(
+    item.hasTitleOrChamp ||
+    champsCount > 0 ||
+    titlesCount > 0 ||
+    (item.champSummaryText && String(item.champSummaryText).trim()) ||
+    histHasTitleOrChamp
+  );
+
+  const teamNames = (Array.isArray(item.teamNames) && item.teamNames.filter(Boolean).length > 0)
+    ? item.teamNames.filter(Boolean)
+    : histTeams;
+  const gamesCount = item.games != null ? Number(item.games) : (seasonHist.length > 0 ? histG : null);
+  const hasPlayedFirstTeam = gamesCount != null
+    ? gamesCount > 0
+    : (isPitcher ? (wins > 0 || (losses || 0) > 0 || holds > 0 || saves > 0 || so > 0) : (hits > 0 || hr > 0 || rbi > 0 || (item.sb || 0) > 0));
+
+  const gradeOrderMap = { SSS: 7, SS: 6, S: 5, A: 4, B: 3, C: 2, D: 1 };
+  const gradeRank = item.legacyGrade && gradeOrderMap[item.legacyGrade] ? gradeOrderMap[item.legacyGrade] : 0;
+  const hrOrWins = isPitcher ? wins : hr;
+  const savedAtMs = new Date(item.savedAt || 0).getTime() || 0;
+  const scoreValue = resolveArchiveScoreValue(item);
+
+  return {
+    isPitcher,
+    hits,
+    hr,
+    rbi,
+    wins,
+    losses,
+    holds,
+    saves,
+    so,
+    era,
+    avg,
+    ops,
+    hrOrWins,
+    hasPlayedFirstTeam,
+    gamesCount,
+    teamNames,
+    rareCount,
+    hasMythic,
+    normalCount,
+    challengeTitlesList,
+    challengeCount,
+    hasChallenge,
+    totalMilestonesCount,
+    champsCount,
+    titlesCount,
+    titleSummaryList,
+    hasTitleOrChamp,
+    gradeRank,
+    savedAtMs,
+    scoreValue
+  };
+}
+
+const expandedArchiveIds = new Set();
+const archiveRenderedEntryMap = new Map();
+
+function getArchiveEntryKey(item, idx = 0) {
+  if (item && item.id) return String(item.id);
+  const name = (item && item.name) ? String(item.name) : "player";
+  const stamp = (item && (item.savedAt || item.retiredYear || item.careerScore)) ? String(item.savedAt || item.retiredYear || item.careerScore) : String(idx);
+  return `${name}_${stamp}_${idx}`;
+}
+
+function handleArchiveCardSummaryClickFromEl(el, event) {
+  if (event && event.target && event.target.closest("button, a, input, select, textarea, .archive-detail-panel")) {
+    return;
+  }
+  toggleArchiveCardDetailFromEl(el, event);
+}
+
+function toggleArchiveCardDetailFromEl(el, event) {
+  if (event && typeof event.stopPropagation === "function") {
+    event.stopPropagation();
+  }
+  const cardEl = el && typeof el.closest === "function" ? el.closest(".archive-card") : null;
+  if (!cardEl) return;
+  const archiveId = cardEl.getAttribute("data-archive-id");
+  if (!archiveId) return;
+
+  if (expandedArchiveIds.has(archiveId)) {
+    expandedArchiveIds.delete(archiveId);
+  } else {
+    expandedArchiveIds.add(archiveId);
+  }
+
+  const isExpanded = expandedArchiveIds.has(archiveId);
+  cardEl.classList.toggle("is-expanded", isExpanded);
+  const btn = cardEl.querySelector(".archive-expand-btn");
+  if (btn) {
+    btn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+    btn.textContent = isExpanded ? "▲ 詳細を閉じる" : "▼ 詳細を見る";
+  }
+
+  const existingPanel = cardEl.querySelector(".archive-detail-panel");
+  if (!isExpanded) {
+    if (existingPanel) existingPanel.remove();
+    return;
+  }
+
+  const entryObj = archiveRenderedEntryMap.get(archiveId);
+  if (!entryObj) {
+    renderArchiveSection();
+    return;
+  }
+  if (!existingPanel) {
+    const html = renderArchiveDetailPanelHtml(entryObj.item, entryObj.d);
+    cardEl.insertAdjacentHTML("beforeend", html);
+    syncAllArchiveYearlyTablesSticky(cardEl);
+  }
+}
+
+function syncArchiveFilterChips(filterKey) {
+  const chips = document.querySelectorAll("#archiveFilterChips .archive-filter-chip");
+  chips.forEach(chip => {
+    const isActive = chip.getAttribute("data-archive-filter") === filterKey;
+    chip.classList.toggle("is-active", isActive);
+    chip.setAttribute("aria-pressed", isActive ? "true" : "false");
+  });
+}
+
+function setArchiveFilter(filterKey) {
+  currentArchiveFilter = filterKey || "all";
+  currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
+  const filterEl = document.getElementById("archiveFilterSelect");
+  if (filterEl) filterEl.value = currentArchiveFilter;
+  syncArchiveFilterChips(currentArchiveFilter);
+  renderArchiveSection();
+}
+
+function onArchiveControlsChange() {
+  const filterEl = document.getElementById("archiveFilterSelect");
+  if (filterEl && filterEl.value) {
+    currentArchiveFilter = filterEl.value;
+  }
+  currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
+  syncArchiveFilterChips(currentArchiveFilter);
+  renderArchiveSection();
+}
+
+function resetArchiveControls() {
+  currentArchiveFilter = "all";
+  currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
+  const filterEl = document.getElementById("archiveFilterSelect");
+  if (filterEl) filterEl.value = "all";
+  const sortEl = document.getElementById("archiveSortSelect");
+  if (sortEl) sortEl.value = "savedAt";
+  syncArchiveFilterChips("all");
+  renderArchiveSection();
+}
+
+function showMoreArchiveEntries(step = ARCHIVE_LOAD_STEP) {
+  const add = typeof step === "number" && step > 0 ? step : ARCHIVE_LOAD_STEP;
+  currentArchiveDisplayLimit = Number.isFinite(currentArchiveDisplayLimit)
+    ? currentArchiveDisplayLimit + add
+    : ARCHIVE_PAGE_SIZE + add;
+  renderArchiveSection();
+}
+
+function showAllArchiveEntries() {
+  currentArchiveDisplayLimit = Infinity;
+  renderArchiveSection();
+}
+
+function collapseArchiveListToDefault() {
+  currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
+  renderArchiveSection();
+}
+
+function renderNpb12QuickSummaryBar() {
+  const barEl = document.getElementById("npb12MasteryQuickBar");
+  if (!barEl || typeof getNpb12MasterySummary !== "function") return;
+  const summary = getNpb12MasterySummary();
+  barEl.style.display = "block";
+
+  const miniDotsHtml = summary.items.map(it => {
+    const bg = it.champ ? "#fef3c7" : (it.played ? "#e0f2fe" : "#f1f5f9");
+    const bd = it.champ ? "#f59e0b" : (it.played ? "#38bdf8" : "#cbd5e1");
+    const col = it.champ ? "#92400e" : (it.played ? "#0369a1" : "#94a3b8");
+    const icon = it.champ ? "👑" : (it.played ? "✓" : "");
+    return `<span style="display:inline-flex; align-items:center; gap:3px; padding:2px 6px; border-radius:6px; background:${bg}; border:1px solid ${bd}; border-left:3px solid ${escapeEventModalHtml(it.color || "#334155")}; color:${col}; font-size:11px; font-weight:700;">${icon}${escapeEventModalHtml(it.shortName)}</span>`;
+  }).join("");
+
+  barEl.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-variant-numeric:tabular-nums;">
+      <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px;">
+        <b style="font-size:14px; color:#0f172a;">🏟️ NPB12球団制覇</b>
+        <span style="font-size:12.5px; color:#0369a1; font-weight:700;">出場：${summary.playedCount} / ${summary.total}球団</span>
+        <span style="font-size:12.5px; color:#b45309; font-weight:800;">👑 制覇：${summary.champCount} / ${summary.total}球団</span>
+      </div>
+      <button type="button" onclick="openRecordsAndDexModal('npb12')" style="background:#1e3a8a; color:#fff; font-size:12px; font-weight:700; padding:5px 12px; margin:0; border-radius:6px;">🏟️ 12球団制覇ボードを見る</button>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:7px;">
+      ${miniDotsHtml}
+    </div>
+  `;
+}
+
+function computeArchiveBatterRates(s1) {
+  const s = s1 || {};
+  const ab = Number(s.ab) || 0;
+  const h = Number(s.h) || 0;
+  const dbl = Number(s.double) || 0;
+  const tpl = Number(s.triple) || 0;
+  const hr = Number(s.hr) || 0;
+  const bb = Number(s.bb) || 0;
+  const hbp = Number(s.hbp) || 0;
+  const sf = Number(s.sf) || 0;
+  const tb = s.tb !== undefined ? (Number(s.tb) || 0) : (h + dbl + tpl * 2 + hr * 3);
+  const pa = ab + bb + hbp + sf;
+  const normS = { ...s, ab, h, double: dbl, triple: tpl, hr, bb, hbp, sf, tb };
+  const base = typeof calcRates === "function" ? calcRates(normS) : null;
+  const fmt3 = (v) => (v >= 1 ? v.toFixed(3) : v.toFixed(3).replace(/^0/, ""));
+  const denom = ab + bb + hbp + sf;
+  const obpVal = denom > 0 ? (h + bb + hbp) / denom : 0;
+  const slgVal = ab > 0 ? tb / ab : 0;
+  return {
+    pa,
+    avg: (base && base.avg) ? base.avg : (ab > 0 ? fmt3(h / ab) : ".000"),
+    obp: (base && base.obp) ? base.obp : fmt3(obpVal),
+    slg: (base && base.slg) ? base.slg : fmt3(slgVal),
+    ops: (base && base.ops) ? base.ops : fmt3(obpVal + slgVal)
+  };
+}
+
+function computeArchivePitcherRates(s1) {
+  const s = s1 || {};
+  const ipOuts = Number(s.ipOuts) || 0;
+  const er = Number(s.er) || 0;
+  const h = Number(s.h) || 0;
+  const bb = Number(s.bb) || 0;
+  const so = Number(s.so) || 0;
+  const normS = { ...s, ipOuts, er, h, bb, so };
+  const base = typeof calcPitcherRates === "function" ? calcPitcherRates(normS) : null;
+  const ip = ipOuts / 3;
+  const ipStr = typeof formatInnings === "function"
+    ? formatInnings(ipOuts)
+    : `${Math.floor(ipOuts / 3)}${ipOuts % 3 ? `.${ipOuts % 3}` : ""}`;
+  return {
+    ipStr,
+    era: (base && base.era) ? base.era : (ip > 0 ? ((er * 9) / ip).toFixed(2) : "-.--"),
+    whip: (base && base.whip) ? base.whip : (ip > 0 ? (((h + bb) / ip)).toFixed(2) : "-.--"),
+    k9: (base && base.k9) ? base.k9 : (ip > 0 ? ((so * 9) / ip).toFixed(2) : "-.--")
+  };
+}
+
+function ensureArchiveYearlyTableStyles() {
+  if (typeof document === "undefined" || !document.head) return;
+  if (document.getElementById("archiveYearlyTableEnhancedStyles")) return;
+  const style = document.createElement("style");
+  style.id = "archiveYearlyTableEnhancedStyles";
+  style.textContent = `
+    .archive-stats-scroll {
+      position: relative;
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+    }
+    table.archive-yearly-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      margin: 0;
+    }
+    table.archive-yearly-table th,
+    table.archive-yearly-table td {
+      font-variant-numeric: tabular-nums;
+      border-right: 1px solid #e2e8f0;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    table.archive-yearly-table th {
+      border-right-color: #334155;
+      border-bottom-color: #334155;
+    }
+    table.archive-yearly-table th:last-child,
+    table.archive-yearly-table td:last-child {
+      border-right: none;
+    }
+    table.archive-yearly-table th.col-center,
+    table.archive-yearly-table td.col-center {
+      text-align: center;
+    }
+    table.archive-yearly-table th.col-sticky {
+      position: sticky;
+      z-index: 4;
+      background-color: #0f172a;
+      color: #f8fafc;
+      background-clip: padding-box;
+    }
+    table.archive-yearly-table tbody tr,
+    table.archive-yearly-table tbody tr:nth-child(even),
+    table.archive-yearly-table tbody tr.is-title-year,
+    table.archive-yearly-table tbody tr.is-champ-year,
+    table.archive-yearly-table tbody tr.is-title-year.is-champ-year {
+      background: transparent;
+      box-shadow: none;
+    }
+    table.archive-yearly-table tbody tr > td,
+    table.archive-yearly-table tbody tr > td.col-sticky {
+      background-color: #ffffff;
+      background-image: none;
+    }
+    table.archive-yearly-table tbody tr:nth-child(even) > td,
+    table.archive-yearly-table tbody tr:nth-child(even) > td.col-sticky {
+      background-color: #f8fafc;
+    }
+    table.archive-yearly-table tbody tr.is-sub-stint-row > td,
+    table.archive-yearly-table tbody tr.is-sub-stint-row > td.col-sticky {
+      background-color: #fafafa;
+    }
+    table.archive-yearly-table tbody tr.is-season-total-row > td,
+    table.archive-yearly-table tbody tr.is-season-total-row > td.col-sticky {
+      background-color: #f1f5f9;
+      font-weight: 700;
+    }
+    table.archive-yearly-table tbody tr:hover > td,
+    table.archive-yearly-table tbody tr:hover > td.col-sticky {
+      background-color: #eff6ff;
+    }
+    table.archive-yearly-table tbody tr.is-title-year > td,
+    table.archive-yearly-table tbody tr.is-title-year > td.col-sticky {
+      background-color: #fefce8;
+      border-bottom-color: #fde047;
+    }
+    table.archive-yearly-table tbody tr.is-title-year:hover > td,
+    table.archive-yearly-table tbody tr.is-title-year:hover > td.col-sticky {
+      background-color: #fef9c3;
+    }
+    table.archive-yearly-table tbody tr.is-champ-year > td,
+    table.archive-yearly-table tbody tr.is-champ-year > td.col-sticky {
+      background-color: #fffbeb;
+      border-bottom-color: #fcd34d;
+    }
+    table.archive-yearly-table tbody tr.is-champ-year:hover > td,
+    table.archive-yearly-table tbody tr.is-champ-year:hover > td.col-sticky {
+      background-color: #fef3c7;
+    }
+    table.archive-yearly-table tbody tr.is-series-champ-year > td,
+    table.archive-yearly-table tbody tr.is-series-champ-year > td.col-sticky,
+    table.archive-yearly-table tbody tr.is-mvp-year > td,
+    table.archive-yearly-table tbody tr.is-mvp-year > td.col-sticky,
+    table.archive-yearly-table tbody tr.is-title-year.is-champ-year > td,
+    table.archive-yearly-table tbody tr.is-title-year.is-champ-year > td.col-sticky {
+      background-color: #fef3c7;
+      border-bottom-color: #f59e0b;
+    }
+    table.archive-yearly-table tbody tr.is-series-champ-year:hover > td,
+    table.archive-yearly-table tbody tr.is-series-champ-year:hover > td.col-sticky,
+    table.archive-yearly-table tbody tr.is-mvp-year:hover > td,
+    table.archive-yearly-table tbody tr.is-mvp-year:hover > td.col-sticky,
+    table.archive-yearly-table tbody tr.is-title-year.is-champ-year:hover > td,
+    table.archive-yearly-table tbody tr.is-title-year.is-champ-year:hover > td.col-sticky {
+      background-color: #fde68a;
+    }
+    table.archive-yearly-table tbody td.col-sticky {
+      position: sticky;
+      z-index: 2;
+      background-clip: padding-box;
+    }
+    table.archive-yearly-table tbody td.archive-col-year {
+      padding-left: 10px;
+      font-weight: 800;
+      color: #0f172a;
+      box-shadow: inset 4px 0 0 var(--archive-lg-color, #1d4ed8);
+    }
+    table.archive-yearly-table th.col-sticky-last {
+      box-shadow: inset -1.5px 0 0 rgba(255, 255, 255, 0.24), 3px 0 6px -2px rgba(15, 23, 42, 0.28);
+    }
+    table.archive-yearly-table td.col-sticky-last {
+      box-shadow: inset -1.5px 0 0 #cbd5e1, 3px 0 6px -2px rgba(15, 23, 42, 0.14);
+    }
+    table.archive-yearly-table tbody td.archive-col-year.col-sticky-last {
+      box-shadow: inset 4px 0 0 var(--archive-lg-color, #1d4ed8), inset -1.5px 0 0 #cbd5e1, 3px 0 6px -2px rgba(15, 23, 42, 0.14);
+    }
+    table.archive-yearly-table tfoot td {
+      background-color: #f1f5f9;
+      font-weight: 800;
+      color: #0f172a;
+      border-top: 1.5px solid #94a3b8;
+      border-bottom: none;
+    }
+    table.archive-yearly-table tfoot td.col-sticky {
+      position: sticky;
+      z-index: 3;
+      background-color: #e2e8f0;
+      background-clip: padding-box;
+    }
+    table.archive-yearly-table tbody tr:nth-child(n) > td.archive-career-high {
+      font-weight: 800;
+      color: #0369a1;
+      background-color: #e0f2fe;
+      text-decoration: underline;
+      text-decoration-color: rgba(3, 105, 161, 0.4);
+      text-underline-offset: 2px;
+    }
+    table.archive-yearly-table tbody tr.is-title-year:nth-child(n) > td.archive-career-high,
+    table.archive-yearly-table tbody tr.is-champ-year:nth-child(n) > td.archive-career-high,
+    table.archive-yearly-table tbody tr.is-series-champ-year:nth-child(n) > td.archive-career-high,
+    table.archive-yearly-table tbody tr.is-mvp-year:nth-child(n) > td.archive-career-high {
+      background-color: #fde68a;
+      color: #9a3412;
+      text-decoration-color: rgba(154, 52, 18, 0.45);
+    }
+    table.archive-yearly-table tbody tr:nth-child(n) > td.archive-career-high.archive-sal-cell {
+      color: #b45309;
+      background-color: #fef3c7;
+      text-decoration-color: rgba(180, 83, 9, 0.45);
+    }
+    .archive-lg-pill {
+      display: inline-block;
+      font-size: 9.5px;
+      font-weight: 800;
+      line-height: 1.25;
+      padding: 1px 5px;
+      border-radius: 4px;
+      margin-right: 4px;
+      vertical-align: middle;
+      letter-spacing: 0.02em;
+    }
+    .archive-team-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+    .archive-year-badge.is-champ-gold {
+      background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+      color: #92400e;
+      border: 1px solid #d97706;
+    }
+    .archive-year-badge.is-mvp {
+      background: linear-gradient(135deg, #b45309 0%, #dc2626 100%);
+      color: #ffffff;
+      border: 1px solid #92400e;
+    }
+    .archive-award-icon {
+      display: inline-block;
+      margin-left: 3px;
+      font-size: 10.5px;
+      line-height: 1;
+      vertical-align: middle;
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function resolveArchiveRowStageMeta(row) {
+  const r = row || {};
+  const tm = String(r.tm || "");
+  const lgRaw = String(r.lg || "").trim();
+
+  let teamColor = "#475569";
+  if (r.tk && typeof getTeamInfo === "function") {
+    const tInfo = getTeamInfo(r.tk);
+    if (tInfo && tInfo.bg && tInfo.name !== "不明") teamColor = tInfo.bg;
+  }
+  const teamPools = [
+    typeof teamsData !== "undefined" ? teamsData : null,
+    typeof mlbTeamsData !== "undefined" ? mlbTeamsData : null,
+    typeof kboTeamsData !== "undefined" ? kboTeamsData : null,
+    typeof cpblTeamsData !== "undefined" ? cpblTeamsData : null,
+    typeof indieTeamsData !== "undefined" ? indieTeamsData : null,
+    typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : null
+  ];
+  if (teamColor === "#475569" && tm) {
+    for (let i = 0; i < teamPools.length; i++) {
+      const pool = teamPools[i];
+      if (!pool) continue;
+      const hit = Object.values(pool).find(t => t && t.name === tm);
+      if (hit && hit.bg) {
+        teamColor = hit.bg;
+        break;
+      }
+    }
+  }
+
+  if (tm.includes("兵役") || tm.includes("尚武") || tm.includes("一般現役兵")) {
+    return {
+      leagueKey: "MILITARY",
+      label: "兵役",
+      barColor: "#64748b",
+      pillBg: "#f1f5f9",
+      pillColor: "#475569",
+      pillBorder: "#cbd5e1",
+      teamColor
+    };
+  }
+
+  let leagueKey = lgRaw;
+  if (!leagueKey) {
+    if (tm === "MLB" || (typeof mlbTeamsData !== "undefined" && mlbTeamsData && Object.values(mlbTeamsData).some(m => m && m.name === tm))) {
+      leagueKey = "MLB";
+    } else if (typeof kboTeamsData !== "undefined" && kboTeamsData && Object.values(kboTeamsData).some(k => k && k.name === tm)) {
+      leagueKey = "KBO";
+    } else if (typeof cpblTeamsData !== "undefined" && cpblTeamsData && Object.values(cpblTeamsData).some(c => c && c.name === tm)) {
+      leagueKey = "CPBL";
+    } else if (typeof indieTeamsData !== "undefined" && indieTeamsData && Object.values(indieTeamsData).some(ind => ind && ind.name === tm)) {
+      leagueKey = "JP_INDIE";
+    } else if (typeof NPB_FARM_EXP_TEAMS !== "undefined" && NPB_FARM_EXP_TEAMS && Object.values(NPB_FARM_EXP_TEAMS).some(f => f && f.name === tm)) {
+      leagueKey = "NPB_FARM_EXP";
+    } else {
+      leagueKey = "NPB";
+    }
+  }
+
+  if (leagueKey === "MLB") {
+    return {
+      leagueKey,
+      label: "MLB",
+      barColor: r.tot ? "#475569" : "#dc2626",
+      pillBg: "#1e3a8a",
+      pillColor: "#ffffff",
+      pillBorder: "#1e3a8a",
+      teamColor
+    };
+  }
+  if (leagueKey === "KBO") {
+    return {
+      leagueKey,
+      label: "KBO",
+      barColor: r.tot ? "#475569" : "#059669",
+      pillBg: "#d1fae5",
+      pillColor: "#065f46",
+      pillBorder: "#6ee7b7",
+      teamColor
+    };
+  }
+  if (leagueKey === "CPBL") {
+    return {
+      leagueKey,
+      label: "CPBL",
+      barColor: r.tot ? "#475569" : "#ea580c",
+      pillBg: "#ffedd5",
+      pillColor: "#9a3412",
+      pillBorder: "#fdba74",
+      teamColor
+    };
+  }
+  if (leagueKey === "JP_INDIE" || leagueKey === "INDIE") {
+    return {
+      leagueKey: "JP_INDIE",
+      label: "独立L",
+      barColor: r.tot ? "#475569" : "#d97706",
+      pillBg: "#fef3c7",
+      pillColor: "#92400e",
+      pillBorder: "#fcd34d",
+      teamColor
+    };
+  }
+  if (leagueKey === "NPB_FARM_EXP") {
+    return {
+      leagueKey,
+      label: "NPB2軍",
+      barColor: r.tot ? "#475569" : "#0284c7",
+      pillBg: "#e0f2fe",
+      pillColor: "#0369a1",
+      pillBorder: "#7dd3fc",
+      teamColor
+    };
+  }
+  return {
+    leagueKey: "NPB",
+    label: r.tot ? "計" : "NPB",
+    barColor: r.tot ? "#475569" : "#1d4ed8",
+    pillBg: r.tot ? "#e2e8f0" : "#dbeafe",
+    pillColor: r.tot ? "#334155" : "#1e40af",
+    pillBorder: r.tot ? "#cbd5e1" : "#93c5fd",
+    teamColor
+  };
+}
+
+function computeArchiveCareerHighRowFlags(rows, isPitcher) {
+  const flagsByIndex = rows.map(() => new Set());
+  if (!Array.isArray(rows) || rows.length < 2) return flagsByIndex;
+
+  const yearsWithTot = new Set(rows.filter(r => r && r.tot && r.y).map(r => r.y));
+  const compIndices = [];
+  const firstTeamCompIndices = [];
+  rows.forEach((r, idx) => {
+    if (!r) return;
+    if (r.y && yearsWithTot.has(r.y) && !r.tot) return;
+    compIndices.push(idx);
+    const s1 = r.s1 || {};
+    if ((s1.g || 0) > 0 || (s1.ab || 0) > 0 || (s1.ipOuts || 0) > 0) {
+      firstTeamCompIndices.push(idx);
+    }
+  });
+
+  const markBest = (indices, getter, mode = "max") => {
+    const valid = [];
+    indices.forEach(idx => {
+      const v = getter(rows[idx]);
+      if (typeof v !== "number" || !Number.isFinite(v)) return;
+      if (mode === "min") {
+        if (v < 0) return;
+      } else {
+        if (v <= 0) return;
+      }
+      valid.push({ idx, v });
+    });
+    if (valid.length === 0) return;
+    const best = valid.reduce((acc, it) => (mode === "min" ? Math.min(acc, it.v) : Math.max(acc, it.v)), valid[0].v);
+    valid.forEach(it => {
+      if (Math.abs(it.v - best) < 1e-9) {
+        flagsByIndex[it.idx].add(getter._key);
+      }
+    });
+  };
+  const withKey = (key, fn) => {
+    fn._key = key;
+    return fn;
+  };
+
+  const salValidCount = compIndices.filter(idx => !rows[idx].mc && typeof rows[idx].sal === "number" && rows[idx].sal > 0).length;
+  if (salValidCount >= 2) {
+    markBest(compIndices, withKey("sal", r => (!r.mc && typeof r.sal === "number") ? r.sal : null), "max");
+  }
+
+  if (firstTeamCompIndices.length < 2) return flagsByIndex;
+
+  markBest(firstTeamCompIndices, withKey("war", r => typeof r.war === "number" ? r.war : null), "max");
+
+  if (!isPitcher) {
+    markBest(firstTeamCompIndices, withKey("g", r => Number((r.s1 || {}).g || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("h", r => Number((r.s1 || {}).h || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("hr", r => Number((r.s1 || {}).hr || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("rbi", r => Number((r.s1 || {}).rbi || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("sb", r => Number((r.s1 || {}).sb || 0)), "max");
+
+    const hasRegularAB = firstTeamCompIndices.some(idx => Number((rows[idx].s1 || {}).ab || 0) >= 100);
+    const minAb = hasRegularAB ? 100 : 30;
+    const rateIndices = firstTeamCompIndices.filter(idx => Number((rows[idx].s1 || {}).ab || 0) >= minAb);
+    if (rateIndices.length >= 2) {
+      markBest(rateIndices, withKey("avg", r => parseFloat(computeArchiveBatterRates(r.s1).avg)), "max");
+      markBest(rateIndices, withKey("ops", r => parseFloat(computeArchiveBatterRates(r.s1).ops)), "max");
+    }
+  } else {
+    markBest(firstTeamCompIndices, withKey("g", r => Number((r.s1 || {}).g || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("w", r => Number((r.s1 || {}).w || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("hld", r => Number((r.s1 || {}).hld || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("sv", r => Number((r.s1 || {}).sv || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("ipOuts", r => Number((r.s1 || {}).ipOuts || 0)), "max");
+    markBest(firstTeamCompIndices, withKey("so", r => Number((r.s1 || {}).so || 0)), "max");
+
+    const hasQualIp = firstTeamCompIndices.some(idx => Number((rows[idx].s1 || {}).ipOuts || 0) >= 90);
+    const minIpOuts = hasQualIp ? 90 : 30;
+    const rateIndices = firstTeamCompIndices.filter(idx => Number((rows[idx].s1 || {}).ipOuts || 0) >= minIpOuts);
+    if (rateIndices.length >= 2) {
+      markBest(rateIndices, withKey("era", r => parseFloat(computeArchivePitcherRates(r.s1).era)), "min");
+      markBest(rateIndices, withKey("whip", r => parseFloat(computeArchivePitcherRates(r.s1).whip)), "min");
+    }
+  }
+
+  return flagsByIndex;
+}
+
+function syncArchiveYearlyTableSticky(table) {
+  if (!table || !table.tHead || !table.tHead.rows || table.tHead.rows.length === 0) return;
+  if (table.offsetParent === null) return;
+  const headRow = table.tHead.rows[0];
+  if (!headRow || !headRow.cells || headRow.cells.length < 3) return;
+
+  const isMobile = typeof isMobileUiEffective === "function"
+    ? isMobileUiEffective()
+    : (typeof document !== "undefined" && document.body && document.body.classList.contains("mobile-ui"));
+  const scrollWrap = typeof table.closest === "function" ? table.closest(".archive-stats-scroll") : null;
+  const wrapWidth = scrollWrap ? scrollWrap.clientWidth : 0;
+
+  let stickyCount = (isMobile || (wrapWidth > 0 && wrapWidth < 520)) ? 1 : 3;
+  const widths = [];
+  for (let i = 0; i < stickyCount && i < headRow.cells.length; i++) {
+    const w = headRow.cells[i].getBoundingClientRect().width;
+    if (!Number.isFinite(w) || w <= 0) return;
+    widths.push(w);
+  }
+  if (stickyCount === 3 && wrapWidth > 0) {
+    const sumW = widths.reduce((a, b) => a + b, 0);
+    if (sumW > wrapWidth * 0.58) {
+      stickyCount = 1;
+      widths.length = 1;
+    }
+  }
+
+  const leftOffsets = [];
+  let acc = 0;
+  for (let i = 0; i < stickyCount; i++) {
+    leftOffsets.push(acc);
+    acc += widths[i];
+  }
+
+  const applyToRow = (row) => {
+    if (!row || !row.cells) return;
+    for (let i = 0; i < row.cells.length; i++) {
+      const cell = row.cells[i];
+      if (!cell || (cell.colSpan || 1) > 1) continue;
+      cell.classList.remove("col-sticky", "col-sticky-last");
+      if (i < stickyCount) {
+        cell.classList.add("col-sticky");
+        if (i === stickyCount - 1) cell.classList.add("col-sticky-last");
+        cell.style.left = `${leftOffsets[i]}px`;
+      } else {
+        cell.style.left = "";
+      }
+    }
+  };
+
+  Array.from(table.tHead.rows || []).forEach(applyToRow);
+  Array.from(table.tBodies || []).forEach(tb => Array.from(tb.rows || []).forEach(applyToRow));
+  if (table.tFoot) {
+    Array.from(table.tFoot.rows || []).forEach(applyToRow);
+  }
+}
+
+function syncAllArchiveYearlyTablesSticky(rootEl = document) {
+  const scope = rootEl || document;
+  if (!scope || typeof scope.querySelectorAll !== "function") return;
+  scope.querySelectorAll("table.archive-yearly-table").forEach(tbl => syncArchiveYearlyTableSticky(tbl));
+}
+
+function renderArchiveDetailPanelHtml(item, d) {
+  ensureArchiveYearlyTableStyles();
+  const resolved = typeof resolveArchiveEntryDetails === "function"
+    ? resolveArchiveEntryDetails(item)
+    : {
+      isPitcher: Boolean(item.isPitcher),
+      hasYearlyStats: false,
+      seasonHistory: [],
+      normalMilestones: [],
+      rareMilestones: [],
+      challengeTitles: [],
+      titleSummary: [],
+      teamTrail: Array.isArray(item.teamNames) ? item.teamNames : [],
+      startPathLabel: item.backgroundHistory || "情報なし",
+      retiredNumbers: [],
+      highlightLines: [],
+      careerOneLiner: item.statsSummaryText || ""
+    };
+
+  // 1. キャリア概要＆ハイライト
+  const handParts = [];
+  if (item.throws && item.bats) handParts.push(`${item.throws}投${item.bats}打`);
+  else if (item.throws) handParts.push(`${item.throws}投`);
+  if (item.pitchForm) handParts.push(item.pitchForm);
+  if (item.type) handParts.push(item.type);
+  const profileText = handParts.length > 0 ? handParts.join(" / ") : (d.isPitcher ? "投手" : "野手");
+
+  const warParts = [];
+  if (item.careerWAR != null) warParts.push(`通算WAR ${Number(item.careerWAR).toFixed(1)}`);
+  if (item.jaws != null) warParts.push(`JAWS ${Number(item.jaws).toFixed(1)}`);
+  const warLgMap = item.careerWarByLeague && typeof item.careerWarByLeague === "object" ? item.careerWarByLeague : null;
+  if (warLgMap) {
+    const lgBreakdown = ["NPB", "MLB", "KBO", "CPBL"]
+      .filter(lg => typeof warLgMap[lg] === "number" && warLgMap[lg] !== 0)
+      .map(lg => `${lg} ${warLgMap[lg].toFixed(1)}`);
+    if (lgBreakdown.length > 1) {
+      warParts.push(`(${lgBreakdown.join(" / ")})`);
+    }
+  }
+  const evalSummaryText = [
+    item.legacyGrade ? `評価${item.legacyGrade}` : "",
+    item.rankTitle || "",
+    warParts.join("・")
+  ].filter(Boolean).join(" ｜ ") || "-";
+
+  const teamTrailHtml = resolved.teamTrail.length > 0
+    ? escapeEventModalHtml(resolved.teamTrail.join(" → "))
+    : "球団履歴なし";
+
+  const hlListHtml = resolved.highlightLines.length > 0
+    ? `<ul class="archive-highlight-list">${resolved.highlightLines.map(line => `<li>${escapeEventModalHtml(line)}</li>`).join("")}</ul>`
+    : `<div style="font-size:11.5px; color:#64748b;">詳細なハイライト履歴は記録されていません。</div>`;
+
+  const overviewHtml = `
+    <div class="archive-detail-box">
+      <div class="archive-detail-heading">
+        <span>📌 キャリア概要＆ハイライト</span>
+        ${item.secondCareer ? `<span style="font-size:11px; font-weight:700; color:#475569; background:#ffffff; border:1px solid #cbd5e1; border-radius:999px; padding:2px 8px;">🎤 引退後: ${escapeEventModalHtml(item.secondCareer)}</span>` : ""}
+      </div>
+      <div style="background:#eff6ff; border-left:3.5px solid #2563eb; border-radius:5px; padding:6px 9px; margin-bottom:8px; font-size:12px; font-weight:700; color:#1e3a8a;">
+        ✨ ${escapeEventModalHtml(resolved.careerOneLiner)}
+      </div>
+      <div class="archive-overview-grid">
+        <div class="archive-overview-item">
+          <div class="archive-overview-label">🚪 スタート経路</div>
+          <div class="archive-overview-val">${escapeEventModalHtml(resolved.startPathLabel)}</div>
+        </div>
+        <div class="archive-overview-item">
+          <div class="archive-overview-label">🏟️ 在籍球団推移</div>
+          <div class="archive-overview-val">${teamTrailHtml}</div>
+        </div>
+        <div class="archive-overview-item">
+          <div class="archive-overview-label">💴 生涯獲得年俸</div>
+          <div class="archive-overview-val"><span class="money-text">${formatMoney(item.totalSalary || 0)}円</span></div>
+        </div>
+        <div class="archive-overview-item">
+          <div class="archive-overview-label">⚾ 特性・評価 / 指標</div>
+          <div class="archive-overview-val">${escapeEventModalHtml(profileText)}<br><span style="font-size:11px; color:#334155;">${escapeEventModalHtml(evalSummaryText)}</span></div>
+        </div>
+      </div>
+      <div style="margin-top:8px;">
+        <div style="font-size:11px; font-weight:800; color:#475569;">📜 主なキャリアハイライト</div>
+        ${hlListHtml}
+      </div>
+    </div>
+  `;
+
+  // 2. 獲得称号一覧（レア称号・縛り称号・通常称号）
+  const milestoneGroupsHtml = [];
+  if (resolved.rareMilestones.length > 0) {
+    milestoneGroupsHtml.push(`
+      <div class="archive-milestone-group">
+        <div class="archive-milestone-group-label" style="color:#92400e;">🌟 レア称号（${resolved.rareMilestones.length}件）</div>
+        <div class="archive-milestone-grid">
+          ${resolved.rareMilestones.map(m => {
+            const isMythic = m.tier === "mythic";
+            const tierCls = isMythic ? "tier-mythic" : "tier-rare";
+            const tierTag = isMythic
+              ? `<span style="font-size:9.5px; font-weight:800; background:#7c2d12; color:#fef3c7; padding:1px 5px; border-radius:4px; margin-left:4px;">MYTHIC</span>`
+              : `<span style="font-size:9.5px; font-weight:800; background:#b45309; color:#ffffff; padding:1px 5px; border-radius:4px; margin-left:4px;">RARE</span>`;
+            return `
+              <div class="archive-milestone-item ${tierCls}">
+                <div class="archive-milestone-name">${escapeEventModalHtml(m.icon || "🌟")} ${escapeEventModalHtml(m.name)}${tierTag}</div>
+                <div class="archive-milestone-desc">${escapeEventModalHtml(m.desc || "")}</div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    `);
+  }
+  if (resolved.challengeTitles.length > 0) {
+    milestoneGroupsHtml.push(`
+      <div class="archive-milestone-group">
+        <div class="archive-milestone-group-label" style="color:#065f46;">🔒 縛り称号（${resolved.challengeTitles.length}件）</div>
+        <div class="archive-milestone-grid">
+          ${resolved.challengeTitles.map(c => `
+            <div class="archive-milestone-item tier-challenge">
+              <div class="archive-milestone-name">${escapeEventModalHtml(c.badge || "🔒")} ${escapeEventModalHtml(c.title)}</div>
+              <div class="archive-milestone-desc">${escapeEventModalHtml(c.desc || "")}</div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `);
+  }
+  if (resolved.normalMilestones.length > 0) {
+    milestoneGroupsHtml.push(`
+      <div class="archive-milestone-group">
+        <div class="archive-milestone-group-label" style="color:#334155;">🎖️ 通常称号（${resolved.normalMilestones.length}件）</div>
+        <div class="archive-milestone-grid">
+          ${resolved.normalMilestones.map(m => `
+            <div class="archive-milestone-item tier-normal">
+              <div class="archive-milestone-name">${escapeEventModalHtml(m.icon || "🎖️")} ${escapeEventModalHtml(m.name)}</div>
+              <div class="archive-milestone-desc">${escapeEventModalHtml(m.desc || "")}</div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `);
+  }
+  const totalMilestonesAll = resolved.rareMilestones.length + resolved.challengeTitles.length + resolved.normalMilestones.length;
+  const milestonesSectionHtml = `
+    <div class="archive-detail-box">
+      <div class="archive-detail-heading">
+        <span>🏅 獲得称号一覧（計 ${totalMilestonesAll}件）</span>
+        <span style="font-size:11px; font-weight:700; color:#475569; font-variant-numeric:tabular-nums;">🌟 レア ${resolved.rareMilestones.length} / 🔒 縛り ${resolved.challengeTitles.length} / 🎖️ 通常 ${resolved.normalMilestones.length}</span>
+      </div>
+      ${milestoneGroupsHtml.length > 0 ? milestoneGroupsHtml.join("") : `<div style="font-size:11.5px; color:#64748b;">獲得した称号はありません。</div>`}
+    </div>
+  `;
+
+  // 3. 主なタイトル・優勝・主要実績
+  const champChips = [];
+  if ((item.japanChampions || 0) > 0) champChips.push(`🇯🇵 日本一 ${item.japanChampions}回`);
+  if ((item.wsChampions || 0) > 0) champChips.push(`💍 WS制覇 ${item.wsChampions}回`);
+  if ((item.kboChampions || 0) > 0) champChips.push(`🇰🇷 韓国S制覇 ${item.kboChampions}回`);
+  if ((item.cpblChampions || 0) > 0) champChips.push(`🇹🇼 台湾S制覇 ${item.cpblChampions}回`);
+  if ((item.leagueChampions || 0) > 0) champChips.push(`🏆 リーグ優勝 ${item.leagueChampions}回`);
+  if (champChips.length === 0 && item.champSummaryText) champChips.push(item.champSummaryText);
+
+  const honorChips = [];
+  if (item.meikyukai) honorChips.push(`<span class="title-badge" style="background:#b45309; font-size:11px;">👑 名球会</span>`);
+  if (item.npbHof) honorChips.push(`<span class="title-badge" style="background:#92400e; font-size:11px;">🏛️ NPB野球殿堂</span>`);
+  if (item.mlbHof) honorChips.push(`<span class="title-badge" style="background:#1e3a8a; font-size:11px;">🏛️ MLBアメリカ野球殿堂</span>`);
+  if (honorChips.length === 0 && item.hasHof) honorChips.push(`<span class="title-badge" style="background:#b45309; font-size:11px;">🏛️ 殿堂入り</span>`);
+  resolved.retiredNumbers.forEach(rn => {
+    const numTxt = rn.uniformNumber !== undefined ? ` #${rn.uniformNumber}` : "";
+    honorChips.push(`<span class="title-badge" style="background:#0f766e; font-size:11px;">🎗️ 永久欠番(${escapeEventModalHtml(rn.teamName)}${escapeEventModalHtml(numTxt)})</span>`);
+  });
+
+  const titleBadgesHtml = resolved.titleSummary.length > 0
+    ? resolved.titleSummary.map(t => {
+      const cntTxt = t.count > 1 ? ` ×${t.count}` : "";
+      return `<span class="title-badge ${escapeEventModalHtml(t.class || "t-awd")}" style="font-size:11px; margin:2px 4px 2px 0;">👑 ${escapeEventModalHtml(t.name)}${cntTxt}</span>`;
+    }).join("")
+    : ((item.titlesCount || 0) > 0
+      ? `<span style="font-size:11.5px; color:#334155; font-weight:700;">👑 個人タイトル・表彰 通算 ${item.titlesCount}回（※内訳は詳細保存前のデータです）</span>`
+      : `<span style="font-size:11.5px; color:#64748b;">獲得タイトルなし</span>`);
+
+  const psNotableYears = resolved.seasonHistory
+    .filter(r => r && r.ps && !r.mc)
+    .map(r => `${r.y}年 ${r.ps}`);
+
+  const achievementsSectionHtml = `
+    <div class="archive-detail-box">
+      <div class="archive-detail-heading">
+        <span>🏆 主なタイトル・優勝・主要実績</span>
+        ${(item.games || 0) > 0 ? `<span style="font-size:11px; font-weight:700; color:#475569; font-variant-numeric:tabular-nums;">1軍通算 ${item.games.toLocaleString()}試合</span>` : ""}
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px; font-size:12px;">
+        <div>
+          <span style="font-size:11px; font-weight:800; color:#475569; margin-right:6px;">👑 獲得タイトル:</span>
+          ${titleBadgesHtml}
+        </div>
+        <div>
+          <span style="font-size:11px; font-weight:800; color:#475569; margin-right:6px;">🚩 優勝・シリーズ制覇:</span>
+          ${champChips.length > 0
+            ? champChips.map(ch => `<span class="archive-year-badge is-champ-gold" style="font-size:11px; padding:2px 7px;">${escapeEventModalHtml(ch)}</span>`).join("")
+            : `<span style="font-size:11.5px; color:#64748b;">記録なし</span>`}
+        </div>
+        ${psNotableYears.length > 0 ? `
+          <div style="font-size:11.5px; color:#334155; font-variant-numeric:tabular-nums;">
+            <span style="font-size:11px; font-weight:800; color:#475569; margin-right:6px;">🔥 ポストシーズン戦績:</span>
+            ${escapeEventModalHtml(psNotableYears.join(" ／ "))}
+          </div>
+        ` : ""}
+        ${honorChips.length > 0 ? `
+          <div>
+            <span style="font-size:11px; font-weight:800; color:#475569; margin-right:6px;">🏛️ 栄誉・節目:</span>
+            ${honorChips.join(" ")}
+          </div>
+        ` : ""}
+      </div>
+    </div>
+  `;
+
+  // 4. 年度別成績テーブル
+  let yearlyTableHtml = "";
+  if (!resolved.hasYearlyStats) {
+    yearlyTableHtml = `
+      <div style="background:#ffffff; border:1px dashed #cbd5e1; border-radius:7px; padding:10px 12px; font-size:12px; color:#475569;">
+        <div style="font-weight:700; color:#334155; margin-bottom:4px;">📅 年度別成績データ未保存（過去バージョンのアーカイブ）</div>
+        <div>この選手は年度別履歴保存対応前のアーカイブデータです。通算成績サマリー: <b style="color:#0f172a; font-variant-numeric:tabular-nums;">${escapeEventModalHtml(item.statsSummaryText || "-")}</b></div>
+      </div>
+    `;
+  } else {
+    const rows = resolved.seasonHistory.filter(Boolean);
+    const yearsWithNonTot = new Set(rows.filter(r => !r.tot && r.y).map(r => r.y));
+    const careerHighFlags = computeArchiveCareerHighRowFlags(rows, d.isPitcher);
+    const sumStats = {
+      g: 0, gs: 0, ab: 0, h: 0, double: 0, triple: 0, hr: 0, rbi: 0, bb: 0, hbp: 0, sf: 0, sb: 0, so: 0, tb: 0,
+      w: 0, l: 0, hld: 0, sv: 0, cg: 0, sho: 0, ipOuts: 0, er: 0
+    };
+    let warSum = 0;
+    let hasWarAny = false;
+    const fmtMoneySafe = (v) => (typeof formatMoney === "function" ? formatMoney(v) : `${Number(v || 0).toLocaleString()}万`);
+
+    const bodyRowsHtml = rows.map((row, idx) => {
+      const s1 = row.s1 || {};
+      const hasFirstTeam = (s1.g || 0) > 0 || (s1.ab || 0) > 0 || (s1.ipOuts || 0) > 0;
+      const includeInSum = !(row.tot && yearsWithNonTot.has(row.y));
+      if (includeInSum) {
+        Object.keys(sumStats).forEach(k => {
+          if (typeof s1[k] === "number") sumStats[k] += s1[k];
+        });
+        if (typeof row.war === "number" && Number.isFinite(row.war)) {
+          warSum += row.war;
+          hasWarAny = true;
+        }
+      }
+
+      const hiSet = careerHighFlags[idx] || new Set();
+      const hiAttr = (key, extraCls = "") => {
+        const isHi = hiSet.has(key);
+        const cls = [isHi ? "archive-career-high" : "", extraCls].filter(Boolean).join(" ");
+        const clsAttr = cls ? ` class="${cls}"` : "";
+        const ttlAttr = isHi ? ` title="自己最高記録（キャリアハイ）"` : "";
+        return `${clsAttr}${ttlAttr}`;
+      };
+
+      const rowTitles = (Array.isArray(row.t) ? row.t : []).filter(t => {
+        if (!t) return false;
+        const tn = typeof t === "string" ? t : (t.n || t.name || "");
+        return tn && !tn.startsWith("兵役完了");
+      });
+      const seasonAwardTitles = rowTitles.filter(t => {
+        const tn = typeof t === "string" ? t : (t.n || t.name || "");
+        return !/^月間MVP/.test(tn);
+      });
+      const isMvpYear = seasonAwardTitles.some(t => {
+        const tn = typeof t === "string" ? t : (t.n || t.name || "");
+        const tc = typeof t === "object" ? (t.c || t.class || "") : "";
+        return tc === "t-mvp" || /MVP|沢村賞|サイ・ヤング/i.test(tn);
+      });
+      const hasTitleYear = seasonAwardTitles.length > 0;
+
+      const psText = String(row.ps || "");
+      const isSeriesChamp = Boolean(row.wc) || /日本一|WS制覇|ワールドシリーズ制覇|韓国S制覇|台湾S制覇/.test(psText);
+      const isLeagueChamp = row.rk === 1 || /優勝|CS突破|地区優勝/.test(psText);
+      const isChamp = isSeriesChamp || isLeagueChamp;
+
+      const trClasses = [
+        hasTitleYear ? "is-title-year" : "",
+        isChamp ? "is-champ-year" : "",
+        isSeriesChamp ? "is-series-champ-year" : "",
+        isMvpYear ? "is-mvp-year" : "",
+        row.tot ? "is-season-total-row" : "",
+        row.mc ? "is-sub-stint-row" : ""
+      ].filter(Boolean).join(" ");
+
+      const stageMeta = resolveArchiveRowStageMeta(row);
+      const awardIcon = isMvpYear
+        ? `<span class="archive-award-icon" title="MVP・最高栄誉獲得年">👑</span>`
+        : (hasTitleYear
+          ? `<span class="archive-award-icon" title="個人タイトル・表彰獲得年">🏅</span>`
+          : (isSeriesChamp ? `<span class="archive-award-icon" title="シリーズ制覇年">🏆</span>` : ""));
+
+      const yearMain = row.mc
+        ? `<span style="color:#64748b;">〃</span>`
+        : `${row.y || "-"}`;
+      const yearExtras = [];
+      if (row.tot) {
+        yearExtras.push(`<span class="archive-year-badge is-champ">計</span>`);
+      } else if (row.st) {
+        yearExtras.push(`<span class="archive-year-badge is-farm">${escapeEventModalHtml(row.st)}</span>`);
+      }
+      const yearHtml = `${yearMain}${awardIcon}${yearExtras.length > 0 ? ` ${yearExtras.join("")}` : ""}`;
+
+      const teamText = row.tm || "-";
+      const lgPillHtml = `<span class="archive-lg-pill" style="background:${stageMeta.pillBg}; color:${stageMeta.pillColor}; border:1px solid ${stageMeta.pillBorder};">${escapeEventModalHtml(stageMeta.label)}</span>`;
+      const teamDotHtml = !row.tot
+        ? `<span class="archive-team-dot" style="background:${escapeEventModalHtml(stageMeta.teamColor)};"></span>`
+        : "";
+      const prefixArrow = row.mc ? `<span style="color:#64748b; margin-right:2px;">↳</span>` : "";
+      const teamCellHtml = `${prefixArrow}${lgPillHtml}${teamDotHtml}${escapeEventModalHtml(teamText)}`;
+
+      const salText = row.mc ? "—" : (row.sal > 0 ? `${fmtMoneySafe(row.sal)}円` : "-");
+      const warText = typeof row.war === "number" && Number.isFinite(row.war) ? row.war.toFixed(1) : "-";
+
+      const achParts = [];
+      if (row.rk && !psText.includes(`${row.rk}位`)) {
+        const rkBadge = row.rk === 1
+          ? `<span class="archive-year-badge is-champ-gold">🥇1位</span>`
+          : `<span style="font-size:10.5px; color:#64748b; margin-right:3px;">(${row.rk}位)</span>`;
+        achParts.push(rkBadge);
+      }
+      if (psText) {
+        const psCls = isSeriesChamp ? "is-champ-gold" : (isChamp ? "is-champ" : "is-farm");
+        achParts.push(`<span class="archive-year-badge ${psCls}">${escapeEventModalHtml(psText)}</span>`);
+      } else if (row.wc) {
+        achParts.push(`<span class="archive-year-badge is-champ-gold">🏆 優勝</span>`);
+      }
+      if (!hasFirstTeam && row.s2 && (row.s2.g || 0) > 0) {
+        const fInfo = !d.isPitcher
+          ? `2軍 ${row.s2.g || 0}試 打率${computeArchiveBatterRates(row.s2).avg} ${row.s2.hr || 0}本`
+          : `2軍 ${row.s2.g || 0}登 ${row.s2.w || 0}勝${row.s2.l || 0}敗 防${computeArchivePitcherRates(row.s2).era}`;
+        achParts.push(`<span class="archive-year-badge is-farm">${escapeEventModalHtml(fInfo)}</span>`);
+      }
+      if (d.isPitcher && hasFirstTeam) {
+        if ((s1.perfectGames || 0) > 0) {
+          achParts.push(`<span class="archive-year-badge is-champ-gold">✨ 完全試合${s1.perfectGames > 1 ? `×${s1.perfectGames}` : ""}</span>`);
+        } else if ((s1.noHitters || 0) > 0) {
+          achParts.push(`<span class="archive-year-badge is-title">🔥 ノーノー${s1.noHitters > 1 ? `×${s1.noHitters}` : ""}</span>`);
+        }
+      }
+      rowTitles.forEach(t => {
+        const tn = typeof t === "string" ? t : (t.n || t.name || "");
+        const tc = (typeof t === "object" && (t.c || t.class)) ? (t.c || t.class) : "t-awd";
+        achParts.push(`<span class="title-badge ${escapeEventModalHtml(tc)}" style="font-size:10px; padding:1px 5px; margin:0 2px 0 0;">👑 ${escapeEventModalHtml(tn)}</span>`);
+      });
+      const achHtml = achParts.length > 0 ? achParts.join("") : "-";
+
+      if (!d.isPitcher) {
+        const br = hasFirstTeam ? computeArchiveBatterRates(s1) : null;
+        const posText = row.pos || item.posName || "-";
+        return `
+          <tr class="${trClasses}">
+            <td class="col-sticky archive-col-year" style="--archive-lg-color:${stageMeta.barColor};">${yearHtml}</td>
+            <td class="col-sticky col-center">${row.a || "-"}</td>
+            <td class="col-sticky col-sticky-last col-left">${teamCellHtml}</td>
+            <td class="col-left">${escapeEventModalHtml(posText)}</td>
+            <td${hiAttr("sal", "archive-sal-cell")}>${escapeEventModalHtml(salText)}</td>
+            <td${hiAttr("g")}>${hasFirstTeam ? (s1.g || 0) : "-"}</td>
+            <td>${hasFirstTeam ? br.pa : "-"}</td>
+            <td>${hasFirstTeam ? (s1.ab || 0) : "-"}</td>
+            <td${hiAttr("h")}>${hasFirstTeam ? (s1.h || 0) : "-"}</td>
+            <td${hiAttr("hr")}>${hasFirstTeam ? (s1.hr || 0) : "-"}</td>
+            <td${hiAttr("rbi")}>${hasFirstTeam ? (s1.rbi || 0) : "-"}</td>
+            <td${hiAttr("sb")}>${hasFirstTeam ? (s1.sb || 0) : "-"}</td>
+            <td${hiAttr("avg")}>${br ? br.avg : "-"}</td>
+            <td${hiAttr("ops")}>${br ? br.ops : "-"}</td>
+            <td${hiAttr("war")}>${warText}</td>
+            <td class="col-left">${achHtml}</td>
+          </tr>
+        `;
+      } else {
+        const pr = hasFirstTeam ? computeArchivePitcherRates(s1) : null;
+        const roleFallback = hasFirstTeam
+          ? ((s1.gs || 0) >= (s1.g || 1) * 0.4 ? "先発" : ((s1.sv || 0) > 0 ? "抑え" : "中継ぎ"))
+          : "-";
+        const roleText = row.pos || roleFallback;
+        return `
+          <tr class="${trClasses}">
+            <td class="col-sticky archive-col-year" style="--archive-lg-color:${stageMeta.barColor};">${yearHtml}</td>
+            <td class="col-sticky col-center">${row.a || "-"}</td>
+            <td class="col-sticky col-sticky-last col-left">${teamCellHtml}</td>
+            <td class="col-left">${escapeEventModalHtml(roleText)}</td>
+            <td${hiAttr("sal", "archive-sal-cell")}>${escapeEventModalHtml(salText)}</td>
+            <td${hiAttr("g")}>${hasFirstTeam ? (s1.g || 0) : "-"}</td>
+            <td${hiAttr("w")}>${hasFirstTeam ? (s1.w || 0) : "-"}</td>
+            <td>${hasFirstTeam ? (s1.l || 0) : "-"}</td>
+            <td${hiAttr("hld")}>${hasFirstTeam ? (s1.hld || 0) : "-"}</td>
+            <td${hiAttr("sv")}>${hasFirstTeam ? (s1.sv || 0) : "-"}</td>
+            <td${hiAttr("ipOuts")}>${pr ? pr.ipStr : "-"}</td>
+            <td${hiAttr("so")}>${hasFirstTeam ? (s1.so || 0) : "-"}</td>
+            <td${hiAttr("era")}>${pr ? pr.era : "-"}</td>
+            <td${hiAttr("whip")}>${pr ? pr.whip : "-"}</td>
+            <td${hiAttr("war")}>${warText}</td>
+            <td class="col-left">${achHtml}</td>
+          </tr>
+        `;
+      }
+    }).join("");
+
+    const footerWarText = item.careerWAR != null
+      ? Number(item.careerWAR).toFixed(1)
+      : (hasWarAny ? warSum.toFixed(1) : "-");
+    const footerSalText = (item.totalSalary || 0) > 0 ? `${fmtMoneySafe(item.totalSalary)}円` : "-";
+
+    let theadHtml = "";
+    let tfootHtml = "";
+    if (!d.isPitcher) {
+      const totBr = computeArchiveBatterRates(sumStats);
+      const totPa = totBr.pa > 0 ? totBr.pa.toLocaleString() : (sumStats.ab > 0 ? sumStats.ab.toLocaleString() : "-");
+      theadHtml = `
+        <tr>
+          <th class="col-sticky col-left">年度</th>
+          <th class="col-sticky col-center">年齢</th>
+          <th class="col-sticky col-sticky-last col-left">所属球団</th>
+          <th class="col-left">守備</th>
+          <th>年俸</th>
+          <th>試合</th>
+          <th>打席</th>
+          <th>打数</th>
+          <th>安打</th>
+          <th>本塁打</th>
+          <th>打点</th>
+          <th>盗塁</th>
+          <th>打率</th>
+          <th>OPS</th>
+          <th>WAR</th>
+          <th class="col-left">タイトル・優勝実績</th>
+        </tr>
+      `;
+      tfootHtml = `
+        <tr>
+          <td class="col-sticky col-left">通算</td>
+          <td class="col-sticky col-center">-</td>
+          <td class="col-sticky col-sticky-last col-left">${item.proYear || rows.length}年</td>
+          <td class="col-left">-</td>
+          <td>${escapeEventModalHtml(footerSalText)}</td>
+          <td>${(sumStats.g || item.games || 0).toLocaleString()}</td>
+          <td>${totPa}</td>
+          <td>${sumStats.ab.toLocaleString()}</td>
+          <td>${(sumStats.h || item.hits || 0).toLocaleString()}</td>
+          <td>${(sumStats.hr || item.hr || 0).toLocaleString()}</td>
+          <td>${(sumStats.rbi || item.rbi || 0).toLocaleString()}</td>
+          <td>${(sumStats.sb || item.sb || 0).toLocaleString()}</td>
+          <td>${sumStats.ab > 0 ? totBr.avg : (item.avg || "-")}</td>
+          <td>${sumStats.ab > 0 ? totBr.ops : (item.ops || "-")}</td>
+          <td>${footerWarText}</td>
+          <td class="col-left">${(item.titlesCount || 0) > 0 ? `👑計${item.titlesCount}冠` : "-"}</td>
+        </tr>
+      `;
+    } else {
+      const totPr = computeArchivePitcherRates(sumStats);
+      theadHtml = `
+        <tr>
+          <th class="col-sticky col-left">年度</th>
+          <th class="col-sticky col-center">年齢</th>
+          <th class="col-sticky col-sticky-last col-left">所属球団</th>
+          <th class="col-left">役割</th>
+          <th>年俸</th>
+          <th>登板</th>
+          <th>勝利</th>
+          <th>敗戦</th>
+          <th title="ホールド">HLD</th>
+          <th title="セーブ">SV</th>
+          <th>投球回</th>
+          <th>奪三振</th>
+          <th>防御率</th>
+          <th>WHIP</th>
+          <th>WAR</th>
+          <th class="col-left">タイトル・優勝実績</th>
+        </tr>
+      `;
+      tfootHtml = `
+        <tr>
+          <td class="col-sticky col-left">通算</td>
+          <td class="col-sticky col-center">-</td>
+          <td class="col-sticky col-sticky-last col-left">${item.proYear || rows.length}年</td>
+          <td class="col-left">-</td>
+          <td>${escapeEventModalHtml(footerSalText)}</td>
+          <td>${(sumStats.g || item.games || 0).toLocaleString()}</td>
+          <td>${(sumStats.w || item.wins || 0).toLocaleString()}</td>
+          <td>${(sumStats.l || item.losses || 0).toLocaleString()}</td>
+          <td>${(sumStats.hld || item.holds || 0).toLocaleString()}</td>
+          <td>${(sumStats.sv || item.saves || 0).toLocaleString()}</td>
+          <td>${totPr.ipStr}</td>
+          <td>${(sumStats.so || item.so || 0).toLocaleString()}</td>
+          <td>${sumStats.ipOuts > 0 ? totPr.era : (item.era || "-")}</td>
+          <td>${totPr.whip}</td>
+          <td>${footerWarText}</td>
+          <td class="col-left">${(item.titlesCount || 0) > 0 ? `👑計${item.titlesCount}冠` : "-"}</td>
+        </tr>
+      `;
+    }
+
+    yearlyTableHtml = `
+      <div class="archive-stats-scroll">
+        <table class="archive-yearly-table">
+          <thead>${theadHtml}</thead>
+          <tbody>${bodyRowsHtml}</tbody>
+          <tfoot>${tfootHtml}</tfoot>
+        </table>
+      </div>
+    `;
+  }
+
+  const yearlySectionHtml = `
+    <div class="archive-detail-box">
+      <div class="archive-detail-heading">
+        <span>📊 年度別成績テーブル（1軍）</span>
+        <span style="font-size:10.5px; font-weight:700; color:#475569; display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px;">
+          <span class="archive-year-badge is-title">👑 タイトル獲得年</span>
+          <span class="archive-year-badge is-champ-gold">🏆 優勝・制覇年</span>
+          <span style="color:#0369a1; font-weight:800; text-decoration:underline; text-underline-offset:2px;">青字太字: 自己ベスト</span>
+          <span style="color:#64748b;">※先頭列固定・横スクロール対応</span>
+        </span>
+      </div>
+      ${yearlyTableHtml}
+    </div>
+  `;
+
+  return `
+    <div class="archive-detail-panel">
+      ${overviewHtml}
+      ${milestonesSectionHtml}
+      ${achievementsSectionHtml}
+      ${yearlySectionHtml}
+    </div>
+  `;
+}
+
+function renderArchiveCardHtml(entry, idx, isDefaultView) {
+  const { item, scoreRank, d } = entry;
+  const entryKey = getArchiveEntryKey(item, scoreRank);
+  const isExpanded = expandedArchiveIds.has(entryKey);
+
+  const gradeBadgeStyles = {
+    SSS: "background:#b91c1c; color:#fff;",
+    SS: "background:#b45309; color:#fff;",
+    S: "background:#1d4ed8; color:#fff;",
+    A: "background:#0f766e; color:#fff;",
+    B: "background:#334155; color:#fff;",
+    C: "background:#64748b; color:#fff;",
+    D: "background:#94a3b8; color:#fff;"
+  };
+
+  const rankPill = isDefaultView
+    ? `<span style="display:inline-flex; align-items:center; white-space:nowrap; flex-shrink:0; padding:2px 8px; border-radius:999px; background:#0f172a; color:#fff; font-size:11px; font-weight:800; font-variant-numeric:tabular-nums;">#${idx + 1}</span>`
+    : `<span style="display:inline-flex; align-items:center; white-space:nowrap; flex-shrink:0; padding:2px 8px; border-radius:999px; background:#1e3a8a; color:#fff; font-size:11px; font-weight:800; font-variant-numeric:tabular-nums;">#${idx + 1} <span style="opacity:0.8; font-weight:600; margin-left:4px;">(総合${scoreRank}位)</span></span>`;
+
+  const rawPosName = String(item.posName || "").trim();
+  const roleLabel = d.isPitcher
+    ? (rawPosName ? (rawPosName.includes("投手") ? rawPosName : `投手・${rawPosName}`) : "投手")
+    : (rawPosName ? (rawPosName === "野手" ? "野手" : `野手・${rawPosName}`) : "野手");
+  const handTag = (item.throws || item.bats)
+    ? `${item.throws === "L" ? "左" : "右"}投${item.bats === "L" ? "左" : (item.bats === "S" ? "両" : "右")}打`
+    : "";
+  const roleBadge = d.isPitcher
+    ? `<span title="${escapeEventModalHtml(handTag)}" style="display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; font-size:11px; font-weight:700;">⚾ ${escapeEventModalHtml(roleLabel)}</span>`
+    : `<span title="${escapeEventModalHtml(handTag)}" style="display:inline-flex; align-items:center; padding:2px 8px; border-radius:999px; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; font-size:11px; font-weight:700;">🏏 ${escapeEventModalHtml(roleLabel)}</span>`;
+
+  const yearLabel = item.retiredYear ? `${item.retiredYear}年引退 / ` : "";
+  const yearsInfo = `<span style="font-size:11.5px; color:#475569; font-weight:700; font-variant-numeric:tabular-nums;">📅 ${yearLabel}プロ${item.proYear || 0}年（${item.age || "-"}歳）</span>`;
+
+  const teamNames = d.teamNames;
+  const teamsCount = item.teamsCount || teamNames.length || 1;
+  let teamDisplay = `${teamsCount}球団`;
+  if (teamNames.length > 0 && teamNames.length <= 3) {
+    teamDisplay = teamNames.join(" → ");
+  } else if (teamNames.length > 3) {
+    teamDisplay = `${teamNames[0]} → … → ${teamNames[teamNames.length - 1]} (${teamsCount}球団)`;
+  }
+  const teamInfo = `<span style="font-size:11.5px; color:#334155; font-weight:600;" title="${escapeEventModalHtml(teamNames.join(" → "))}">🏟️ ${escapeEventModalHtml(teamDisplay)}</span>`;
+
+  const gradeBadge = item.legacyGrade
+    ? `<span style="display:inline-block; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:800; ${gradeBadgeStyles[item.legacyGrade] || "background:#475569; color:#fff;"}">${escapeEventModalHtml(item.legacyGrade)}</span>`
+    : "";
+
+  const badges = [];
+  if (d.rareCount > 0) {
+    const rareNames = Array.isArray(item.rareMilestoneNames) ? item.rareMilestoneNames : [];
+    const rarePreview = rareNames.length > 0
+      ? `（${rareNames.slice(0, 2).join("・")}${rareNames.length > 2 ? ` 他${rareNames.length - 2}` : ""}）`
+      : "";
+    const mythicTag = d.hasMythic
+      ? `<span style="font-size:9px; font-weight:900; background:#7c2d12; color:#fef3c7; padding:1px 5px; border-radius:4px; margin-left:2px;">MYTHIC</span>`
+      : "";
+    badges.push(
+      `<span class="archive-badge-rare" title="${escapeEventModalHtml(rareNames.join(" / ") || "レア称号獲得")}">🌟 レア称号 ×${d.rareCount}${mythicTag}${escapeEventModalHtml(rarePreview)}</span>`
+    );
+  }
+  if (d.hasTitleOrChamp) {
+    const tcParts = [];
+    if (d.titlesCount > 0) tcParts.push(`タイトル${d.titlesCount}`);
+    if (d.champsCount > 0) tcParts.push(`優勝${d.champsCount}回`);
+    badges.push(
+      `<span class="archive-badge-title">👑 ${tcParts.join("・") || "タイトル・優勝あり"}</span>`
+    );
+  }
+  if (d.hasChallenge) {
+    const chNames = d.challengeTitlesList.map(c => c.title);
+    const chPreview = chNames.length > 0
+      ? `（${chNames.slice(0, 2).join("・")}${chNames.length > 2 ? ` 他${chNames.length - 2}` : ""}）`
+      : "";
+    badges.push(
+      `<span class="archive-badge-challenge" title="${escapeEventModalHtml(chNames.join(" / ") || "縛り称号獲得")}">🔒 縛り称号 ×${d.challengeCount}${escapeEventModalHtml(chPreview)}</span>`
+    );
+  }
+  if (d.normalCount > 0) {
+    badges.push(
+      `<span class="archive-badge-normal" title="${escapeEventModalHtml((item.normalMilestoneNames || []).join(" / ") || "通常称号")}">🎖️ 通常称号 ×${d.normalCount}</span>`
+    );
+  }
+  if (item.meikyukai) {
+    badges.push(`<span class="title-badge" style="background:#b45309; font-size:11px;">👑 名球会</span>`);
+  }
+  if (item.npbHof || item.mlbHof || (item.hasHof && !item.meikyukai)) {
+    badges.push(`<span class="title-badge" style="background:#92400e; font-size:11px;">🏛️ 殿堂入り</span>`);
+  }
+  if (Array.isArray(item.retiredNumbers) && item.retiredNumbers.length > 0) {
+    badges.push(`<span class="title-badge" style="background:#0f766e; font-size:11px;">🎗️ 永久欠番</span>`);
+  }
+  if (item.hasPlayedMLB) {
+    badges.push(`<span class="title-badge" style="background:#1a365d; font-size:11px;">🇺🇸 MLB</span>`);
+  }
+
+  const statCell = (label, val, highlightColor = "#0f172a") =>
+    `<div class="archive-stat-cell">
+      <div class="archive-stat-label">${label}</div>
+      <div class="archive-stat-val" style="color:${highlightColor};">${val}</div>
+    </div>`;
+
+  let statsCellsHtml = [];
+  if (d.isPitcher) {
+    const wlText = d.losses != null ? `${d.wins}勝${d.losses}敗` : `${d.wins}勝`;
+    statsCellsHtml = [
+      statCell("勝敗", wlText, d.wins >= 100 ? "#1d4ed8" : "#0f172a"),
+      statCell("ホールド", `${d.holds}H`),
+      statCell("セーブ", `${d.saves}S`),
+      statCell("奪三振", `${d.so.toLocaleString()}`),
+      statCell("防御率", d.era || "-")
+    ];
+    if (item.careerWAR != null) {
+      statsCellsHtml.push(statCell("通算WAR", Number(item.careerWAR).toFixed(1), "#0f766e"));
+    }
+  } else {
+    statsCellsHtml = [
+      statCell("打率", d.avg || "-"),
+      statCell("安打", `${d.hits.toLocaleString()}`, d.hits >= 2000 ? "#b45309" : "#0f172a"),
+      statCell("本塁打", `${d.hr.toLocaleString()}`, d.hr >= 300 ? "#b91c1c" : "#0f172a"),
+      statCell("打点", `${d.rbi.toLocaleString()}`),
+      statCell("OPS", d.ops || "-")
+    ];
+    if (item.careerWAR != null) {
+      statsCellsHtml.push(statCell("通算WAR", Number(item.careerWAR).toFixed(1), "#0f766e"));
+    }
+  }
+
+  const highlightPieces = [];
+  const mainTitlesPreview = d.titleSummaryList
+    .filter(t => !t.name.startsWith("月間MVP"))
+    .slice(0, 2)
+    .map(t => `${t.name}${t.count > 1 ? `×${t.count}` : ""}`);
+  if (mainTitlesPreview.length > 0) {
+    highlightPieces.push(`👑 ${mainTitlesPreview.join("・")}`);
+  }
+  if (item.champSummaryText) {
+    highlightPieces.push(item.champSummaryText);
+  } else if (d.champsCount > 0) {
+    highlightPieces.push(`チーム優勝${d.champsCount}回`);
+  }
+  if (item.backgroundHistory) highlightPieces.push(`出身: ${item.backgroundHistory}`);
+  if ((d.gamesCount || 0) > 0) highlightPieces.push(`1軍${d.gamesCount.toLocaleString()}試合`);
+
+  const scoreValue = d.scoreValue;
+  const scoreTier = getArchiveScoreTier(scoreValue);
+
+  return `
+    <div class="archive-card ${isExpanded ? "is-expanded" : ""}" data-archive-id="${escapeEventModalHtml(entryKey)}" data-score-tier="${scoreTier.key}" style="border:${scoreTier.cardBorder}; border-left:${scoreTier.cardBorderLeft}; background:${scoreTier.cardBg};">
+      <div class="archive-card-summary" onclick="handleArchiveCardSummaryClickFromEl(this, event)">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; padding-bottom:7px; border-bottom:1px dashed ${scoreTier.headerDivider};">
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+            ${rankPill}
+            <span style="font-size:15.5px; font-weight:800; color:#0f172a;">${escapeEventModalHtml(item.name)}</span>
+            ${roleBadge}
+            ${yearsInfo}
+            ${teamInfo}
+          </div>
+          <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-variant-numeric:tabular-nums;">
+            ${gradeBadge}
+            <span style="font-size:12px; font-weight:700; color:#334155;">${escapeEventModalHtml(item.rankTitle || "-")}</span>
+            <span style="display:inline-flex; align-items:center; font-size:12px; font-weight:800; padding:2px 8px; border-radius:999px; font-variant-numeric:tabular-nums; white-space:nowrap; ${scoreTier.badgeStyle}" title="スコア帯: ${escapeEventModalHtml(scoreTier.label)}">⭐ ${scoreValue.toLocaleString()} pt</span>
+            <button type="button" class="archive-expand-btn" aria-expanded="${isExpanded ? "true" : "false"}" onclick="toggleArchiveCardDetailFromEl(this, event)">${isExpanded ? "▲ 詳細を閉じる" : "▼ 詳細を見る"}</button>
+          </div>
+        </div>
+
+        ${badges.length > 0 ? `<div style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:7px;">${badges.join("")}</div>` : ""}
+
+        <div class="archive-stat-grid">
+          ${statsCellsHtml.join("")}
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px; padding-top:6px; border-top:1px solid #f1f5f9; font-size:11.5px; color:#475569;">
+          <div style="font-variant-numeric:tabular-nums;">
+            💴 <b>生涯獲得年俸:</b> <span class="money-text" style="font-weight:800;">${formatMoney(item.totalSalary || 0)}円</span>
+          </div>
+          ${highlightPieces.length > 0 ? `<div style="color:#334155; font-weight:600; font-variant-numeric:tabular-nums;">✨ ${escapeEventModalHtml(highlightPieces.slice(0, 4).join(" ｜ "))}</div>` : ""}
+        </div>
+      </div>
+      ${isExpanded ? renderArchiveDetailPanelHtml(item, d) : ""}
+    </div>
+  `;
+}
+
+function renderArchiveSection() {
+  renderNpb12QuickSummaryBar();
+  const section = document.getElementById("archiveSection");
+  const listEl = document.getElementById("archiveCardList");
+  if (!section || !listEl) return;
+
+  const rawList = loadArchive();
+  if (rawList.length === 0) {
     section.style.display = "none";
-    tbody.innerHTML = "";
+    listEl.innerHTML = "";
+    const sumEl = document.getElementById("archiveHighlightSummary");
+    if (sumEl) sumEl.style.display = "none";
     return;
   }
 
   section.style.display = "block";
-  tbody.innerHTML = "";
-  list.forEach((item, idx) => {
-    const tr = document.createElement("tr");
-    const mlbTag = item.hasPlayedMLB ? ` <span class="title-badge" style="background:#1a365d;">MLB</span>` : "";
-    const statsText = item.statsSummaryText || `${item.hits || 0}安 ${item.hr || 0}本 ${item.rbi || 0}点`;
-    tr.innerHTML = `
-      <td><b>${idx + 1}位</b></td>
-      <td><b>${item.name}</b>${mlbTag}</td>
-      <td>${item.posName || "-"}</td>
-      <td>${item.backgroundHistory || "-"}</td>
-      <td>${item.proYear}年(${item.age}歳)</td>
-      <td style="white-space:nowrap;">${statsText}</td>
-      <td class="money-text">${formatMoney(item.totalSalary || 0)}</td>
-      <td>${item.milestonesCount || 0}個</td>
-      <td><b>${(item.careerScore || 0).toLocaleString()}</b></td>
-      <td>${item.rankTitle || "-"}</td>
-    `;
-    tbody.appendChild(tr);
+  const maxArchive = typeof getArchiveMaxLimit === "function"
+    ? getArchiveMaxLimit()
+    : (typeof MAX_ARCHIVE_ENTRIES === "number" ? MAX_ARCHIVE_ENTRIES : 200);
+  const headingEl = section.querySelector(".archive-header h3");
+  if (headingEl) {
+    headingEl.textContent = `🏛️ 歴代選手アーカイブ（キャリアスコア TOP${maxArchive}）`;
+  }
+  const filterEl = document.getElementById("archiveFilterSelect");
+  const sortEl = document.getElementById("archiveSortSelect");
+  const countEl = document.getElementById("archiveFilterCount");
+  const summaryEl = document.getElementById("archiveHighlightSummary");
+  const resetBtn = document.getElementById("archiveResetBtn");
+
+  const filterKey = (filterEl && filterEl.value) ? filterEl.value : currentArchiveFilter;
+  currentArchiveFilter = filterKey;
+  syncArchiveFilterChips(filterKey);
+  const sortKey = sortEl ? sortEl.value : "savedAt";
+
+  const indexed = rawList.map((item, idx) => ({
+    item,
+    scoreRank: idx + 1,
+    d: getArchiveItemDerived(item)
+  }));
+  archiveRenderedEntryMap.clear();
+  indexed.forEach((entry) => {
+    archiveRenderedEntryMap.set(getArchiveEntryKey(entry.item, entry.scoreRank), entry);
   });
+
+  const filtered = indexed.filter(({ item, d }) => {
+    if (filterKey === "rare") return d.rareCount > 0;
+    if (filterKey === "champ_title") return d.hasTitleOrChamp;
+    if (filterKey === "challenge") return d.hasChallenge;
+    if (filterKey === "mlb") return Boolean(item.hasPlayedMLB);
+    if (filterKey === "batter") return !d.isPitcher;
+    if (filterKey === "pitcher") return d.isPitcher;
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (sortKey === "savedAt") {
+      if (b.d.savedAtMs !== a.d.savedAtMs) return b.d.savedAtMs - a.d.savedAtMs;
+      return (b.d.scoreValue - a.d.scoreValue) || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "grade") {
+      const aWar = typeof a.item.careerWAR === "number" ? a.item.careerWAR : -999;
+      const bWar = typeof b.item.careerWAR === "number" ? b.item.careerWAR : -999;
+      return (b.d.gradeRank - a.d.gradeRank)
+        || (bWar - aWar)
+        || (b.d.scoreValue - a.d.scoreValue)
+        || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "salary") {
+      return ((b.item.totalSalary || 0) - (a.item.totalSalary || 0))
+        || (b.d.scoreValue - a.d.scoreValue)
+        || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "hr_wins") {
+      const aValid = a.d.hrOrWins > 0 && a.d.hasPlayedFirstTeam;
+      const bValid = b.d.hrOrWins > 0 && b.d.hasPlayedFirstTeam;
+      if (aValid !== bValid) return aValid ? -1 : 1;
+      if (aValid && bValid && b.d.hrOrWins !== a.d.hrOrWins) {
+        return b.d.hrOrWins - a.d.hrOrWins;
+      }
+      const aPlayed = a.d.hasPlayedFirstTeam ? 1 : 0;
+      const bPlayed = b.d.hasPlayedFirstTeam ? 1 : 0;
+      if (bPlayed !== aPlayed) return bPlayed - aPlayed;
+      return (b.d.scoreValue - a.d.scoreValue) || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "rareCount") {
+      return (b.d.rareCount - a.d.rareCount)
+        || (b.d.totalMilestonesCount - a.d.totalMilestonesCount)
+        || (b.d.scoreValue - a.d.scoreValue)
+        || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "totalMilestones") {
+      return (b.d.totalMilestonesCount - a.d.totalMilestonesCount)
+        || (b.d.rareCount - a.d.rareCount)
+        || (b.d.scoreValue - a.d.scoreValue)
+        || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "hr") {
+      return (b.d.hr - a.d.hr) || (b.d.scoreValue - a.d.scoreValue) || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "hits") {
+      return (b.d.hits - a.d.hits) || (b.d.scoreValue - a.d.scoreValue) || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "wins") {
+      return (b.d.wins - a.d.wins) || (b.d.scoreValue - a.d.scoreValue) || (a.scoreRank - b.scoreRank);
+    }
+    if (sortKey === "saves") {
+      return (b.d.saves - a.d.saves) || (b.d.scoreValue - a.d.scoreValue) || (a.scoreRank - b.scoreRank);
+    }
+    return (b.d.scoreValue - a.d.scoreValue) || (a.scoreRank - b.scoreRank);
+  });
+
+  const displayLimit = Number.isFinite(currentArchiveDisplayLimit)
+    ? Math.max(ARCHIVE_PAGE_SIZE, currentArchiveDisplayLimit)
+    : filtered.length;
+  const visibleEntries = filtered.slice(0, displayLimit);
+  const remainingCount = Math.max(0, filtered.length - visibleEntries.length);
+
+  if (countEl) {
+    if (remainingCount > 0) {
+      countEl.textContent = `表示中：${visibleEntries.length} / ${filtered.length}人（全${rawList.length}人）`;
+    } else {
+      countEl.textContent = `表示中：${filtered.length} / ${rawList.length}人`;
+    }
+  }
+  if (resetBtn) {
+    const needsReset = filterKey !== "all" || sortKey !== "savedAt" || filtered.length === 0;
+    resetBtn.style.display = needsReset ? "inline-flex" : "none";
+  }
+
+  if (summaryEl) {
+    const rareHolders = indexed.filter(x => x.d.rareCount > 0).length;
+    const champTitleHolders = indexed.filter(x => x.d.hasTitleOrChamp).length;
+    const challengeHolders = indexed.filter(x => x.d.hasChallenge).length;
+    const topSalaryItem = [...rawList].sort((a, b) => (b.totalSalary || 0) - (a.totalSalary || 0))[0];
+    const maxTeamsItem = [...rawList].sort((a, b) => (b.teamsCount || 1) - (a.teamsCount || 1))[0];
+    summaryEl.style.display = "flex";
+    summaryEl.style.flexWrap = "wrap";
+    summaryEl.style.gap = "10px";
+    summaryEl.style.fontVariantNumeric = "tabular-nums";
+    summaryEl.innerHTML = `
+      <span>🌟 レア称号持ち: <b>${rareHolders}人</b></span>
+      <span>👑 タイトル・優勝あり: <b>${champTitleHolders}人</b></span>
+      <span>🔒 縛り称号あり: <b>${challengeHolders}人</b></span>
+      ${topSalaryItem ? `<span>💴 最高生涯年俸: <b>${escapeEventModalHtml(topSalaryItem.name)}</b> (<span class="money-text">${formatMoney(topSalaryItem.totalSalary || 0)}円</span>)</span>` : ""}
+      ${maxTeamsItem && (maxTeamsItem.teamsCount || 0) > 1 ? `<span>🏟️ 最多在籍: <b>${escapeEventModalHtml(maxTeamsItem.name)}</b> (${maxTeamsItem.teamsCount}球団)</span>` : ""}
+    `;
+  }
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div style="text-align:center; padding:18px 14px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px; color:#475569;">
+        <div style="font-weight:700; margin-bottom:8px;">選択した条件に該当する歴代選手はいません。</div>
+        <button type="button" onclick="resetArchiveControls()" style="background:#1e3a8a; color:#fff; border:none; border-radius:999px; padding:6px 14px; font-size:12px; font-weight:700; margin:0; box-shadow:none; cursor:pointer;">↺ 全件表示に戻す</button>
+      </div>
+    `;
+    return;
+  }
+
+  const isDefaultView = filterKey === "all" && sortKey === "savedAt";
+  const cardsHtml = visibleEntries.map((entry, idx) => renderArchiveCardHtml(entry, idx, isDefaultView)).join("");
+  const pagingFooterHtml = remainingCount > 0
+    ? `
+      <div style="display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:8px; padding:10px 12px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px; font-variant-numeric:tabular-nums;">
+        <span style="font-size:12px; color:#475569; font-weight:700;">残り ${remainingCount}人を表示できます</span>
+        <button type="button" onclick="showMoreArchiveEntries(${ARCHIVE_LOAD_STEP})" style="background:#1e3a8a; color:#fff; border:1px solid #1e3a8a; border-radius:999px; padding:5px 14px; font-size:12px; font-weight:700; margin:0; box-shadow:none; cursor:pointer;">＋ さらに${Math.min(ARCHIVE_LOAD_STEP, remainingCount)}人表示</button>
+        <button type="button" onclick="showAllArchiveEntries()" style="background:#fff; color:#1e3a8a; border:1px solid #93c5fd; border-radius:999px; padding:5px 14px; font-size:12px; font-weight:700; margin:0; box-shadow:none; cursor:pointer;">すべて表示（全${filtered.length}人）</button>
+      </div>
+    `
+    : (filtered.length > ARCHIVE_PAGE_SIZE
+      ? `
+        <div style="display:flex; justify-content:center; align-items:center; padding:6px 10px; font-variant-numeric:tabular-nums;">
+          <button type="button" onclick="collapseArchiveListToDefault()" style="background:#fff; color:#475569; border:1px solid #cbd5e1; border-radius:999px; padding:4px 12px; font-size:11.5px; font-weight:700; margin:0; box-shadow:none; cursor:pointer;">▲ 最初の${ARCHIVE_PAGE_SIZE}人に折りたたむ</button>
+        </div>
+      `
+      : "");
+  listEl.innerHTML = cardsHtml + pagingFooterHtml;
+  syncAllArchiveYearlyTablesSticky(listEl);
 }
 
 async function clearArchiveWithConfirm() {
@@ -5668,6 +9531,9 @@ async function clearArchiveWithConfirm() {
     );
     if (ok) {
       clearArchive();
+      expandedArchiveIds.clear();
+      archiveRenderedEntryMap.clear();
+      currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
       renderArchiveSection();
     }
   } finally {
@@ -7057,6 +10923,7 @@ function applyMobileUiMode() {
   }
   switchMobileProTab(activeMobileProTab);
   syncAllVisibleCareerTablesSticky(document);
+  syncAllArchiveYearlyTablesSticky(document);
 }
 
 function toggleMobileUiMode() {
@@ -7089,6 +10956,7 @@ window.addEventListener("resize", () => {
     applyMobileUiMode();
   } else {
     syncAllVisibleCareerTablesSticky();
+    syncAllArchiveYearlyTablesSticky(document);
   }
 });
 
@@ -7096,6 +10964,7 @@ window.addEventListener("DOMContentLoaded", () => {
   applyMobileUiMode();
   syncFastForwardButtons();
   syncProHeaderDetailsState();
+  syncMilestoneBarToggleState();
   initCreateScreenCards();
   renderResumeBanner();
   renderArchiveSection();

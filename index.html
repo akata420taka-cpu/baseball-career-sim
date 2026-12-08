@@ -7,6 +7,944 @@
   <!-- 画像保存用のライブラリ html2canvas を読み込み -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <link rel="stylesheet" href="styles.css">
+  <style>
+    .archive-card {
+      border-radius: 10px;
+      padding: 10px 12px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+    }
+    .archive-card:hover {
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.1);
+    }
+    .archive-card.is-expanded {
+      box-shadow: 0 4px 14px rgba(30, 58, 138, 0.12);
+    }
+    .archive-card-summary {
+      cursor: pointer;
+      user-select: none;
+    }
+    .archive-expand-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #1e3a8a;
+      font-size: 11.5px;
+      font-weight: 800;
+      cursor: pointer;
+      margin: 0;
+      box-shadow: none;
+    }
+    .archive-expand-btn:hover {
+      background: #eff6ff;
+      border-color: #93c5fd;
+    }
+    .archive-card.is-expanded .archive-expand-btn {
+      background: #1e3a8a;
+      color: #ffffff;
+      border-color: #1e3a8a;
+    }
+    .archive-detail-panel {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1.5px solid #dbeafe;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .archive-detail-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+    .archive-detail-heading {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #0f172a;
+      margin-bottom: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .archive-overview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 7px;
+      font-size: 12px;
+    }
+    .archive-overview-item {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 6px 8px;
+      min-width: 0;
+    }
+    .archive-overview-label {
+      font-size: 10.5px;
+      color: #64748b;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+    .archive-overview-val {
+      color: #0f172a;
+      font-weight: 700;
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+    .archive-milestone-group {
+      margin-top: 6px;
+    }
+    .archive-milestone-group:first-child {
+      margin-top: 0;
+    }
+    .archive-milestone-group-label {
+      font-size: 11px;
+      font-weight: 800;
+      margin-bottom: 4px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .archive-milestone-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 6px;
+    }
+    .archive-milestone-item {
+      border-radius: 7px;
+      padding: 6px 8px;
+      font-size: 11.5px;
+      line-height: 1.4;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+    }
+    .archive-milestone-item.tier-mythic {
+      background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+      border: 1.5px solid #d97706;
+    }
+    .archive-milestone-item.tier-rare {
+      background: linear-gradient(135deg, #ffffff 0%, #fef9c3 100%);
+      border: 1.5px solid #f59e0b;
+    }
+    .archive-milestone-item.tier-challenge {
+      background: #ecfdf5;
+      border: 1px solid #10b981;
+    }
+    .archive-milestone-item.tier-normal {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+    }
+    .archive-milestone-name {
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .archive-milestone-desc {
+      font-size: 10.5px;
+      color: #475569;
+      margin-top: 2px;
+    }
+    .archive-stats-scroll {
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      background: #ffffff;
+    }
+    table.archive-yearly-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      margin: 0;
+    }
+    table.archive-yearly-table th {
+      background: #1e293b;
+      color: #f8fafc;
+      font-weight: 700;
+      padding: 5px 7px;
+      text-align: right;
+      border-bottom: 1px solid #334155;
+      position: sticky;
+      top: 0;
+    }
+    table.archive-yearly-table th.col-left,
+    table.archive-yearly-table td.col-left {
+      text-align: left;
+    }
+    table.archive-yearly-table th.col-sticky,
+    table.archive-yearly-table td.col-sticky {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      text-align: left;
+    }
+    table.archive-yearly-table th.col-sticky {
+      background: #0f172a;
+      z-index: 3;
+    }
+    table.archive-yearly-table td {
+      padding: 5px 7px;
+      text-align: right;
+      border-bottom: 1px solid #e2e8f0;
+      color: #1e293b;
+    }
+    table.archive-yearly-table tbody tr {
+      background: #ffffff;
+    }
+    table.archive-yearly-table tbody tr:nth-child(even) {
+      background: #f8fafc;
+    }
+    table.archive-yearly-table tbody tr td.col-sticky {
+      background: inherit;
+      font-weight: 800;
+      color: #0f172a;
+      border-right: 1px solid #e2e8f0;
+    }
+    table.archive-yearly-table tbody tr.is-title-year {
+      background: #fffbeb;
+    }
+    table.archive-yearly-table tbody tr.is-champ-year {
+      background: #eff6ff;
+      box-shadow: inset 3px 0 0 #2563eb;
+    }
+    table.archive-yearly-table tbody tr.is-title-year.is-champ-year {
+      background: linear-gradient(90deg, #fef3c7 0%, #eff6ff 100%);
+      box-shadow: inset 3px 0 0 #d97706;
+    }
+    table.archive-yearly-table tfoot td {
+      background: #f1f5f9;
+      font-weight: 800;
+      color: #0f172a;
+      border-top: 1.5px solid #94a3b8;
+      border-bottom: none;
+    }
+    table.archive-yearly-table tfoot td.col-sticky {
+      background: #e2e8f0;
+      border-right: 1px solid #cbd5e1;
+    }
+    .archive-year-badge {
+      display: inline-block;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 1.3;
+      margin-right: 3px;
+    }
+    .archive-year-badge.is-champ {
+      background: #dbeafe;
+      color: #1e40af;
+      border: 1px solid #93c5fd;
+    }
+    .archive-year-badge.is-title {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #fcd34d;
+    }
+    .archive-year-badge.is-farm {
+      background: #f1f5f9;
+      color: #475569;
+      border: 1px solid #cbd5e1;
+    }
+    .archive-highlight-list {
+      margin: 4px 0 0;
+      padding-left: 16px;
+      font-size: 11.5px;
+      color: #334155;
+      line-height: 1.55;
+    }
+    .archive-controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .archive-filter-chip {
+      background: #ffffff;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin: 0;
+      box-shadow: none;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    }
+    .archive-filter-chip:hover {
+      background: #eff6ff;
+      border-color: #93c5fd;
+      color: #1e3a8a;
+      transform: none;
+      box-shadow: none;
+      filter: none;
+    }
+    .archive-filter-chip.is-active,
+    .archive-filter-chip.is-active:hover {
+      background: #1e3a8a;
+      color: #ffffff;
+      border-color: #1e3a8a;
+    }
+    .archive-count-pill {
+      font-size: 12px;
+      color: #1e293b;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      background: #e2e8f0;
+      padding: 3px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .archive-reset-btn {
+      display: none;
+      align-items: center;
+      gap: 3px;
+      background: #ffffff;
+      color: #b91c1c;
+      border: 1px solid #fca5a5;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin: 0;
+      box-shadow: none;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .archive-reset-btn:hover {
+      background: #fef2f2;
+      border-color: #f87171;
+      transform: none;
+      box-shadow: none;
+      filter: none;
+    }
+    .archive-badge-rare {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+      border: 1.5px solid #d97706;
+      color: #92400e;
+      font-size: 11.5px;
+      font-weight: 800;
+      box-shadow: 0 1px 2px rgba(217, 119, 6, 0.2);
+      font-variant-numeric: tabular-nums;
+    }
+    .archive-badge-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #eff6ff;
+      border: 1px solid #2563eb;
+      color: #1e40af;
+      font-size: 11.5px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .archive-badge-challenge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #ecfdf5;
+      border: 1px solid #10b981;
+      color: #065f46;
+      font-size: 11.5px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .archive-badge-normal {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      color: #475569;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .archive-stat-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .archive-stat-cell {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 4px 8px;
+      min-width: 0;
+    }
+    .archive-stat-label {
+      font-size: 10px;
+      color: #64748b;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .archive-stat-val {
+      font-size: 13px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* ===== イベント・契約/移籍交渉・オフシーズン モーダル刷新 ===== */
+    #eventModal .modal-content {
+      --phase-accent: #475569;
+      --phase-badge-bg: rgba(241, 245, 249, 0.16);
+      --phase-badge-text: #f8fafc;
+      --phase-badge-border: rgba(226, 232, 240, 0.42);
+      --phase-soft-bg: #f8fafc;
+      border-top: 4px solid var(--phase-accent);
+      box-shadow: 0 22px 50px rgba(12, 24, 42, 0.36);
+    }
+    #eventModal .modal-content.modal-wide {
+      max-width: 780px;
+    }
+    #eventModal .modal-content[data-phase="contract"] {
+      --phase-accent: #2563eb;
+      --phase-badge-bg: rgba(37, 99, 235, 0.24);
+      --phase-badge-text: #dbeafe;
+      --phase-badge-border: rgba(147, 197, 253, 0.6);
+      --phase-soft-bg: #f8fbff;
+    }
+    #eventModal .modal-content[data-phase="fa"] {
+      --phase-accent: #7c3aed;
+      --phase-badge-bg: rgba(124, 58, 237, 0.26);
+      --phase-badge-text: #ede9fe;
+      --phase-badge-border: rgba(196, 181, 253, 0.6);
+      --phase-soft-bg: #faf8ff;
+    }
+    #eventModal .modal-content[data-phase="transfer"] {
+      --phase-accent: #0284c7;
+      --phase-badge-bg: rgba(2, 132, 199, 0.25);
+      --phase-badge-text: #e0f2fe;
+      --phase-badge-border: rgba(125, 211, 252, 0.6);
+      --phase-soft-bg: #f5fbff;
+    }
+    #eventModal .modal-content[data-phase="offseason"] {
+      --phase-accent: #d97706;
+      --phase-badge-bg: rgba(217, 119, 6, 0.25);
+      --phase-badge-text: #fef3c7;
+      --phase-badge-border: rgba(252, 211, 77, 0.6);
+      --phase-soft-bg: #fffcf5;
+    }
+    #eventModal .modal-content[data-phase="draft"] {
+      --phase-accent: #059669;
+      --phase-badge-bg: rgba(5, 150, 105, 0.25);
+      --phase-badge-text: #d1fae5;
+      --phase-badge-border: rgba(110, 231, 183, 0.6);
+      --phase-soft-bg: #f5fcf9;
+    }
+    #eventModal .modal-content[data-phase="retire"] {
+      --phase-accent: #dc2626;
+      --phase-badge-bg: rgba(220, 38, 38, 0.26);
+      --phase-badge-text: #fee2e2;
+      --phase-badge-border: rgba(252, 165, 165, 0.6);
+      --phase-soft-bg: #fff8f8;
+    }
+    #eventModal .modal-content[data-phase="petition"] {
+      --phase-accent: #4f46e5;
+      --phase-badge-bg: rgba(79, 70, 229, 0.25);
+      --phase-badge-text: #e0e7ff;
+      --phase-badge-border: rgba(165, 180, 252, 0.6);
+      --phase-soft-bg: #f8f9ff;
+    }
+    #eventModal .modal-content[data-phase="event_warn"],
+    #eventModal .modal-content[data-phase="confirm"] {
+      --phase-accent: #ea580c;
+      --phase-badge-bg: rgba(234, 88, 12, 0.25);
+      --phase-badge-text: #ffedd5;
+      --phase-badge-border: rgba(253, 186, 116, 0.6);
+      --phase-soft-bg: #fffaf5;
+    }
+    #eventModal .modal-content[data-phase="event_good"] {
+      --phase-accent: #16a34a;
+      --phase-badge-bg: rgba(22, 163, 74, 0.25);
+      --phase-badge-text: #dcfce7;
+      --phase-badge-border: rgba(134, 239, 172, 0.6);
+      --phase-soft-bg: #f6fef9;
+    }
+    #eventModal .modal-content[data-phase="summary"] {
+      --phase-accent: #0f766e;
+      --phase-badge-bg: rgba(15, 118, 110, 0.26);
+      --phase-badge-text: #ccfbf1;
+      --phase-badge-border: rgba(94, 234, 212, 0.58);
+      --phase-soft-bg: #f5fbfb;
+    }
+    #eventModal .modal-content[data-phase="info"],
+    #eventModal .modal-content[data-phase="event"] {
+      --phase-accent: #475569;
+      --phase-badge-bg: rgba(148, 163, 184, 0.2);
+      --phase-badge-text: #f1f5f9;
+      --phase-badge-border: rgba(203, 213, 225, 0.45);
+      --phase-soft-bg: #f8fafc;
+    }
+
+    #eventModal .modal-header-strip {
+      padding: 10px 14px;
+      border-bottom: 2px solid var(--phase-accent, #475569);
+      box-shadow: inset 5px 0 0 var(--phase-accent, #475569);
+    }
+    #eventModal .event-phase-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    #eventModal .event-phase-badge {
+      background: var(--phase-badge-bg);
+      color: var(--phase-badge-text);
+      border: 1px solid var(--phase-badge-border);
+      padding: 2px 9px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+    #eventModal .event-phase-meta {
+      font-size: 11px;
+      font-weight: 700;
+      color: #cbd5e1;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    /* 縦長化を抑えた状況・交渉スペックカード */
+    #eventModal .event-spec-summary {
+      background: var(--phase-soft-bg, #f8fafc);
+      border: 1px solid #cbd5e1;
+      border-left: 3.5px solid var(--phase-accent, #475569);
+      border-radius: 10px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      font-variant-numeric: tabular-nums;
+    }
+    #eventModal .event-spec-summary-head {
+      margin-bottom: 6px;
+      padding-bottom: 4px;
+      font-size: 11px;
+    }
+    #eventModal .event-spec-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+      margin-bottom: 7px;
+    }
+    #eventModal .event-spec-kpi-row.cols-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    #eventModal .event-spec-kpi-card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      padding: 5px 7px;
+      min-width: 0;
+    }
+    #eventModal .event-spec-kpi-card.is-primary {
+      border-color: #93c5fd;
+      background: #eff6ff;
+    }
+    #eventModal .event-spec-kpi-card.is-up {
+      border-color: #86efac;
+      background: #f0fdf4;
+    }
+    #eventModal .event-spec-kpi-card.is-down {
+      border-color: #fecaca;
+      background: #fef2f2;
+    }
+    #eventModal .event-spec-kpi-lbl {
+      display: block;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #64748b;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #eventModal .event-spec-kpi-val {
+      display: block;
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #0f172a;
+      line-height: 1.28;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #eventModal .event-spec-kpi-val.is-up { color: #15803d; }
+    #eventModal .event-spec-kpi-val.is-down { color: #b91c1c; }
+    #eventModal .event-spec-kpi-val.is-special { color: #1d4ed8; }
+    #eventModal .event-spec-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 5px 10px;
+    }
+    #eventModal .event-spec-kv {
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 4px 7px;
+    }
+    #eventModal .event-spec-k {
+      font-size: 9.5px;
+      color: #64748b;
+    }
+    #eventModal .event-spec-v {
+      font-size: 12px;
+      line-height: 1.3;
+    }
+    #eventModal .event-spec-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+      padding-top: 5px;
+      border-top: 1px dashed #cbd5e1;
+    }
+    #eventModal .event-spec-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      white-space: nowrap;
+    }
+    #eventModal .event-spec-tag.is-mastery {
+      background: #fef3c7;
+      color: #92400e;
+      border-color: #fcd34d;
+    }
+    #eventModal .event-spec-tag.is-challenge {
+      background: #eef2ff;
+      color: #3730a3;
+      border-color: #c7d2fe;
+    }
+    #eventModal .event-spec-tag.is-positive {
+      background: #ecfdf5;
+      color: #15803d;
+      border-color: #a7f3d0;
+    }
+    #eventModal .event-spec-tag.is-warning {
+      background: #fffbeb;
+      color: #b45309;
+      border-color: #fde68a;
+    }
+
+    /* 選択肢コンテナ（比較グリッド対応） */
+    #eventModal #eventChoices {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    #eventModal #eventChoices.is-offer-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+    }
+    @media (min-width: 680px) {
+      #eventModal .modal-content.modal-wide #eventChoices.is-offer-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 9px;
+      }
+      #eventModal .modal-content.modal-wide #eventChoices.is-offer-grid .modal-choice-btn.choice-span-full {
+        grid-column: 1 / -1;
+      }
+    }
+
+    /* 選択肢＆統一3段オファーカード */
+    #eventModal #eventChoices .modal-choice-btn {
+      padding: 8px 11px;
+      gap: 5px;
+      border-radius: 10px;
+      min-height: 42px;
+      position: relative;
+      justify-content: flex-start;
+    }
+    #eventModal #eventChoices .modal-choice-btn:focus-visible {
+      outline: none;
+      border-color: var(--phase-accent, #2563eb);
+      box-shadow: 0 0 0 2.5px rgba(37, 99, 235, 0.25);
+    }
+    #eventModal #eventChoices .modal-choice-btn.is-selected {
+      border-color: var(--phase-accent, #2563eb);
+      background: #eff6ff;
+      box-shadow: 0 0 0 2.5px rgba(37, 99, 235, 0.30), 0 4px 12px rgba(15, 23, 42, 0.12);
+    }
+    #eventModal #eventChoices .modal-choice-btn.is-offer-card {
+      border-left: 5px solid var(--offer-team-color, #475569);
+      padding: 9px 11px;
+      gap: 6px;
+      background: #ffffff;
+    }
+    #eventModal #eventChoices .modal-choice-btn.is-offer-card:hover:not(:disabled) {
+      border-color: var(--offer-team-color, #64748b);
+      border-left-color: var(--offer-team-color, #475569);
+      background: #f8fafc;
+    }
+    #eventModal #eventChoices .modal-choice-btn.is-offer-card.is-highlighted-offer {
+      border-color: #f59e0b;
+      border-left-color: var(--offer-team-color, #d97706);
+      background: #fffdf7;
+    }
+
+    /* オファーカード上段：球団名・カラーアクセント・リーグ区分/枠 */
+    #eventModal .offer-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+    #eventModal .offer-team-wrap {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    #eventModal .offer-team-dot {
+      flex-shrink: 0;
+      width: 9px;
+      height: 18px;
+      border-radius: 3px;
+      background: var(--offer-team-color, #475569);
+    }
+    #eventModal .offer-team-name {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: #0f172a;
+      line-height: 1.25;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #eventModal .offer-top-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    #eventModal .offer-slot-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1.5px 7px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 800;
+      background: #f1f5f9;
+      color: #1e293b;
+      border: 1px solid #cbd5e1;
+      white-space: nowrap;
+    }
+    #eventModal .offer-slot-pill.is-mlb { background: #eff6ff; color: #1e3a8a; border-color: #bfdbfe; }
+    #eventModal .offer-slot-pill.is-npb { background: #f0fdf4; color: #166534; border-color: #bbf7d0; }
+    #eventModal .offer-slot-pill.is-ikusei { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+    #eventModal .offer-slot-pill.is-minor { background: #f8fafc; color: #475569; border-color: #cbd5e1; }
+    #eventModal .offer-slot-pill.is-asian { background: #f0fdfa; color: #0f766e; border-color: #99f6e4; }
+
+    /* オファーカード中段：年俸・年数・総額 3列ミニグリッド */
+    #eventModal .offer-card-specs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 5px;
+      padding: 5px 7px;
+      border-radius: 7px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-variant-numeric: tabular-nums;
+    }
+    #eventModal .offer-spec-cell {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    #eventModal .offer-spec-lbl {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #64748b;
+      line-height: 1.15;
+    }
+    #eventModal .offer-spec-val {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: #0f172a;
+      line-height: 1.28;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #eventModal .offer-spec-val.is-salary { color: #15803d; }
+    #eventModal .offer-spec-val.is-total { color: #b45309; }
+    #eventModal .offer-spec-val.is-up { color: #15803d; }
+    #eventModal .offer-spec-val.is-down { color: #b91c1c; }
+    #eventModal .offer-spec-val.is-muted { color: #94a3b8; font-weight: 600; }
+
+    /* オファーカード下段：役割・条件・補足タグ */
+    #eventModal .offer-card-bottom {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    #eventModal .offer-role-terms {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+    #eventModal .offer-role-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1.5px 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 800;
+      background: #eef2ff;
+      color: #3730a3;
+      border: 1px solid #c7d2fe;
+      white-space: nowrap;
+    }
+    #eventModal .offer-term-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1.5px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      white-space: nowrap;
+    }
+
+    /* バッジ拡張（球団制覇・縛り称号・圧縮レイアウト） */
+    #eventModal .choice-badge {
+      padding: 1.5px 6px;
+      font-size: 10px;
+      line-height: 1.25;
+    }
+    #eventModal .choice-badge.badge-mastery {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+    }
+    #eventModal .choice-badge.badge-challenge {
+      background: #eef2ff;
+      color: #3730a3;
+      border: 1px solid #818cf8;
+    }
+    #eventModal .choice-title {
+      font-size: 13.5px;
+      line-height: 1.3;
+    }
+    #eventModal .choice-row-note {
+      font-size: 11px;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    /* 狭画面（スマホ・iPad縦）縦長抑制ルール */
+    @media (max-width: 680px) {
+      #eventModal .modal-content {
+        width: 96%;
+        max-height: 92vh;
+      }
+      #eventModal .modal-header-strip {
+        padding: 9px 12px;
+      }
+      #eventModal .modal-header-strip h3 {
+        font-size: 15px;
+      }
+      #eventModal .modal-body-wrap {
+        padding: 10px 10px 12px 10px;
+      }
+      #eventModal .event-spec-summary {
+        padding: 7px 8px;
+        margin-bottom: 8px;
+      }
+      #eventModal .event-spec-kpi-row {
+        gap: 4px;
+        margin-bottom: 5px;
+      }
+      #eventModal .event-spec-kpi-card {
+        padding: 4px 5px;
+      }
+      #eventModal .event-spec-kpi-val {
+        font-size: 12px;
+      }
+      #eventModal #eventText {
+        font-size: 13px;
+        line-height: 1.48;
+        margin-bottom: 9px;
+      }
+      #eventModal #eventChoices,
+      #eventModal #eventChoices.is-offer-grid {
+        gap: 6px;
+      }
+      #eventModal #eventChoices .modal-choice-btn,
+      #eventModal #eventChoices .modal-choice-btn.is-offer-card {
+        padding: 7px 9px;
+        gap: 4px;
+      }
+      #eventModal .offer-team-name,
+      #eventModal .choice-title {
+        font-size: 13px;
+      }
+      #eventModal .offer-card-specs {
+        padding: 4px 6px;
+        gap: 4px;
+      }
+      #eventModal .offer-spec-val {
+        font-size: 11.5px;
+      }
+      #eventModal .choice-row-note {
+        -webkit-line-clamp: 1;
+        font-size: 10.5px;
+      }
+    }
+    body.mobile-ui #eventModal .choice-spec-grid,
+    body.mobile-ui #eventModal .choice-spec-grid.cols-3,
+    body.mobile-ui #eventModal .offer-card-specs,
+    body.mobile-ui #eventModal .event-spec-kpi-row {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    body.mobile-ui #eventModal .event-spec-summary-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  </style>
 </head>
 <body>
 
@@ -19,6 +957,8 @@
       </div>
     </div>
     <div class="top-actions">
+      <button type="button" id="recordsDexTopBtn" class="fast-toggle-btn" onclick="openRecordsAndDexModal('records')" title="歴代マイレコード・全称号図鑑・NPB/MLB歴代記録目安を確認します">🏆 記録帳・図鑑</button>
+      <button type="button" id="npb12MasteryTopBtn" class="fast-toggle-btn" onclick="openRecordsAndDexModal('npb12')" title="NPB12球団の出場・優勝制覇コレクションを確認します">🏟️ NPB12球団</button>
       <button type="button" id="mobileUiToggleBtn" class="fast-toggle-btn" onclick="toggleMobileUiMode()" title="スマホ向けのアプリ風レイアウト（下部ナビ＋固定操作バー）を切り替えます">📱 スマホUI: 自動</button>
       <button type="button" id="fastModeToggleTop" class="fast-toggle-btn" onclick="toggleFastForwardMode()" title="ONにすると確認だけの単発通知ポップアップを自動スキップし、ノンストップでテンポよく進行します">⚡ サクサク進行: OFF</button>
       <span id="saveStatusBadge" class="save-badge"></span>
@@ -116,6 +1056,8 @@
             <option value="defender">守備職人（守備力・肩力特化）</option>
             <option value="athlete">アスリート（身体能力重視・走攻守の素材型）</option>
             <option value="allRounder">バランス型（弱点の少ない万能タイプ）</option>
+            <option value="obpMaster">出塁の鬼（選球眼特化・四球と高出塁率の1・2番型）</option>
+            <option value="powerSpeed">核弾頭スラッガー（パワー＆走力両立・トリプルスリー型）</option>
           </select>
         </div>
         <div class="form-group">
@@ -141,30 +1083,50 @@
       </div>
     </div>
 
+    <div id="npb12MasteryQuickBar" class="archive-section" style="margin-bottom: 12px; padding: 10px 14px; display: none;"></div>
+
     <div id="archiveSection" class="archive-section" style="display: none;">
-      <div class="archive-header">
+      <div class="archive-header" style="flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
         <h3 style="margin: 0;">🏛️ 歴代選手アーカイブ（キャリアスコア TOP20）</h3>
-        <button onclick="clearArchiveWithConfirm()" style="background: #718096; font-size: 12px; padding: 6px 12px; margin: 0;">🗑️ 履歴をクリア</button>
+        <div class="archive-controls-bar">
+          <label style="font-size:12px; font-weight:700; color:#334155; display:inline-flex; align-items:center; gap:4px; margin:0;">
+            並び替え:
+            <select id="archiveSortSelect" onchange="onArchiveControlsChange()" style="width:auto; padding:4px 8px; font-size:12px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; margin:0;">
+              <option value="savedAt" selected>登録順（新しい順）</option>
+              <option value="grade">総合評価順</option>
+              <option value="salary">生涯獲得年俸順</option>
+              <option value="hr_wins">通算HR / 勝利順</option>
+              <option value="rareCount">レア称号数順</option>
+              <option value="totalMilestones">総称号数順</option>
+              <option value="score">キャリアスコア順</option>
+            </select>
+          </label>
+          <span id="archiveFilterCount" class="archive-count-pill"></span>
+          <button type="button" id="archiveResetBtn" class="archive-reset-btn" onclick="resetArchiveControls()">↺ リセット</button>
+          <button type="button" onclick="clearArchiveWithConfirm()" style="background: #718096; color:#fff; font-size: 12px; padding: 6px 12px; margin: 0; border-radius: 6px; box-shadow: none;">🗑️ 履歴をクリア</button>
+        </div>
       </div>
-      <div class="stat-table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>順位</th>
-              <th>選手名</th>
-              <th>守備</th>
-              <th>経歴</th>
-              <th>プロ年数</th>
-              <th>通算成績</th>
-              <th>生涯年俸</th>
-              <th>称号</th>
-              <th>スコア</th>
-              <th>肩書</th>
-            </tr>
-          </thead>
-          <tbody id="archiveTableBody"></tbody>
-        </table>
+      <div id="archiveFilterChips" style="display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px;">
+        <span style="font-size:11.5px; font-weight:700; color:#475569; margin-right:2px;">絞り込み:</span>
+        <button type="button" class="archive-filter-chip is-active" data-archive-filter="all" aria-pressed="true" onclick="setArchiveFilter('all')">すべて</button>
+        <button type="button" class="archive-filter-chip" data-archive-filter="rare" aria-pressed="false" onclick="setArchiveFilter('rare')">🌟 レア称号持ち</button>
+        <button type="button" class="archive-filter-chip" data-archive-filter="champ_title" aria-pressed="false" onclick="setArchiveFilter('champ_title')">👑 タイトル・優勝あり</button>
+        <button type="button" class="archive-filter-chip" data-archive-filter="challenge" aria-pressed="false" onclick="setArchiveFilter('challenge')">🔒 縛り称号あり</button>
+        <button type="button" class="archive-filter-chip" data-archive-filter="batter" aria-pressed="false" onclick="setArchiveFilter('batter')">🏏 野手</button>
+        <button type="button" class="archive-filter-chip" data-archive-filter="pitcher" aria-pressed="false" onclick="setArchiveFilter('pitcher')">⚾ 投手</button>
+        <button type="button" class="archive-filter-chip" data-archive-filter="mlb" aria-pressed="false" onclick="setArchiveFilter('mlb')">🇺🇸 MLB経験あり</button>
+        <select id="archiveFilterSelect" onchange="onArchiveControlsChange()" style="display:none;">
+          <option value="all" selected>すべて</option>
+          <option value="rare">🌟 レア称号持ち</option>
+          <option value="champ_title">👑 タイトル・優勝あり</option>
+          <option value="challenge">🔒 縛り称号あり</option>
+          <option value="batter">🏏 野手</option>
+          <option value="pitcher">⚾ 投手</option>
+          <option value="mlb">🇺🇸 MLB経験あり</option>
+        </select>
       </div>
+      <div id="archiveHighlightSummary" style="display:none; margin: 6px 0 8px; padding: 7px 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; color: #1e293b;"></div>
+      <div id="archiveCardList" style="display:flex; flex-direction:column; gap:10px; margin-top:8px;"></div>
     </div>
   </div>
 
@@ -296,7 +1258,13 @@
             <div class="stat-box"><span id="proLabel5">守備力</span><br><span id="rankDefense" class="rank-badge"></span><b id="statDefense" class="stat-val">0</b><div class="stat-bar"><div class="stat-bar-fill"></div></div></div>
           </div>
 
-          <div id="milestoneBar" class="milestone-bar"></div>
+          <div id="milestoneBar" class="milestone-bar">
+            <div class="milestone-bar-header" style="display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%;">
+              <span id="milestoneBarSummary"><b>🎖️ 獲得称号:</b> まだありません</span>
+              <button type="button" id="milestoneToggleBtn" onclick="toggleMilestoneBar()" aria-expanded="true" aria-controls="milestoneBadgeList" style="background:#ffffff; color:#92400e; border:1px solid #f59e0b; border-radius:999px; padding:2px 10px; font-size:11px; font-weight:700; cursor:pointer; margin:0; box-shadow:none; white-space:nowrap;">▲ 称号を折りたたむ</button>
+            </div>
+            <div id="milestoneBadgeList" style="display:flex; flex-wrap:wrap; align-items:center; gap:5px; width:100%;"></div>
+          </div>
           <div id="quickSeasonStatsBar" class="quick-season-stats-bar"></div>
           
           <div id="actionButtons" class="action-area">
@@ -778,6 +1746,7 @@
       <div class="modal-header-strip" id="eventModalHeaderStrip">
         <div id="eventPhaseRow" class="event-phase-row" style="display: none;">
           <span id="eventPhaseLabel" class="event-phase-badge"></span>
+          <span id="eventPhaseMeta" class="event-phase-meta"></span>
         </div>
         <h3 id="eventTitle"></h3>
       </div>
