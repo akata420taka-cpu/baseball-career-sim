@@ -24,9 +24,9 @@ async function openTeamPetitionModal(fromReview = false) {
       const curBatLabel = player.bats === "L" ? "左打ち" : (player.bats === "S" ? "両打ち" : "右打ち");
       choices.push({ label: `🏏 立つ打席の変更（右打ち／左打ち／両打ち）を直訴する（現在: ${curBatLabel}）`, value: "req_bat_hand" });
       const subTag = (pk) => curSubs.includes(pk) ? " 【サブポジ習得済・承認確実】" : "";
-      if (player.posKey !== "SS") choices.push({ label: `🌟 内野の要・遊撃手（SS）へのコンバートを志願する${subTag("SS")}`, value: "conv_SS" });
-      if (player.posKey !== "2B") choices.push({ label: `⚡ 二遊間・二塁手（2B）へのコンバートを志願する${subTag("2B")}`, value: "conv_2B" });
-      if (player.posKey !== "3B") choices.push({ label: `🔥 ホットコーナー・三塁手（3B）へのコンバートを志願する${subTag("3B")}`, value: "conv_3B" });
+      if (player.throws !== "L" && player.posKey !== "SS") choices.push({ label: `🌟 内野の要・遊撃手（SS）へのコンバートを志願する${subTag("SS")}`, value: "conv_SS" });
+      if (player.throws !== "L" && player.posKey !== "2B") choices.push({ label: `⚡ 二遊間・二塁手（2B）へのコンバートを志願する${subTag("2B")}`, value: "conv_2B" });
+      if (player.throws !== "L" && player.posKey !== "3B") choices.push({ label: `🔥 ホットコーナー・三塁手（3B）へのコンバートを志願する${subTag("3B")}`, value: "conv_3B" });
       if (player.posKey !== "OF") choices.push({ label: `🏃 出場機会・負担調整のため外野手（OF）へのコンバートを志願する${subTag("OF")}`, value: "conv_OF" });
       if (player.posKey !== "1B") choices.push({ label: `🛡️ 負担軽減のため一塁手（1B）へのコンバートを志願する${subTag("1B")}`, value: "conv_1B" });
       const hasDH = isDhRuleActiveForPlayer(player);

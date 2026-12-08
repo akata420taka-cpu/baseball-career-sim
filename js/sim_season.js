@@ -304,6 +304,10 @@ function getAgePhase(age, curveType) {
 }
 
 function updateCondition() {
+  if ((player.conditionIdx === 0 || player.conditionIdx === 4) && Math.random() < 0.28) {
+    player.conditionIdx = 2;
+    return;
+  }
   const roll = Math.random();
   if (roll < 0.15 && player.conditionIdx > 0) player.conditionIdx--; 
   else if (roll > 0.85 && player.conditionIdx < conditionData.length - 1) player.conditionIdx++; 
@@ -681,13 +685,13 @@ function checkGrowth(isFarmDay = false) {
     declineYears = player.age - curveInfo.declineStart;
 
     if (declineYears <= 2) {
-      baseDeclineProb = 1.85;
+      baseDeclineProb = 1.30;
       maxDropVal = 1;
     } else if (declineYears <= 5) {
-      baseDeclineProb = 4.0;
+      baseDeclineProb = 2.75;
       maxDropVal = 2;
     } else {
-      baseDeclineProb = 6.0;
+      baseDeclineProb = 4.20;
       maxDropVal = 2;
     }
   }
@@ -703,7 +707,7 @@ function checkGrowth(isFarmDay = false) {
       let lowStatBonus = player.stats[key] < 50 ? (50 - player.stats[key]) * 0.1 : 0; 
       let talentBonus = (player.potentials[key] - 50) * 0.03; 
       const speedMult = player.growthSpeedMult || 1.0;
-      let actualGrowthProb = (player.growthRates[key] + lowStatBonus + talentBonus) * phase.growthMulti * 0.84 * speedMult;
+      let actualGrowthProb = (player.growthRates[key] + lowStatBonus + talentBonus) * phase.growthMulti * 0.68 * speedMult;
       if (isP && key === "defense" && player.stats[key] >= 68) {
         actualGrowthProb *= 0.22;
       }
@@ -1420,17 +1424,18 @@ function getBullpenTier(isFarm = false) {
 function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
   const s = getEffectiveStats();
   const condMod = conditionData[player.conditionIdx].mod + getSeasonTraitMod(player.current1?.teamG || 0);
+  const effCondPit = 1.0 + (condMod - 1.0) * 0.40;
   const isMLB = player.leagueMode === "MLB";
   const pf = getMatchParkFactors(isFarm);
   const ballEnv = isFarm ? 1.0 : getLeagueBallEnvironment();
 
   // 投手総合力
-  const vel = (s.velocity || 40) * condMod;
-  const ctl = (s.control || 40) * condMod;
-  const sta = (s.stamina || 40) * condMod;
-  const brk = (s.breaking || 40) * condMod;
-  const rec = (s.recovery ?? 40) * condMod;
-  const def = (s.defense ?? 40) * condMod;
+  const vel = (s.velocity || 40) * effCondPit;
+  const ctl = (s.control || 40) * effCondPit;
+  const sta = (s.stamina || 40) * effCondPit;
+  const brk = (s.breaking || 40) * effCondPit;
+  const rec = (s.recovery ?? 40) * effCondPit;
+  const def = (s.defense ?? 40) * effCondPit;
   const avgRaw = (s.velocity + s.control + s.stamina + s.breaking + (s.recovery ?? 40) + (s.defense ?? 40)) / 6;
 
   const mLvlPit = (isFarm && player.leagueMode === "MLB") ? getMlbMinorLevel(player) : "3A";
@@ -1447,8 +1452,8 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
   }
 
   const bullpenTier = effectiveRole !== "SP" ? getBullpenTier(isFarm) : null;
-  // 勝ちパターン・抑え（1イニング全力投球）は球威・変化球が+6%アップ
-  const fullPowerReliefMult = (effectiveRole !== "SP" && (bullpenTier === "CLOSER" || bullpenTier === "SETUP")) ? 1.06 : 1.0;
+  // 勝ちパターン・抑え（1イニング全力投球）は球威・変化球が+3.5%アップ
+  const fullPowerReliefMult = (effectiveRole !== "SP" && (bullpenTier === "CLOSER" || bullpenTier === "SETUP")) ? 1.035 : 1.0;
 
   targetStats.g++;
   if (effectiveRole === "SP") targetStats.gs++;
@@ -1482,10 +1487,9 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const innTargetOuts = Math.min(3, outsRemaining);
     outsRemaining -= innTargetOuts;
 
-    // 先発のスタミナ切れ判定（投げすぎると終盤イニングに球威・制球が落ちる）
-    const staminaLimitBF = effectiveRole === "SP" ? (18 + sta * 0.16) : 14;
-    const fatigueDrop = totalBattersFaced > staminaLimitBF
-      ? Math.max(0.84, 1.0 - (totalBattersFaced - staminaLimitBF) * 0.018)
+    // リリーフのスタミナ切れ判定（先発の終盤減衰は打者ループ内の lateFatigue に一本化）
+    const fatigueDrop = (effectiveRole !== "SP" && totalBattersFaced > 14)
+      ? Math.max(0.84, 1.0 - (totalBattersFaced - 14) * 0.018)
       : 1.0;
 
     const effVel = vel * fullPowerReliefMult * fatigueDrop;
@@ -1512,10 +1516,10 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const maxK = effectiveRole === "SP" ? (isJpIndieP ? 0.38 : 0.34) : (isJpIndieP ? 0.42 : 0.38);
     const kProb = Math.max(0.09, Math.min(maxK, (baseK + (effVel + effBrk - 100) * 0.00138) * doctorKMult * mlbKMod * formKMod * indPitKBoost));
     const lowCtlPenalty = effCtl < 48 ? (48 - effCtl) * 0.00110 : 0;
-    const bbProb = Math.max(isJpIndieP ? 0.018 : 0.028, Math.min(0.200, (0.075 - (effCtl - 50) * 0.00135 + lowCtlPenalty) * levelFactor * pf.bb * formBbMod));
+    const bbProb = Math.max(isJpIndieP ? 0.022 : 0.036, Math.min(0.200, (0.080 - (effCtl - 50) * 0.00110 + lowCtlPenalty) * levelFactor * pf.bb * formBbMod));
     const hbpProb = Math.max(0.003, 0.009 - effCtl * 0.0001);
-    const hrProb = Math.max(isJpIndieP ? 0.003 : 0.006, Math.min(0.060, (0.0185 - (effVel + rec - 100) * 0.00013) * levelFactor * pf.hr * ballEnv * pitHrLevelMod * formHrMod));
-    const bipHitProb = Math.max(isJpIndieP ? 0.085 : 0.120, Math.min(0.270, (0.178 - (effVel + effBrk - 100) * 0.00060 - (def - 50) * 0.00028) * levelFactor * pf.single * ballEnv * formBipMod));
+    const hrProb = Math.max(isJpIndieP ? 0.005 : 0.010, Math.min(0.065, (0.0215 - (effVel + rec - 100) * 0.00012) * levelFactor * pf.hr * ballEnv * pitHrLevelMod * formHrMod));
+    const bipHitProb = Math.max(isJpIndieP ? 0.105 : 0.148, Math.min(0.285, (0.202 - (effVel + effBrk - 100) * 0.00050 - (def - 50) * 0.00022) * levelFactor * pf.single * ballEnv * formBipMod));
 
     let innOuts = 0;
     let innH = 0, innHR = 0, innBB = 0, innHBP = 0, innSO = 0;
@@ -1575,9 +1579,9 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const nonHrRunners = (innH - innHR) + innBB + innHBP;
     let innR = innHR;
     if (nonHrRunners >= 1) {
-      const clutchResist = Math.max(0.72, Math.min(1.22, 0.96 - (effCtl + def - 100) * 0.0022));
+      const clutchResist = Math.max(0.88, Math.min(1.12, 1.00 - (effCtl + def - 100) * 0.0012));
       for (let idx = 0; idx < nonHrRunners; idx++) {
-        const scoreProb = idx === 0 ? 0.11 : (idx === 1 ? 0.42 : (idx === 2 ? 0.65 : 0.80));
+        const scoreProb = idx === 0 ? 0.12 : (idx === 1 ? 0.44 : (idx === 2 ? 0.67 : 0.82));
         if (Math.random() < scoreProb * clutchResist) innR++;
       }
     }
@@ -1671,7 +1675,7 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     }
   } else if (bullpenTier === "SETUP") {
     // セットアッパー（勝ちパターン）：高確率でホールド機会
-    if (gR === 0 && Math.random() < 0.78) {
+    if (gR === 0 && Math.random() < 0.64) {
       targetStats.hld++; gotHold = true;
     } else if (gR === 0 && Math.random() < 0.11) {
       targetStats.w++; gotWin = true;
@@ -2048,9 +2052,18 @@ function getRoleInfo(ab, bb, hbp, sf, isMLB = false, statsObj = null, lineupLabe
 }
 
 function checkSteal(targetStats, baseEventStr) {
+  const effStats = getEffectiveStats();
+  const effSpeed = effStats.speed ?? player.stats.speed ?? 40;
+  const effPower = effStats.power ?? player.stats.power ?? 40;
+  const age = player.age || 25;
   let attemptProb = 0;
-  if (player.stats.speed > 40) attemptProb = Math.pow(player.stats.speed - 40, 1.5) * 0.095;
+  if (effSpeed > 40) attemptProb = Math.pow(effSpeed - 40, 1.38) * 0.075;
   if (player.posKey === "C") attemptProb *= 0.35;
+  if (player.leagueMode === "MLB") attemptProb *= 1.12;
+  if (age >= 33) attemptProb *= Math.max(0.55, 1.0 - (age - 32) * 0.06);
+  if (effPower >= 75) attemptProb *= (effSpeed >= 75 ? 0.85 : 0.72);
+  const maxAttemptProb = player.leagueMode === "MLB" ? 24.5 : 22.0;
+  attemptProb = Math.min(maxAttemptProb, attemptProb);
   if (Math.random() * 100 < attemptProb) {
     const successRate = Math.min(86, Math.max(55, 55 + (player.stats.speed - 40) * 0.55));
     if (Math.random() * 100 < successRate) {
@@ -2177,6 +2190,7 @@ function processAtBat(targetStats, isFarm = false) {
   const condMod = (player.bats === "S" && rawCondMod < 1.0)
     ? (1.0 - (1.0 - rawCondMod) * 0.75)
     : rawCondMod;
+  const effCondBat = 1.0 + (condMod - 1.0) * 0.40;
   const batsHand = player.bats || player.batHand || "R";
   const batWalkHandMod = batsHand === "L" ? 1.02 : 1.0;
   const batHrHandMod = batsHand === "R" ? 1.02 : (batsHand === "L" ? 0.985 : 1.0);
@@ -2223,28 +2237,28 @@ function processAtBat(targetStats, isFarm = false) {
     : (7.8 + (effEye - 50) * 0.185);
   const isJpIndieB = player.leagueMode === "JP_INDIE";
   const maxWalkCap = isJpIndieB ? 26.0 : 20.0;
-  const maxBabipCap = isJpIndieB ? (batTierProf.tier === 1 ? 0.485 : 0.435) : 0.385;
+  const maxBabipCap = isJpIndieB ? (batTierProf.tier === 1 ? 0.485 : 0.435) : 0.355;
   const walkProb = Math.max(
     1.2,
-    Math.min(maxWalkCap, baseWalkPct * condMod * tierWalkMod * pf.bb * markBB * batWalkHandMod)
+    Math.min(maxWalkCap, baseWalkPct * effCondBat * tierWalkMod * pf.bb * markBB * batWalkHandMod)
   );
   const hbpProb = 0.9;
 
   // --- 【独立確率2】三振率（K%）：NPB平均約19.2%（D50=19.2%, S90=9.8%, 低ミート大砲=26〜29%）---
-  const sluggerKPenalty = Math.max(0, effPower - 62) * 0.11;
+  const sluggerKPenalty = Math.max(0, effPower - 55) * 0.16;
   const rawKProb = 31.0 - (effContact * 0.165) - (effEye * 0.07) + sluggerKPenalty;
   const strikeoutProb = Math.max(
     5.5,
-    Math.min(38.0, (rawKProb / condMod) * tierSoMod)
+    Math.min(38.0, (rawKProb / effCondBat) * tierSoMod)
   );
 
   // --- 【独立確率3】本塁打率（HR/PA）：NPB平均約1.8%（D50=1.3%, B70=3.1%, A80=4.8%, S90=6.8%）---
   const rawHrProb = effPower > 30
-    ? Math.pow(effPower - 30, 1.52) * 0.0132
+    ? Math.pow(effPower - 30, 1.45) * 0.0155
     : 0.15;
   const hrProb = Math.max(
     0.10,
-    rawHrProb * condMod * pf.hr * ballEnv * tierHrMod * markHR * batHrHandMod
+    rawHrProb * effCondBat * pf.hr * ballEnv * tierHrMod * markHR * batHrHandMod
   );
 
   // --- 【独立確率4】BABIP（本塁打を除くインプレー打率）：NPB平均 .288 ---
@@ -2252,7 +2266,7 @@ function processAtBat(targetStats, isFarm = false) {
   const bipPool = Math.max(35.0, 100 - walkProb - hbpProb - strikeoutProb - hrProb);
   const babip = Math.max(
     0.205,
-    Math.min(maxBabipCap, (0.288 + (effContact - 50) * 0.00145 + (effSpeed - 50) * 0.00055) * condMod * pf.single * ballEnv * tierBabipMod + batBabipHandBonus + batAdaptPenalty)
+    Math.min(maxBabipCap, (0.288 + (effContact - 50) * 0.00145 + (effSpeed - 50) * 0.00055) * effCondBat * pf.single * ballEnv * tierBabipMod + batBabipHandBonus + batAdaptPenalty)
   );
   const nonHrHitProb = bipPool * babip;
 
@@ -2297,7 +2311,7 @@ function processAtBat(targetStats, isFarm = false) {
     player.fanSupport = Math.min(100, player.fanSupport + 0.06);
 
     const xbhRoll = Math.random() * 100;
-    const tripleShare = Math.max(0.4, (effSpeed - 48) * 0.15 * pf.xbh);
+    const tripleShare = Math.max(0.3, (effSpeed - 48) * 0.075 * pf.xbh);
     const doubleShare = Math.max(8.0, (11.5 + (effPower - 40) * 0.17 + (effSpeed - 40) * 0.07) * pf.xbh);
 
     if (xbhRoll < tripleShare) {
@@ -2348,38 +2362,200 @@ function processAtBat(targetStats, isFarm = false) {
   return "凡打";
 }
 
-function simulateDefense(inningRatio, targetStats = player.current1) {
-  if (player.posKey === "DH") return;
-  const isFirstBase = player.posKey === "1B";
-  let isError = false;
-  const errorProb = (105 - player.stats.defense) * (isFirstBase ? 0.085 : 0.15) * inningRatio;
-  if (Math.random() * 100 < errorProb) {
-    targetStats.e++; isError = true;
-    player.managerTrust = Math.max(0, player.managerTrust - 0.6);
+const DEFENSE_BASE_GAMES_NPB = 143;
+const DEFENSE_BASE_GAMES_MLB = 162;
+const DEFENSE_RUNS_PER_WIN = 10;
+const DEFENSE_RAW_ERROR_PENALTY = 0.38;
+
+const DEFENSE_POSITION_CONFIG = {
+  C:  { npbPosAdj: 11.0,  mlbPosAdj: 12.5,  uzrMult: 0.90, errScale: 0.15,  weights: { def: 0.78, speed: 0.05, arm: 0.17 } },
+  SS: { npbPosAdj: 6.5,   mlbPosAdj: 7.5,   uzrMult: 1.10, errScale: 0.15,  weights: { def: 0.75, speed: 0.15, arm: 0.10 } },
+  "2B": { npbPosAdj: 2.0, mlbPosAdj: 2.5,   uzrMult: 1.00, errScale: 0.15,  weights: { def: 0.75, speed: 0.15, arm: 0.10 } },
+  "3B": { npbPosAdj: 2.0, mlbPosAdj: 2.5,   uzrMult: 1.00, errScale: 0.15,  weights: { def: 0.75, speed: 0.15, arm: 0.10 } },
+  CF: { npbPosAdj: 2.0,   mlbPosAdj: 2.5,   uzrMult: 1.00, errScale: 0.15,  weights: { def: 0.52, speed: 0.36, arm: 0.12 } },
+  LF: { npbPosAdj: -6.5,  mlbPosAdj: -7.5,  uzrMult: 0.85, errScale: 0.15,  weights: { def: 0.55, speed: 0.25, arm: 0.20 } },
+  RF: { npbPosAdj: -6.5,  mlbPosAdj: -7.5,  uzrMult: 0.85, errScale: 0.15,  weights: { def: 0.55, speed: 0.25, arm: 0.20 } },
+  OF: { npbPosAdj: -3.5,  mlbPosAdj: -4.0,  uzrMult: 0.90, errScale: 0.15,  weights: { def: 0.55, speed: 0.28, arm: 0.17 } },
+  "1B": { npbPosAdj: -11.0, mlbPosAdj: -12.5, uzrMult: 0.60, errScale: 0.085, weights: { def: 0.75, speed: 0.15, arm: 0.10 } },
+  DH: { npbPosAdj: -15.5, mlbPosAdj: -17.5, uzrMult: 0.00, errScale: 0.00,  weights: { def: 1.00, speed: 0.00, arm: 0.00 } },
+  P:  { npbPosAdj: 0.0,   mlbPosAdj: 0.0,   uzrMult: 0.00, errScale: 0.00,  weights: { def: 1.00, speed: 0.00, arm: 0.00 } }
+};
+
+function clampDefenseStatValue(val, fallback = 50) {
+  const num = Number(val);
+  return Number.isFinite(num) ? Math.max(1, Math.min(100, num)) : fallback;
+}
+
+function normalizeDefensePosKey(posKey, posName = "") {
+  const key = String(posKey || "").trim().toUpperCase();
+  const name = String(posName || "").trim();
+
+  if (key === "DH" || name.includes("指名")) return "DH";
+  if (key === "C" || name.includes("捕手")) return "C";
+  if (key === "1B" || name.includes("一塁")) return "1B";
+  if (key === "2B" || name.includes("二塁")) return "2B";
+  if (key === "3B" || name.includes("三塁")) return "3B";
+  if (key === "SS" || name.includes("遊撃")) return "SS";
+  if (key === "CF" || name.includes("中堅") || name.includes("センター")) return "CF";
+  if (key === "LF" || name.includes("左翼") || name.includes("レフト")) return "LF";
+  if (key === "RF" || name.includes("右翼") || name.includes("ライト")) return "RF";
+  if (key === "OF" || name.includes("外野")) return "OF";
+  if (key === "SP" || key === "RP" || key === "CP" || key === "P" || name.includes("投手")) return "P";
+
+  if (key === "一") return "1B";
+  if (key === "二") return "2B";
+  if (key === "三") return "3B";
+  if (key === "遊") return "SS";
+  if (key === "捕") return "C";
+  if (key === "左") return "LF";
+  if (key === "中") return "CF";
+  if (key === "右") return "RF";
+  if (key === "外") return "OF";
+  if (key === "指") return "DH";
+
+  return "OF";
+}
+
+function getEffectiveDefenseRating(statsObj, posKey, posName = "") {
+  const normPos = normalizeDefensePosKey(posKey, posName);
+  const cfg = DEFENSE_POSITION_CONFIG[normPos] || DEFENSE_POSITION_CONFIG.OF;
+  const s = statsObj && typeof statsObj === "object" ? statsObj : {};
+
+  const defStat = clampDefenseStatValue(s.defense, 50);
+  const spdStat = clampDefenseStatValue(s.speed, 50);
+  const armStat = clampDefenseStatValue(s.arm, 50);
+
+  const isOutfield = normPos === "CF" || normPos === "LF" || normPos === "RF" || normPos === "OF";
+  const suppressThreshold = isOutfield ? 45 : 50;
+  const suppressFactor = isOutfield ? 0.65 : 0.45;
+  const adjSpd = (defStat < suppressThreshold && spdStat > 50) ? (50 + (spdStat - 50) * suppressFactor) : spdStat;
+  const adjArm = (defStat < suppressThreshold && armStat > 50) ? (50 + (armStat - 50) * suppressFactor) : armStat;
+
+  const w = cfg.weights;
+  return defStat * w.def + adjSpd * w.speed + adjArm * w.arm;
+}
+
+function getPositionAdjustmentRuns(posKey, leagueMode = "NPB", games = DEFENSE_BASE_GAMES_NPB, posName = "") {
+  const normPos = normalizeDefensePosKey(posKey, posName);
+  const cfg = DEFENSE_POSITION_CONFIG[normPos] || DEFENSE_POSITION_CONFIG.OF;
+  const safeGames = Number.isFinite(Number(games)) ? Math.max(0, Number(games)) : 0;
+  if (safeGames <= 0) return 0;
+
+  const isMlb = String(leagueMode || "").toUpperCase() === "MLB";
+  const baseGames = isMlb ? DEFENSE_BASE_GAMES_MLB : DEFENSE_BASE_GAMES_NPB;
+  const fullAdj = isMlb ? cfg.mlbPosAdj : cfg.npbPosAdj;
+  return fullAdj * (safeGames / baseGames);
+}
+
+function calcDefenseSeasonPosAdjustment(statsObj, playerObj = (typeof player !== "undefined" ? player : null), leagueModeOverride = null) {
+  if (!statsObj || typeof statsObj !== "object") return 0;
+  const g = Number.isFinite(Number(statsObj.g)) ? Math.max(0, Number(statsObj.g)) : 0;
+  if (g <= 0) return 0;
+
+  const lg = leagueModeOverride || (playerObj && playerObj.leagueMode) || "NPB";
+  const rawPosKey = (statsObj.posKey) || (playerObj && playerObj.posKey) || "OF";
+  const rawPosName = (statsObj.posName) || (playerObj && playerObj.posName) || "";
+  const normPos = normalizeDefensePosKey(rawPosKey, rawPosName);
+  if (normPos === "P") return 0;
+  if (normPos === "DH") {
+    return getPositionAdjustmentRuns("DH", lg, g, rawPosName);
   }
-  let matchUzr = ((player.stats.defense - 50) * 1.5 + (player.stats.speed - 50) * 1.0 + (player.stats.arm - 50) * 0.5) / 1000;
-  matchUzr += (player.posUzrAdj * 0.45 / getSeasonGames());
-  if (isFirstBase && matchUzr < 0) matchUzr *= 0.60;
-  matchUzr *= inningRatio; 
-  matchUzr += ((Math.random() * 0.1) - 0.05) * inningRatio;
-  if (isError) matchUzr -= (isFirstBase ? 0.30 : 0.50);
-  
-  targetStats.uzr += matchUzr;
-  
+
+  const rawDhG = Number.isFinite(Number(statsObj.dhG)) ? Math.max(0, Number(statsObj.dhG)) : 0;
+  const dhG = Math.min(g, rawDhG);
+  const fieldG = Math.max(0, g - dhG);
+  return getPositionAdjustmentRuns(normPos, lg, fieldG, rawPosName) + getPositionAdjustmentRuns("DH", lg, dhG, "指名打者");
+}
+
+function calcDefensiveWAR(statsObj, playerObj = (typeof player !== "undefined" ? player : null), leagueModeOverride = null, runsPerWin = DEFENSE_RUNS_PER_WIN) {
+  if (!statsObj || typeof statsObj !== "object") return 0;
+  const g = Number.isFinite(Number(statsObj.g)) ? Math.max(0, Number(statsObj.g)) : 0;
+  if (g <= 0) return 0;
+
+  const rawPosKey = (statsObj.posKey) || (playerObj && playerObj.posKey) || "OF";
+  const rawPosName = (statsObj.posName) || (playerObj && playerObj.posName) || "";
+  const normPos = normalizeDefensePosKey(rawPosKey, rawPosName);
+  if (normPos === "P") return 0;
+
+  const rawUzr = Number.isFinite(Number(statsObj.uzr)) ? Number(statsObj.uzr) : 0;
+  const pureUzr = normPos === "DH" ? 0 : rawUzr;
+  const posAdj = calcDefenseSeasonPosAdjustment(statsObj, playerObj, leagueModeOverride);
+  const safeRpw = (Number.isFinite(Number(runsPerWin)) && Number(runsPerWin) > 0) ? Number(runsPerWin) : DEFENSE_RUNS_PER_WIN;
+  const dWar = (pureUzr + posAdj) / safeRpw;
+  return Number.isFinite(dWar) ? dWar : 0;
+}
+
+function simulateDefense(inningRatio, targetStats = (typeof player !== "undefined" && player ? player.current1 : null)) {
+  const safeInningRatio = (typeof inningRatio === "number" && Number.isFinite(inningRatio) && inningRatio > 0) ? inningRatio : 0;
+  if (safeInningRatio <= 0 || !targetStats || typeof targetStats !== "object") {
+    return { isError: false, matchCS: 0 };
+  }
+
+  const pRef = (typeof player !== "undefined" && player) ? player : null;
+  const normPos = normalizeDefensePosKey(pRef ? pRef.posKey : "", pRef ? pRef.posName : "");
+  if (normPos === "DH" || normPos === "P") {
+    return { isError: false, matchCS: 0 };
+  }
+
+  if (!Number.isFinite(Number(targetStats.e))) targetStats.e = 0;
+  if (!Number.isFinite(Number(targetStats.uzr))) targetStats.uzr = 0;
+  if (!Number.isFinite(Number(targetStats.sba))) targetStats.sba = 0;
+  if (!Number.isFinite(Number(targetStats.cs))) targetStats.cs = 0;
+
+  const cfg = DEFENSE_POSITION_CONFIG[normPos] || DEFENSE_POSITION_CONFIG.OF;
+  const s = (pRef && pRef.stats) ? pRef.stats : {};
+  const defStat = clampDefenseStatValue(s.defense, 50);
+  const armStat = clampDefenseStatValue(s.arm, 50);
+
+  let isError = false;
+  const errorProb = Math.max(0, (105 - defStat) * cfg.errScale * safeInningRatio);
+  if (Math.random() * 100 < errorProb) {
+    targetStats.e++;
+    isError = true;
+    if (pRef) {
+      pRef.managerTrust = Math.max(0, (Number(pRef.managerTrust) || 0) - 0.6);
+    }
+  }
+
+  const effDef = getEffectiveDefenseRating(s, normPos, pRef ? pRef.posName : "");
+  let annualBaseUzr = 0;
+  if (effDef >= 50) {
+    annualBaseUzr = (effDef - 50) * 0.38;
+  } else {
+    const defGap = 50 - effDef;
+    annualBaseUzr = -(defGap * 0.38 + Math.pow(defGap, 1.42) * 0.082);
+  }
+
+  const perGameBase = annualBaseUzr / DEFENSE_BASE_GAMES_NPB;
+  const avgErrProbPerGame = ((105 - 50) * cfg.errScale) / 100;
+  const errBaselineCredit = avgErrProbPerGame * DEFENSE_RAW_ERROR_PENALTY;
+  const errActualPenalty = isError ? DEFENSE_RAW_ERROR_PENALTY : 0;
+  const matchNoise = ((Math.random() * 0.1) - 0.05) * safeInningRatio;
+
+  const rawMatchUzr = (perGameBase + errBaselineCredit) * safeInningRatio - errActualPenalty + matchNoise;
+  const matchUzr = rawMatchUzr * cfg.uzrMult;
+  if (Number.isFinite(matchUzr)) {
+    targetStats.uzr += matchUzr;
+  }
+
   let matchCS = 0;
-  if (player.posKey === "C") {
-    let sba = 0; const rand = Math.random();
-    if (rand < 0.05 * inningRatio) sba = 3; 
-    else if (rand < 0.20 * inningRatio) sba = 2; 
-    else if (rand < 0.65 * inningRatio) sba = 1;
-    
+  if (normPos === "C") {
+    let sba = 0;
+    const rand = Math.random();
+    if (rand < 0.05 * safeInningRatio) sba = 3;
+    else if (rand < 0.20 * safeInningRatio) sba = 2;
+    else if (rand < 0.65 * safeInningRatio) sba = 1;
+
     if (sba > 0) {
-      const csProb = 10 + Math.pow(Math.max(0, player.stats.arm - 30), 1.2) * 0.25 + (player.stats.defense * 0.1);
+      const csProb = 10 + Math.pow(Math.max(0, armStat - 30), 1.2) * 0.25 + (defStat * 0.1);
       for (let i = 0; i < sba; i++) {
         targetStats.sba++;
-        if (Math.random() * 100 < csProb) { 
-          targetStats.cs++; matchCS++; 
-          player.managerTrust = Math.min(100, player.managerTrust + 0.2);
+        if (Math.random() * 100 < csProb) {
+          targetStats.cs++;
+          matchCS++;
+          if (pRef) {
+            pRef.managerTrust = Math.min(100, (Number(pRef.managerTrust) || 0) + 0.2);
+          }
         }
       }
     }
@@ -2604,7 +2780,7 @@ async function processMonthChunk(skipEvent = false) {
 
         for (let i = 0; i < atBatsToday; i++) processAtBat(player.current1);
         if (app === "START_DH") {
-          player.current1.dhG++;
+          player.current1.dhG = (Number.isFinite(Number(player.current1.dhG)) ? Number(player.current1.dhG) : 0) + 1;
         } else {
           simulateDefense(1.0);
         }
@@ -2629,14 +2805,14 @@ async function processMonthChunk(skipEvent = false) {
         }
         // 約30%で打順が回り1打席立つ、そのまま終盤守備にも就く
         if (Math.random() < 0.30) processAtBat(player.current1);
-        if (player.posKey !== "DH") simulateDefense(0.30);
+        if (normalizeDefensePosKey(player.posKey, player.posName) !== "DH") simulateDefense(0.30);
       } else if (app === "DEFENSE_SUB") {
         injParticipationWeight = 0.5;
         addFirstTeamRegDay();
         subCount++; player.current1.g++;
         // 守備固め出場：打席は22%程度、終盤守備イニング（40%相当）を担当
         if (Math.random() < 0.22) processAtBat(player.current1);
-        if (player.posKey !== "DH") {
+        if (normalizeDefensePosKey(player.posKey, player.posName) !== "DH") {
           const defRes = simulateDefense(0.40);
           if (defRes && !defRes.isError) {
             player.managerTrust = Math.min(100, player.managerTrust + 0.04);
@@ -2647,7 +2823,7 @@ async function processMonthChunk(skipEvent = false) {
         addFirstTeamRegDay();
         subCount++; player.current1.g++; 
         processAtBat(player.current1); 
-        if (player.posKey !== "DH") simulateDefense(0.25);
+        if (normalizeDefensePosKey(player.posKey, player.posName) !== "DH") simulateDefense(0.25);
       } else if (app === "BENCH_1") {
         injParticipationWeight = 0.1;
         // 1軍ベンチ待機（出場なしだが1軍登録日数は加算）
@@ -2738,7 +2914,7 @@ async function processMonthChunk(skipEvent = false) {
           player.fanSupport = Math.min(100, player.fanSupport + 15);
           player.managerTrust = Math.min(100, player.managerTrust + 15);
         }
-        player.conditionIdx = Math.max(0, player.conditionIdx - 1);
+        if (Math.random() < 0.50) player.conditionIdx = Math.max(0, player.conditionIdx - 1);
       } else if (mIP >= 15 && eraNum >= 5.50) {
         const importDrop = (player.leagueMode !== "MLB" && (typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, player.leagueMode) : (player.nationality === "USA" && !player.hasNpbDomesticForeignExempt))) ? 8 : 0;
         monthLog += `<span style="color: #3182ce; font-weight: bold;">🌧️【不調】痛打を浴びる登板が続き、首脳陣・ファンの信頼が揺らいでいます…。</span><br>`;
@@ -2798,7 +2974,7 @@ async function processMonthChunk(skipEvent = false) {
             player.fanSupport = Math.min(100, player.fanSupport + 15);
             player.managerTrust = Math.min(100, player.managerTrust + 15);
           }
-          player.conditionIdx = Math.max(0, player.conditionIdx - 1); 
+          if (Math.random() < 0.50) player.conditionIdx = Math.max(0, player.conditionIdx - 1); 
         } else if ((mH / mAB) < 0.200) {
           const importDropB = (player.leagueMode !== "MLB" && (typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, player.leagueMode) : (player.nationality === "USA" && !player.hasNpbDomesticForeignExempt))) ? 8 : 0;
           monthLog += `<span style="color: #3182ce; font-weight: bold;">🌧️【スランプ】極度の打撃不振…。首脳陣やファンからの評価が下がり始めています。</span><br>`;

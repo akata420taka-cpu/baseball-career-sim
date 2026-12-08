@@ -98,6 +98,8 @@ function evaluateTitles() {
   const isCPBL = player.leagueMode === "CPBL";
   const isAsianOver = isKBO || isCPBL;
   const suffix = isMLB ? "(MLB)" : (isKBO ? "(KBO)" : (isCPBL ? "(CPBL)" : ""));
+  const rawBallEnv = typeof getLeagueBallEnvironment === "function" ? getLeagueBallEnvironment() : 1.0;
+  const env = Number.isFinite(rawBallEnv) ? rawBallEnv : 1.0;
   player.lastSawamuraReport = null;
 
   if (player.isPitcher) {
@@ -109,7 +111,7 @@ function evaluateTitles() {
     const winPct = (c1.w + c1.l) > 0 ? (c1.w / (c1.w + c1.l)) : 0;
     const hp = c1.hld + (player.pitcherRole !== "SP" ? c1.w : 0);
 
-    const topERA = isMLB ? (2.15 + Math.random() * 0.45) : (isKBO ? (2.15 + Math.random() * 0.50) : (isCPBL ? (1.85 + Math.random() * 0.45) : (1.75 + Math.random() * 0.45)));
+    const topERA = (isMLB ? (2.45 + Math.random() * 0.45) : (isKBO ? (2.15 + Math.random() * 0.50) : (isCPBL ? (1.85 + Math.random() * 0.45) : (1.95 + Math.random() * 0.45)))) * env;
     const topW   = isMLB ? Math.floor(16 + Math.random() * 5) : (isKBO ? Math.floor(15 + Math.random() * 4) : (isCPBL ? Math.floor(12 + Math.random() * 4) : Math.floor(14 + Math.random() * 4)));
     const topSO  = isMLB ? Math.floor(215 + Math.random() * 45) : (isKBO ? Math.floor(180 + Math.random() * 45) : (isCPBL ? Math.floor(135 + Math.random() * 35) : Math.floor(165 + Math.random() * 40)));
     const topSV  = isMLB ? Math.floor(35 + Math.random() * 9) : (isKBO ? Math.floor(33 + Math.random() * 9) : (isCPBL ? Math.floor(26 + Math.random() * 8) : Math.floor(31 + Math.random() * 9)));
@@ -286,9 +288,11 @@ function evaluateTitles() {
   const pa = player.current1.ab + player.current1.bb + player.current1.hbp + player.current1.sf;
   const isRegPA = pa >= regPA;
   
-  const topAVG = isMLB ? (0.305 + Math.random() * 0.035) : (isKBO ? (0.328 + Math.random() * 0.032) : (isCPBL ? (0.315 + Math.random() * 0.030) : (0.310 + Math.random() * 0.035)));
-  const topHR  = isMLB ? Math.floor(40 + Math.random() * 14) : (isKBO ? Math.floor(33 + Math.random() * 13) : (isCPBL ? Math.floor(20 + Math.random() * 8) : Math.floor(30 + Math.random() * 15)));
-  const topRBI = isMLB ? Math.floor(108 + Math.random() * 28) : (isKBO ? Math.floor(105 + Math.random() * 27) : (isCPBL ? Math.floor(78 + Math.random() * 20) : Math.floor(90 + Math.random() * 30)));
+  const avgEnvMult = 1 + (env - 1) * 0.35;
+  const hrRbiEnvMult = 1 + (env - 1) * 0.80;
+  const topAVG = (isMLB ? (0.305 + Math.random() * 0.035) : (isKBO ? (0.328 + Math.random() * 0.032) : (isCPBL ? (0.315 + Math.random() * 0.030) : (0.310 + Math.random() * 0.035)))) * avgEnvMult;
+  const topHR  = Math.floor((isMLB ? (40 + Math.random() * 14) : (isKBO ? (33 + Math.random() * 13) : (isCPBL ? (20 + Math.random() * 8) : (30 + Math.random() * 15)))) * hrRbiEnvMult);
+  const topRBI = Math.floor((isMLB ? (108 + Math.random() * 28) : (isKBO ? (105 + Math.random() * 27) : (isCPBL ? (78 + Math.random() * 20) : (90 + Math.random() * 30)))) * hrRbiEnvMult);
   const topSB  = isMLB ? Math.floor(38 + Math.random() * 20) : (isKBO ? Math.floor(34 + Math.random() * 15) : (isCPBL ? Math.floor(24 + Math.random() * 12) : Math.floor(30 + Math.random() * 15)));
   const topOBP = isMLB ? (0.385 + Math.random() * 0.040) : (isKBO ? (0.410 + Math.random() * 0.035) : (isCPBL ? (0.390 + Math.random() * 0.035) : (0.390 + Math.random() * 0.040)));
   const topH   = isKBO ? Math.floor(175 + Math.random() * 24) : (isCPBL ? Math.floor(142 + Math.random() * 22) : (!isMLB ? Math.floor(158 + Math.random() * 24) : 999));
@@ -332,8 +336,8 @@ function evaluateTitles() {
     if (eligibleB9GG && b9Score >= thresh && Math.random() < b9Prob) {
       titles.push({ name: isMLB ? "SS" : (isKBO ? "GG(KBO)" : (isCPBL ? "最佳十人(CPBL)" : "B9")), class: "t-awd" });
     }
-    const ggUzrMin = isCatcherPos ? 3.5 : 5.5;
-    const ggErrMax = isCatcherPos ? 10 : 12;
+    const ggUzrMin = { SS: 6.5, "2B": 6.0, "3B": 6.0, OF: 5.0, C: 4.5, "1B": 3.5 }[player.posKey] ?? 5.5;
+    const ggErrMax = { SS: 14, "2B": 12, "3B": 13, OF: 8, C: 10, "1B": 8 }[player.posKey] ?? 12;
     if (!isKBO && eligibleB9GG && player.current1.uzr >= ggUzrMin && player.current1.e <= ggErrMax) {
       titles.push({ name: isMLB ? "GG(MLB)" : (isCPBL ? "金手套(CPBL)" : "GG"), class: "t-awd" });
     }

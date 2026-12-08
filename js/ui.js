@@ -12,6 +12,33 @@ function syncFastForwardButtons() {
   }
 }
 
+const PRO_HEADER_DETAILS_STORAGE_KEY = "baseball_career_sim_header_details_v1";
+let isProHeaderDetailsOpen = false;
+try {
+  isProHeaderDetailsOpen = localStorage.getItem(PRO_HEADER_DETAILS_STORAGE_KEY) === "1";
+} catch (_) {}
+
+function syncProHeaderDetailsState() {
+  const detailsEl = document.getElementById("proHeaderDetails");
+  const toggleBtn = document.getElementById("proHeaderToggleBtn");
+  if (detailsEl) {
+    detailsEl.classList.toggle("is-collapsed", !isProHeaderDetailsOpen);
+  }
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("is-open", isProHeaderDetailsOpen);
+    toggleBtn.setAttribute("aria-expanded", isProHeaderDetailsOpen ? "true" : "false");
+    toggleBtn.innerText = isProHeaderDetailsOpen ? "▲ 詳細ステータスを閉じる" : "▼ 詳細ステータスを開く（FA・評価）";
+  }
+}
+
+function toggleProHeaderDetails() {
+  isProHeaderDetailsOpen = !isProHeaderDetailsOpen;
+  try {
+    localStorage.setItem(PRO_HEADER_DETAILS_STORAGE_KEY, isProHeaderDetailsOpen ? "1" : "0");
+  } catch (_) {}
+  syncProHeaderDetailsState();
+}
+
 function toggleFastForwardMode() {
   isFastForwardMode = !isFastForwardMode;
   try {
@@ -86,18 +113,481 @@ function triggerCelebrationEffect(label = "🎉 節目達成！", tone = "gold")
   }, 1850);
 }
 
+function escapeEventModalHtml(val) {
+  if (val === undefined || val === null) return "";
+  return String(val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeFormatEventMoney(val) {
+  if (typeof val === "number" && Number.isFinite(val)) {
+    return typeof formatMoney === "function" ? formatMoney(val) : `${val.toLocaleString()}万`;
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim().replace(/円$/, "");
+    return trimmed || "";
+  }
+  return "";
+}
+
+function detectEventPhaseInfo(evData) {
+  const ev = evData && typeof evData === "object" ? evData : {};
+  const explicitTone = ["neutral", "positive", "warning", "special"].includes(ev.tone) ? ev.tone : "";
+  if (ev.phaseLabel && typeof ev.phaseLabel === "string") {
+    return {
+      key: ev.phase || "custom",
+      label: ev.phaseLabel.trim(),
+      icon: typeof ev.phaseIcon === "string" ? ev.phaseIcon : "⚾",
+      tone: explicitTone || "neutral"
+    };
+  }
+
+  const title = String(ev.title ?? "");
+  const body = String(ev.text ?? "");
+  const combined = `${title} ${body}`;
+
+  if (/順位表|球団カラー|移籍ルール|契約枠ガイド/.test(title)) {
+    return { key: "info", label: "球界情報", icon: "🏟️", tone: explicitTone || "neutral" };
+  }
+  if (/シーズン成績レポート|年間成績/.test(title)) {
+    return { key: "summary", label: "シーズン総括", icon: "📊", tone: explicitTone || "neutral" };
+  }
+  if (/現役引退|引退勧告|引退決断|セカンドキャリア|競技生活|キャリアの決断/.test(title)) {
+    return { key: "retire", label: "引退・重大決断", icon: "💐", tone: explicitTone || "warning" };
+  }
+  if (/FA権|FA宣言|FA交渉|FA市場|FAオファー|フリーエージェント|クオリファイング|QO|マイナーFA|残留交渉/.test(combined)) {
+    return { key: "fa", label: "FA交渉", icon: "✍️", tone: explicitTone || "special" };
+  }
+  if (/トレード|現役ドラフト|ポスティング|移籍オファー|移籍先|他球団.*獲得|MLB挑戦|海外移籍|入団オファー|戦力外.*オファー/.test(combined)) {
+    return { key: "transfer", label: "トレード・移籍", icon: "🔁", tone: explicitTone || "special" };
+  }
+  if (/契約更改|年俸調停|年俸査定|契約更新|複数年契約|オプトアウト|契約交渉|年俸提示|保留/.test(combined)) {
+    return { key: "contract", label: "契約更改", icon: "💴", tone: explicitTone || "special" };
+  }
+  if (/戦力外|自由契約|ノンテンダー|DFA|ウェーバー|トライアウト|育成再契約|オフシーズン|秋季キャンプ|自主トレ|契約満了/.test(combined)) {
+    return { key: "offseason", label: "オフシーズン・戦力外", icon: "🍂", tone: explicitTone || "warning" };
+  }
+  if (/ドラフト|支配下.*昇格|支配下登録|入団交渉|進路/.test(title)) {
+    return { key: "draft", label: "ドラフト・入団", icon: "🧢", tone: explicitTone || "special" };
+  }
+  if (/要望|直訴|コンバート|起用法/.test(title)) {
+    return { key: "petition", label: "起用・直訴", icon: "🗣️", tone: explicitTone || "neutral" };
+  }
+  if (/結果（失敗）|長期離脱|手術|ケガ|負傷|アクシデント/.test(title)) {
+    return { key: "event_warn", label: "アクシデント・医療", icon: "🩹", tone: explicitTone || "warning" };
+  }
+  if (/結果（成功）|覚醒|開眼|チャレンジ達成/.test(title)) {
+    return { key: "event_good", label: "成果・トピック", icon: "✨", tone: explicitTone || "positive" };
+  }
+  if (/削除|やり直す/.test(title)) {
+    return { key: "confirm", label: "確認", icon: "⚠️", tone: explicitTone || "warning" };
+  }
+  return { key: "event", label: "育成・日常イベント", icon: "⚾", tone: explicitTone || "neutral" };
+}
+
+function buildEventSummarySpecItems(evData, phaseInfo, currentFunds, hasPaidChoice) {
+  const ev = evData && typeof evData === "object" ? evData : {};
+  if (Array.isArray(ev.summaryItems) && ev.summaryItems.length > 0) {
+    return ev.summaryItems
+      .filter(it => it && it.label)
+      .map(it => ({
+        label: String(it.label),
+        value: it.value !== undefined && it.value !== null && it.value !== "" ? String(it.value) : "—",
+        tone: it.tone || ""
+      }));
+  }
+
+  const htmlStr = String(ev.html ?? "");
+  if (/draft-contract-grid|season-summary-card|<table/i.test(htmlStr)) {
+    return [];
+  }
+
+  const items = [];
+  const p = typeof player !== "undefined" && player && typeof player === "object" ? player : null;
+  const textStr = String(ev.text ?? "");
+  const isMarketPhase = ["contract", "fa", "transfer", "offseason"].includes(phaseInfo.key);
+
+  if (isMarketPhase && p && p.name) {
+    const tInfo = typeof getTeamInfo === "function" && p.teamKey ? getTeamInfo(p.teamKey) : null;
+    const lgLabel = p.leagueMode ? String(p.leagueMode) : "";
+    const teamLabel = tInfo && tInfo.name ? tInfo.name : "";
+    if (lgLabel || teamLabel) {
+      items.push({
+        label: "現在の所属",
+        value: [lgLabel, teamLabel].filter(Boolean).join(" / ")
+      });
+    }
+    if (typeof p.salary === "number" && Number.isFinite(p.salary)) {
+      items.push({
+        label: "今季年俸",
+        value: safeFormatEventMoney(p.salary) || "—"
+      });
+    }
+    const yearsLeft = typeof p.contractYearsLeft === "number" && Number.isFinite(p.contractYearsLeft) ? p.contractYearsLeft : 0;
+    if (yearsLeft > 0) {
+      items.push({
+        label: "契約状況",
+        value: p.isMultiYearContract ? `複数年（残${yearsLeft}年）` : `残${yearsLeft}年`
+      });
+    } else if (p.posName) {
+      items.push({
+        label: "登録ポジション",
+        value: String(p.posName)
+      });
+    }
+  }
+
+  const propSalaryMatch = textStr.match(/(?:提示年俸|年俸提示|来季年俸|査定年俸)\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
+  if (propSalaryMatch && propSalaryMatch[1]) {
+    items.push({
+      label: "提示年俸",
+      value: propSalaryMatch[1],
+      tone: "special"
+    });
+  }
+
+  const diffMatch = textStr.match(/([▲▼+\-±]\s*[0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万)円?(?:\s*[（(][+\-±]?[0-9.]+%[）)])?)/);
+  if (isMarketPhase && diffMatch && diffMatch[1]) {
+    const dTxt = diffMatch[1].replace(/円/g, "").trim();
+    const isUp = /^[▲+]/.test(dTxt);
+    const isDown = /^[▼\-]/.test(dTxt);
+    items.push({
+      label: "増減目安",
+      value: dTxt,
+      tone: isUp ? "positive" : (isDown ? "warning" : "")
+    });
+  }
+
+  if (hasPaidChoice && Number.isFinite(currentFunds)) {
+    items.push({
+      label: "現在の所持金",
+      value: safeFormatEventMoney(currentFunds) || "0万",
+      tone: "special"
+    });
+  }
+
+  return items.length >= 2 || (hasPaidChoice && items.length >= 1) ? items : [];
+}
+
+function splitChoiceTopLevelSegments(str) {
+  if (!str) return [];
+  const res = [];
+  let buf = "";
+  let depthParen = 0;
+  let depthBracket = 0;
+  let depthQuote = 0;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === "(" || ch === "（") depthParen++;
+    else if ((ch === ")" || ch === "）") && depthParen > 0) depthParen--;
+    else if (ch === "[" || ch === "【") depthBracket++;
+    else if ((ch === "]" || ch === "】") && depthBracket > 0) depthBracket--;
+    else if (ch === "「") depthQuote++;
+    else if (ch === "」" && depthQuote > 0) depthQuote--;
+
+    if (depthParen === 0 && depthBracket === 0 && depthQuote === 0) {
+      if (ch === "｜" || ch === "|" || ch === "／") {
+        const t = buf.trim();
+        if (t) res.push(t);
+        buf = "";
+        continue;
+      }
+      if (ch === "/" && i > 0 && /\s/.test(str[i - 1]) && i + 1 < str.length && /\s/.test(str[i + 1])) {
+        const t = buf.trim();
+        if (t) res.push(t);
+        buf = "";
+        continue;
+      }
+    }
+    buf += ch;
+  }
+  const tail = buf.trim();
+  if (tail) res.push(tail);
+  return res;
+}
+
+function extractTrailingChoiceParen(text) {
+  const s = String(text || "").trim();
+  if (!s.endsWith("）") && !s.endsWith(")")) return null;
+  const closeCh = s[s.length - 1];
+  let depth = 0;
+  let openIdx = -1;
+  for (let i = s.length - 1; i >= 0; i--) {
+    const ch = s[i];
+    if (ch === "）" || ch === ")") depth++;
+    else if (ch === "（" || ch === "(") {
+      depth--;
+      if (depth === 0) {
+        openIdx = i;
+        break;
+      }
+    }
+  }
+  if (openIdx <= 0) return null;
+  const main = s.slice(0, openIdx).trim();
+  const inner = s.slice(openIdx + 1, -1).trim();
+  if (!main || !inner) return null;
+  // 括弧前の文字が助詞等のごく短い接頭辞のみなら分割しない
+  if (main.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\s]/gu, "").length < 2) return null;
+  return { main, inner };
+}
+
+function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
+  const c = typeof rawChoice === "string"
+    ? { label: rawChoice, value: rawChoice }
+    : (rawChoice && typeof rawChoice === "object" ? rawChoice : {});
+
+  const rawLabel = c.label !== undefined && c.label !== null ? String(c.label) : "";
+  const cost = typeof c.cost === "number" && Number.isFinite(c.cost) ? c.cost : 0;
+  const isInsufficient = cost > 0 && currentFunds < cost;
+  const isExplicitDisabled = Boolean(c.disabled);
+  const isDisabled = isInsufficient || isExplicitDisabled;
+
+  const lines = rawLabel.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const firstLine = lines[0] || "";
+  const extraLines = lines.slice(1);
+
+  let title = c.title ? String(c.title).trim() : firstLine;
+  let headTag = c.league || c.leagueMode || "";
+  const noteParts = [];
+  if (c.subtitle || c.desc || c.note) {
+    noteParts.push(String(c.subtitle || c.desc || c.note).trim());
+  }
+
+  // 1行目に括弧外の「｜」「 / 」で条件が続く場合、見出しと条件セグメントを分離
+  const conditionTokens = [];
+  if (!c.title && firstLine) {
+    const segs = splitChoiceTopLevelSegments(firstLine);
+    if (segs.length >= 2) {
+      title = segs[0];
+      conditionTokens.push(...segs.slice(1));
+    }
+  }
+  extraLines.forEach(line => {
+    const segs = splitChoiceTopLevelSegments(line);
+    conditionTokens.push(...segs);
+  });
+
+  // 見出し末尾の補足括弧を条件・補足側へ分離（短いポジション記号等は見出しに残す）
+  if (!c.title) {
+    const paren = extractTrailingChoiceParen(title);
+    if (paren) {
+      const inner = paren.inner;
+      const isShortTag = /^[A-Za-z0-9・/＋+\-]{1,5}$/.test(inner);
+      const hasNoteCue = /[｜|/／・、：:]|年俸|総額|\d+年|単年|費用|維持|増|減|枠|リーグ|MLB|NPB|KBO|CPBL|注目|倍率|競争|成長|消費|見送|保証|勝てば|負ければ|最大|調子|最短|目安|現在|適応|来季|評価|腕を磨く|残\d+/.test(inner);
+      if (!isShortTag && (hasNoteCue || inner.length >= 7)) {
+        if (/^(?:セ・リーグ|パ・リーグ|MLB|NPB|KBO|CPBL|独立L|独立リーグ|育成|支配下)$/i.test(inner)) {
+          if (!headTag) headTag = inner;
+          title = paren.main;
+        } else {
+          title = paren.main;
+          const innerSegs = splitChoiceTopLevelSegments(inner);
+          conditionTokens.unshift(...innerSegs);
+        }
+      }
+    }
+  }
+  if (!title) title = rawLabel || "選択する";
+
+  // リーグ・球団タグ検出
+  const combinedText = `${rawLabel} ${c.league || ""} ${c.team || ""} ${c.role || ""}`;
+  if (!headTag) {
+    const lgM = combinedText.match(/\b(MLB|NPB|KBO|CPBL)\b|(セ・リーグ|パ・リーグ|独立リーグ|独立L)/);
+    if (lgM) headTag = lgM[1] || lgM[2];
+  }
+
+  // 構造化プロパティ優先 + テキスト抽出フォールバック
+  let salaryText = safeFormatEventMoney(c.salary ?? c.annualSalary ?? c.offerSalary);
+  let yearsText = (typeof c.years === "number" && Number.isFinite(c.years))
+    ? (c.years === 1 ? "単年（1年）" : `${c.years}年`)
+    : (typeof c.years === "string" ? c.years.trim() : "");
+  let totalText = safeFormatEventMoney(c.total ?? c.totalValue ?? c.totalSalary);
+  let diffText = c.diff !== undefined && c.diff !== null ? String(c.diff).trim() : "";
+  let roleText = c.role || c.roleLabel || c.expectedRole ? String(c.role || c.roleLabel || c.expectedRole).trim() : "";
+
+  const isContractLikePhase = ["contract", "fa", "transfer", "offseason", "draft"].includes(phaseInfo.key);
+  const leftoverNotes = [];
+  conditionTokens.forEach(tok => {
+    if (!tok) return;
+    let remaining = tok;
+
+    if (!salaryText) {
+      const sM = remaining.match(/(?:提示)?年俸\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
+      if (sM && sM[1]) {
+        salaryText = sM[1];
+        remaining = remaining.replace(sM[0], "").trim();
+      }
+    }
+    if (!yearsText) {
+      const yExplicitM = remaining.match(/(\d+)\s*年契約|×\s*(\d+)\s*年|(\d+)\s*年プラン/);
+      const yPlainM = isContractLikePhase
+        ? remaining.match(/(?:^|[\s・])(\d+)\s*年(?!(?:目|後|前|間|ぶり|生|連続|以内|以上|以下|未満))(?=$|[\s・])/)
+        : null;
+      const yM = yExplicitM || yPlainM;
+      const yNum = yM ? Number(yM[1] || yM[2] || yM[3]) : NaN;
+      if (Number.isFinite(yNum) && yNum >= 1 && yNum <= 20) {
+        yearsText = yNum === 1 ? "単年（1年）" : `${yNum}年`;
+        remaining = remaining.replace(yM[0], "").trim();
+      } else if (/単年(?:契約)?/.test(remaining)) {
+        yearsText = "単年（1年）";
+        remaining = remaining.replace(/単年(?:契約)?/, "").trim();
+      }
+    }
+    if (!totalText) {
+      const tM = remaining.match(/(?:契約)?総額\s*[:：]?\s*([0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万))円?/);
+      if (tM && tM[1]) {
+        totalText = tM[1];
+        remaining = remaining.replace(tM[0], "").trim();
+      }
+    }
+    if (!diffText && isContractLikePhase) {
+      const dM = remaining.match(/(?:^|\s)([▲▼+\-±]\s*[0-9,]+(?:\.[0-9]+)?(?:億(?:[0-9,]+万)?|万)円?(?:\s*[（(][+\-±]?[0-9.]+%[）)])?)(?=$|\s)/);
+      if (dM && dM[1]) {
+        diffText = dM[1].replace(/円/g, "").trim();
+        remaining = remaining.replace(dM[0], "").trim();
+      } else if (/^(?:現状維持|大幅増|大幅アップ|大幅減|減俸)$/.test(remaining.trim())) {
+        diffText = remaining.trim();
+        remaining = "";
+      }
+    }
+    if (!roleText) {
+      const rExplicit = remaining.match(/(?:役割|起用|ポジション|枠)\s*[:：]\s*(.+)/);
+      if (rExplicit && rExplicit[1]) {
+        roleText = rExplicit[1].trim();
+        remaining = "";
+      } else if (/^(?:エース格|主力枠|主力|レギュラー保証|レギュラー|先発ローテ|先発|守護神|抑え|勝ちパターン|セットアッパー|中継ぎ|リリーフ|代打の切り札|ユーティリティ|プラトーン|控え|2軍調整|育成枠|育成契約|支配下|支配下選手契約|メジャー契約|マイナー契約|招待選手|4番候補|クリーンナップ)$/.test(remaining.trim())) {
+        roleText = remaining.trim();
+        remaining = "";
+      }
+    }
+
+    const cleanedLeftover = remaining.replace(/^[\s・,、/｜|]+|[\s・,、/｜|]+$/g, "").trim();
+    if (cleanedLeftover) {
+      leftoverNotes.push(cleanedLeftover);
+    }
+  });
+
+  if (typeof c.salary === "number" && Number.isFinite(c.salary) && typeof c.years === "number" && Number.isFinite(c.years) && c.years >= 2 && !totalText) {
+    totalText = safeFormatEventMoney(c.salary * c.years);
+  }
+
+  // 補足行は最大1〜2節の簡潔な1行テキストへ整形（空なら表示しない）
+  leftoverNotes.forEach(n => {
+    if (n && !noteParts.includes(n)) noteParts.push(n);
+  });
+  const note = noteParts.filter(Boolean).join(" / ");
+
+  // メリット・リスクバッジ抽出
+  const badges = [];
+  const pushBadge = (text, cls) => {
+    if (!text || badges.some(b => b.text === text)) return;
+    if (badges.length < 4) badges.push({ text, cls });
+  };
+
+  if (isInsufficient) pushBadge("資金不足", "badge-danger");
+  else if (isExplicitDisabled) pushBadge(c.disabledReason ? String(c.disabledReason) : "選択不可", "badge-danger");
+
+  if (Array.isArray(c.badges)) {
+    c.badges.forEach(b => {
+      if (typeof b === "string" && b.trim()) pushBadge(b.trim(), "badge-neutral");
+      else if (b && b.text) pushBadge(String(b.text), b.cls || "badge-neutral");
+    });
+  }
+  if (Array.isArray(c.pros)) {
+    c.pros.forEach(p => { if (p) pushBadge(String(p), "badge-positive"); });
+  }
+  if (Array.isArray(c.cons)) {
+    c.cons.forEach(con => { if (con) pushBadge(String(con), "badge-warning"); });
+  }
+
+  if (cost > 0) {
+    const costLabel = `費用 ${safeFormatEventMoney(cost)}`;
+    const isHighCost = currentFunds > 0 && cost > currentFunds * 0.5 && !isInsufficient;
+    pushBadge(costLabel, isInsufficient ? "badge-danger" : (isHighCost ? "badge-warning" : "badge-neutral"));
+    if (isHighCost) pushBadge("資金注意", "badge-warning");
+  }
+
+  const parsedYearsNum = (() => {
+    const m = String(yearsText || "").match(/(\d+)/);
+    return m ? Number(m[1]) : (typeof c.years === "number" ? c.years : 0);
+  })();
+  const isExitChoice = Boolean(
+    c.tone === "danger" ||
+    c.tone === "exit" ||
+    c.isExit ||
+    (/(?:現役引退|引退する|引退へ|引退を受け入れ|引退を決断|セカンドキャリア|自由契約を選|自由契約へ|戦力外.*受け入れ|交渉決裂|断念|やり直す|削除する|すべて削除|履歴をクリア)/.test(rawLabel) &&
+      !/撤回|取り消|続行|キャンセル/.test(rawLabel))
+  );
+
+  if (isExitChoice) {
+    if (/引退|セカンドキャリア/.test(rawLabel)) pushBadge("キャリア終了", "badge-danger");
+    else if (/自由契約/.test(rawLabel)) pushBadge("退団・自由契約", "badge-danger");
+    else if (/撤退|辞退|断念|見送/.test(rawLabel)) pushBadge("見送り・撤退", "badge-danger");
+    else pushBadge("要注意操作", "badge-danger");
+  } else {
+    if (parsedYearsNum >= 2) pushBadge(`複数年(${parsedYearsNum}年)`, "badge-special");
+    else if (parsedYearsNum === 1 && ["contract", "fa", "transfer"].includes(phaseInfo.key)) pushBadge("単年契約", "badge-warning");
+
+    if (/主力|レギュラー保証|エース|4番|守護神/.test(`${roleText} ${rawLabel}`)) pushBadge("主力・中核枠", "badge-positive");
+    if (/高年俸|大型|年俸\s*[1-9]\d*億/.test(`${salaryText} ${rawLabel}`) || (typeof c.salary === "number" && c.salary >= 10000)) {
+      pushBadge("大型・高年俸", "badge-special");
+    }
+    if (/出来高|インセンティブ/.test(rawLabel)) pushBadge("出来高条件", "badge-warning");
+    if (/競争激化|競争が激|控え|育成|マイナー|降格/.test(rawLabel)) pushBadge("競争・立場注意", "badge-warning");
+    if (/信頼低下|リスク|故障|ケガ.*リスク|減俸/.test(rawLabel) || /^▼/.test(diffText)) pushBadge("リスク注意", "badge-warning");
+    if (/大幅増|昇格|支配下|オプトアウト|確定|保証/.test(rawLabel) || /^▲/.test(diffText)) pushBadge("好条件", "badge-positive");
+  }
+
+  let tone = "neutral";
+  if (["neutral", "positive", "warning", "special", "exit"].includes(c.tone)) {
+    tone = c.tone;
+  } else if (isExitChoice) {
+    tone = "exit";
+  } else if (parsedYearsNum >= 2 || /MLB|ポスティング|FA宣言|FA行使|大型|メジャー契約/.test(rawLabel)) {
+    tone = "special";
+  } else if (badges.some(b => b.cls === "badge-positive") && !badges.some(b => b.cls === "badge-warning")) {
+    tone = "positive";
+  } else if (badges.some(b => b.cls === "badge-warning") || /保留|再交渉/.test(rawLabel)) {
+    tone = "warning";
+  }
+
+  const hasAnySpec = Boolean(salaryText || yearsText || totalText || roleText || diffText);
+  return {
+    title,
+    headTag,
+    salaryText,
+    yearsText,
+    totalText,
+    diffText,
+    roleText,
+    hasAnySpec,
+    badges,
+    note,
+    tone,
+    isExitChoice,
+    isDisabled,
+    rawLabel
+  };
+}
+
 function triggerEvent(evData) {
   evData = typeof formatEventForRole === "function" ? formatEventForRole(evData) : evData;
+  evData = evData && typeof evData === "object" ? evData : { title: "イベント", text: "", choices: [] };
   return new Promise((resolve) => {
     const choices = Array.isArray(evData.choices) ? evData.choices : [];
-    const currentFunds = getFunds();
+    const currentFundsRaw = typeof getFunds === "function" ? getFunds() : 0;
+    const currentFunds = typeof currentFundsRaw === "number" && Number.isFinite(currentFundsRaw) ? currentFundsRaw : 0;
 
     // サクサク進行モード：選択肢が1つだけの単発確認モーダル（ドラフト指名・支配下昇格・開幕メジャー・順位縛り・アマ年度成績を除く）を自動通過
     if (isFastForwardMode && choices.length === 1 && !evData.forceShow) {
-      const c0 = choices[0];
-      const c0Cost = typeof c0.cost === "number" ? c0.cost : 0;
+      const c0 = choices[0] && typeof choices[0] === "object" ? choices[0] : { label: String(choices[0] ?? "OK"), value: true };
+      const c0Cost = typeof c0.cost === "number" && Number.isFinite(c0.cost) ? c0.cost : 0;
       const isProtectedMilestone = /ドラフト会議.*指名|競合ドラフト1位|支配下.*昇格|支配下選手登録|スプリングトレーニング.*開幕|開幕メジャー|順位縛り発動|大学\d+年.*成績|社会人\d+年目.*成績|独立L.*\d+年目|独立リーグ.*\d+年目|年俸調停.*結果|チャレンジ達成|キューバ|NPB2軍参入/.test(evData.title || "");
-      if (c0Cost <= currentFunds && !isProtectedMilestone) {
+      if (c0Cost <= currentFunds && !c0.disabled && !isProtectedMilestone) {
         pushGameToast(evData.title || "📋 イベント通過", evData.text || evData.html || "");
         setTimeout(() => {
           const result = c0.action ? c0.action() : c0.value;
@@ -107,53 +597,141 @@ function triggerEvent(evData) {
       }
     }
 
+    const phaseInfo = detectEventPhaseInfo(evData);
     const modalContent = document.querySelector("#eventModal .modal-content");
     if (modalContent) {
       modalContent.classList.toggle("modal-wide", Boolean(evData.wide));
+      modalContent.classList.remove("event-tone-neutral", "event-tone-positive", "event-tone-warning", "event-tone-special");
+      modalContent.classList.add(`event-tone-${phaseInfo.tone}`);
     }
 
-    const hasPaidChoice = choices.some(c => typeof c.cost === "number" && c.cost > 0);
-    document.getElementById("eventTitle").innerText = evData.title;
-    const textEl = document.getElementById("eventText");
-    if (evData.html) {
-      textEl.style.whiteSpace = "normal";
-      textEl.innerHTML = evData.html;
-    } else {
-      textEl.style.whiteSpace = "pre-line";
-      textEl.innerText = hasPaidChoice
-        ? `${evData.text}\n\n💰 現在の所持金: ${formatMoney(currentFunds)}円`
-        : evData.text;
+    const phaseRow = document.getElementById("eventPhaseRow");
+    const phaseLbl = document.getElementById("eventPhaseLabel");
+    if (phaseRow && phaseLbl) {
+      phaseLbl.textContent = `${phaseInfo.icon} ${phaseInfo.label}`;
+      phaseRow.style.display = "flex";
     }
-    const choicesContainer = document.getElementById("eventChoices");
-    choicesContainer.innerHTML = "";
-    
-    evData.choices.forEach(choice => {
-      const btn = document.createElement("button");
-      btn.className = "modal-choice-btn";
-      const cost = typeof choice.cost === "number" ? choice.cost : 0;
-      const isInsufficient = cost > 0 && currentFunds < cost;
 
-      if (isInsufficient) {
-        btn.disabled = true;
-        btn.innerText = `${choice.label} 【資金不足】`;
+    const hasPaidChoice = choices.some(c => c && typeof c.cost === "number" && Number.isFinite(c.cost) && c.cost > 0);
+    const titleEl = document.getElementById("eventTitle");
+    if (titleEl) {
+      titleEl.innerText = evData.title !== undefined && evData.title !== null ? String(evData.title) : "";
+    }
+
+    const summaryEl = document.getElementById("eventSpecSummary");
+    const summaryItems = buildEventSummarySpecItems(evData, phaseInfo, currentFunds, hasPaidChoice);
+    if (summaryEl) {
+      if (summaryItems.length > 0) {
+        const itemsHtml = summaryItems.map(it => {
+          const toneCls = it.tone === "positive" ? "is-positive" : (it.tone === "warning" ? "is-warning" : (it.tone === "special" ? "is-special" : ""));
+          return `<div class="event-spec-kv"><span class="event-spec-k">${escapeEventModalHtml(it.label)}</span><span class="event-spec-v ${toneCls}">${escapeEventModalHtml(it.value)}</span></div>`;
+        }).join("");
+        summaryEl.innerHTML = `<div class="event-spec-summary-head"><span>📋 状況・条件サマリー</span></div><div class="event-spec-summary-grid">${itemsHtml}</div>`;
+        summaryEl.style.display = "block";
       } else {
-        const lines = String(choice.label || "").split("\n");
-        if (lines.length >= 2) {
-          btn.classList.add("choice-btn-2line");
-          const subText = lines.slice(1).join(" / ");
-          btn.innerHTML = `<span class="choice-main-line">${lines[0]}</span><span class="choice-sub-line">${subText}</span>`;
-        } else {
-          btn.innerText = choice.label;
-        }
-        btn.onclick = () => {
-          document.getElementById("eventModal").style.display = "none";
-          const result = choice.action ? choice.action() : choice.value;
-          resolve(result);
-        };
+        summaryEl.innerHTML = "";
+        summaryEl.style.display = "none";
       }
-      choicesContainer.appendChild(btn);
-    });
-    
+    }
+
+    const textEl = document.getElementById("eventText");
+    if (textEl) {
+      if (evData.html) {
+        textEl.style.whiteSpace = "normal";
+        textEl.innerHTML = evData.html;
+      } else {
+        textEl.style.whiteSpace = "pre-line";
+        const bodyTxt = evData.text !== undefined && evData.text !== null ? String(evData.text) : "";
+        textEl.innerText = (hasPaidChoice && summaryItems.length === 0)
+          ? `${bodyTxt}\n\n💰 現在の所持金: ${safeFormatEventMoney(currentFunds)}`.trim()
+          : bodyTxt;
+      }
+    }
+
+    const choicesContainer = document.getElementById("eventChoices");
+    if (choicesContainer) {
+      choicesContainer.innerHTML = "";
+      const parsedChoices = choices.map(ch => parseChoiceCardData(ch, evData, phaseInfo, currentFunds));
+      const offerCardsCount = parsedChoices.filter(p => p.hasAnySpec).length;
+      const isComparisonModal = offerCardsCount >= 2;
+      const useDiffCol = isComparisonModal && parsedChoices.some(p => Boolean(p.diffText));
+
+      parsedChoices.forEach((parsed, idx) => {
+        const rawChoice = choices[idx] && typeof choices[idx] === "object"
+          ? choices[idx]
+          : { label: parsed.rawLabel, value: choices[idx] };
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `modal-choice-btn choice-tone-${parsed.tone}`;
+        if (parsed.rawLabel) {
+          btn.title = parsed.rawLabel;
+        }
+
+        const headTagHtml = parsed.headTag
+          ? `<span class="choice-head-tag ${parsed.isExitChoice ? "is-exit" : (parsed.tone === "special" ? "is-special" : "")}">${escapeEventModalHtml(parsed.headTag)}</span>`
+          : "";
+        const headHtml = `<div class="choice-row-head"><span class="choice-title">${escapeEventModalHtml(parsed.title)}</span>${headTagHtml}</div>`;
+
+        let specGridHtml = "";
+        const showSpecGrid = parsed.hasAnySpec && (isComparisonModal || [parsed.salaryText, parsed.yearsText, parsed.totalText, parsed.roleText, parsed.diffText].filter(Boolean).length >= 2);
+        if (showSpecGrid) {
+          const cells = [];
+          if (isComparisonModal || parsed.salaryText) {
+            cells.push({ lbl: "提示年俸", val: parsed.salaryText || "—" });
+          }
+          if (isComparisonModal || parsed.yearsText) {
+            cells.push({ lbl: "契約年数", val: parsed.yearsText || "—" });
+          }
+          if (useDiffCol || parsed.diffText) {
+            const dCls = /^▲|^\+/.test(parsed.diffText) ? "is-up" : (/^▼|^-/.test(parsed.diffText) ? "is-down" : "");
+            cells.push({ lbl: "年俸増減", val: parsed.diffText || "—", cls: dCls });
+          } else if (isComparisonModal || parsed.totalText) {
+            cells.push({ lbl: "契約総額", val: parsed.totalText || "—" });
+          }
+          if (isComparisonModal || parsed.roleText) {
+            cells.push({ lbl: "期待役割", val: parsed.roleText || "—" });
+          }
+          const colsCls = cells.length === 2 ? "cols-2" : (cells.length === 3 ? "cols-3" : "");
+          const cellsHtml = cells.map(cell => {
+            const valCls = cell.val === "—" ? "is-muted" : (cell.cls || "");
+            return `<div class="choice-spec-item"><span class="choice-spec-lbl">${escapeEventModalHtml(cell.lbl)}</span><span class="choice-spec-val ${valCls}">${escapeEventModalHtml(cell.val)}</span></div>`;
+          }).join("");
+          specGridHtml = `<div class="choice-spec-grid ${colsCls}">${cellsHtml}</div>`;
+        } else if (parsed.hasAnySpec) {
+          // 単一項目のみの場合はバッジ群へ統合
+          if (parsed.salaryText) parsed.badges.unshift({ text: `年俸 ${parsed.salaryText}`, cls: "badge-special" });
+          if (parsed.yearsText) parsed.badges.unshift({ text: parsed.yearsText, cls: "badge-neutral" });
+          if (parsed.diffText) parsed.badges.unshift({ text: parsed.diffText, cls: /^▲|^\+/.test(parsed.diffText) ? "badge-positive" : (/^▼|^-/.test(parsed.diffText) ? "badge-warning" : "badge-neutral") });
+          if (parsed.roleText) parsed.badges.unshift({ text: parsed.roleText, cls: "badge-neutral" });
+        }
+
+        const badgeRowHtml = parsed.badges.length > 0
+          ? `<div class="choice-badge-row">${parsed.badges.map(b => `<span class="choice-badge ${b.cls}">${escapeEventModalHtml(b.text)}</span>`).join("")}</div>`
+          : "";
+
+        const metaHtml = (specGridHtml || badgeRowHtml)
+          ? `<div class="choice-row-meta">${specGridHtml}${badgeRowHtml}</div>`
+          : "";
+
+        const noteHtml = parsed.note
+          ? `<div class="choice-row-note">${escapeEventModalHtml(parsed.note)}</div>`
+          : "";
+
+        btn.innerHTML = `${headHtml}${metaHtml}${noteHtml}`;
+
+        if (parsed.isDisabled) {
+          btn.disabled = true;
+        } else {
+          btn.onclick = () => {
+            document.getElementById("eventModal").style.display = "none";
+            const result = typeof rawChoice.action === "function" ? rawChoice.action() : rawChoice.value;
+            resolve(result);
+          };
+        }
+        choicesContainer.appendChild(btn);
+      });
+    }
+
     if (document.activeElement && typeof document.activeElement.blur === "function") {
       document.activeElement.blur();
     }
@@ -374,7 +952,7 @@ function getWeaknessCardEntries(isPitcher) {
 function renderCreateWeaknessCards(isPitcher) {
   const wSelect = document.getElementById("inputWeakness");
   const container = document.getElementById("weaknessQuickCards");
-  if (!wSelect || !container) return;
+  if (!wSelect) return;
   const entries = getWeaknessCardEntries(isPitcher);
   const prevVal = wSelect.value || "none";
   wSelect.innerHTML = entries.map(e => `<option value="${e.value}">${e.title}（${e.desc}）</option>`).join("");
@@ -383,6 +961,7 @@ function renderCreateWeaknessCards(isPitcher) {
   } else {
     wSelect.value = "none";
   }
+  if (!container) return;
   const curVal = wSelect.value;
   container.innerHTML = entries.map(e => `
     <button type="button" class="type-select-card ${e.value === curVal ? "selected" : ""}" onclick="selectCreateWeakness('${e.value}')">
@@ -506,7 +1085,7 @@ function ensureCreateScreenExtensions() {
   if (startBtn && !document.getElementById("challengeAgentSetupBox")) {
     const box = document.createElement("div");
     box.id = "challengeAgentSetupBox";
-    box.style.cssText = "margin: 12px 0; padding: 12px 14px; border-radius: 10px; border: 1px solid #cbd5e1; background: #f8fafc; text-align: left;";
+    box.style.cssText = "margin: 10px 0; padding: 10px 12px; border-radius: 8px; border: 1px solid #dbe4f0; background: #f8fafc; text-align: left;";
     const challengeList = typeof getActiveChallengesCatalog === "function"
       ? getActiveChallengesCatalog()
       : (typeof CHALLENGES_CATALOG !== "undefined" ? CHALLENGES_CATALOG : []);
@@ -516,19 +1095,19 @@ function ensureCreateScreenExtensions() {
     box.innerHTML = `
       <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: start;">
         <div>
-          <label for="inputAgentPolicy" style="display:block; font-size:12px; font-weight:700; color:#1e293b; margin-bottom:4px;">🤝 代理人方針（生涯年俸・契約交渉）</label>
-          <select id="inputAgentPolicy" style="width:100%; padding:7px 9px; border-radius:6px; border:1px solid #cbd5e1; font-size:13px; background:#fff;">
+          <label for="inputAgentPolicy" style="display:block; font-size:12.5px; font-weight:700; color:#1e293b; margin-bottom:4px;">🤝 代理人方針（生涯年俸・契約交渉）</label>
+          <select id="inputAgentPolicy" style="width:100%; padding:8px 10px; min-height:40px; border-radius:8px; border:1px solid #cbd5e1; font-size:13px; background:#fff;">
             <option value="BALANCED">⚖️ BALANCED（標準・堅実交渉）</option>
             <option value="MONEY">💰 MONEY型代理人（高額年俸・FA査定+12%）</option>
             <option value="LOYAL">🛡️ LOYAL型（球団愛・長期信頼重視）</option>
           </select>
         </div>
         <div>
-          <label style="display:flex; align-items:center; gap:6px; font-size:12px; font-weight:700; color:#1e293b; margin-bottom:4px; cursor:pointer;">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; font-weight:700; color:#1e293b; margin-bottom:4px; cursor:pointer;">
             <input type="checkbox" id="inputChallengeMode">
             <span>🏆 チャレンジモード（全${challengeList.length}種のお題に挑戦）</span>
           </label>
-          <select id="inputChallengeTarget" disabled style="width:100%; padding:7px 9px; border-radius:6px; border:1px solid #cbd5e1; font-size:13px; background:#fff; opacity:0.6;">
+          <select id="inputChallengeTarget" disabled style="width:100%; padding:8px 10px; min-height:40px; border-radius:8px; border:1px solid #cbd5e1; font-size:13px; background:#fff; opacity:0.6;">
             ${chalOptionsHtml}
           </select>
           <div id="challengeTargetDesc" style="margin-top:4px; font-size:11.5px; color:#475569;">通常モード（全${challengeList.length}種の達成実績も自動記録されます）</div>
@@ -1707,11 +2286,13 @@ function renderTitles(titlesArr) {
 }
 
 function updateOVR() {
+  if (typeof player === "undefined" || !player || !player.stats) return;
+  const badge = document.getElementById("ovrBadge");
+  if (!badge) return;
   const s = player.stats;
   const keys = getStatKeys(player.isPitcher);
-  const avgStat = Math.floor(keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length);
+  const avgStat = keys.length > 0 ? Math.floor(keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length) : 0;
   const rInfo = getRankInfo(avgStat);
-  const badge = document.getElementById("ovrBadge");
   badge.innerText = `OVR ${avgStat} [${rInfo.rank}]`;
   badge.style.backgroundColor = rInfo.color;
   badge.style.color = rInfo.textColor || "#ffffff";
@@ -1832,6 +2413,31 @@ function openTransferRulesModal() {
   });
 }
 
+function openGameGuideModal() {
+  const guideItems = [
+    { k: "OVR（総合評価）", v: "主要基礎能力（6項目）の平均値とランク（S〜G）。試合出場や起用序列、年俸査定の基礎になります。" },
+    { k: "WAR（勝利貢献度）", v: "打撃・走塁・守備（投手は投球内容）から、控え水準の選手と比べて何勝分チームに貢献したかを示す指標です。" },
+    { k: "Peak7", v: "キャリアの中で最も活躍した7シーズンのWAR合計値。通算WARとの平均（JAWS）と合わせて殿堂入り・永久欠番評価に使われます。" },
+    { k: "球界格", v: "現在の能力・単年成績・通算実績・年俸から決まる球界内の格付けです。序列やFA・移籍評価に影響します。" },
+    { k: "FA・サービスタイム・オプション", v: "NPB等は1軍登録日数・年数で国内/海外FA権を取得。MLBは1軍登録日数（ST・6年でFA）と40人枠選手のマイナー降格残回数（オプション）で昇降格やDFAが決まります。" },
+    { k: "⚡ サクサク進行", v: "画面上部のボタンをONにすると、確認だけの単発通知を自動スキップしてテンポよく進行します（選択イベントや重要な節目では停止します）。" }
+  ];
+  const listHtml = guideItems.map(item => `
+    <li style="padding:7px 2px; border-bottom:1px solid #e2e8f0; font-size:13px; line-height:1.55;">
+      <b style="color:#1e3a8a;">${item.k}：</b>${item.v}
+    </li>
+  `).join("");
+  return triggerEvent({
+    title: "📖 用語・システムガイド",
+    phaseLabel: "ゲームガイド",
+    phaseIcon: "📖",
+    tone: "neutral",
+    html: `<div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:6px 14px; text-align:left;"><ul style="margin:0; padding-left:18px;">${listHtml}</ul></div>`,
+    forceShow: true,
+    choices: [{ label: "閉じる", value: true }]
+  });
+}
+
 function getNextActionTickerInfo() {
   if (!player || player.isRetired) return null;
   const c1 = player.current1 || {};
@@ -1946,28 +2552,41 @@ function updateNextActionTicker() {
 }
 
 function updateUI() {
+  if (typeof player === "undefined" || !player) return;
   if (typeof ensureIkuseiState === "function") ensureIkuseiState(player);
+  syncProHeaderDetailsState();
   const yearLabelDisp = (player.leagueMode === "JP_INDIE" && (player.proYear || 0) === 0)
     ? `日本独立L ${player.indieYearsInRow || 1}年目`
     : ((player.leagueMode === "NPB_FARM_EXP" && (player.proYear || 0) === 0)
       ? `NPB2軍参入 ${player.farmExpYearsInRow || 1}年目`
       : `プロ${player.proYear}年目`);
-  document.getElementById("playerName").innerText = `${player.name} (${yearLabelDisp} / ${player.age}歳)`;
+  const playerNameEl = document.getElementById("playerName");
+  if (playerNameEl) {
+    playerNameEl.innerText = `${player.name || ""} (${yearLabelDisp} / ${player.age || 0}歳)`;
+  }
   const posBadgeEl = document.getElementById("playerPosBadge");
-  const posDispText = typeof formatPlayerPosWithSub === "function" ? formatPlayerPosWithSub(player) : player.posName;
-  posBadgeEl.innerText = player.isIkusei ? `🌱育成 / ${posDispText}` : posDispText;
-  posBadgeEl.style.backgroundColor = player.isIkusei ? "#047857" : "";
+  const posDispText = typeof formatPlayerPosWithSub === "function" ? formatPlayerPosWithSub(player) : (player.posName || "-");
+  if (posBadgeEl) {
+    posBadgeEl.innerText = player.isIkusei ? `🌱育成 / ${posDispText}` : posDispText;
+    posBadgeEl.style.backgroundColor = player.isIkusei ? "#047857" : "";
+  }
   const showDraftLbl = player.leagueMode === "NPB" && player.draftRank;
   const draftLabel = (player.draftRank === "IKUSEI" && player.leagueMode === "NPB")
     ? `育成ドラフト / 背番号${player.uniformNumber} / `
     : (showDraftLbl ? `ドラフト${player.draftRank}位 / 背番号${player.uniformNumber} / ` : `背番号${player.uniformNumber} / `);
   const pitchLabel = player.isPitcher ? ` / 決め球: ${getSignaturePitch(player)}` : "";
   const handFormLabel = formatPlayerThrowsBats(player);
-  document.getElementById("playerTypeLabel").innerText = `${draftLabel}${handFormLabel} / タイプ: ${player.type}${pitchLabel}`;
-  const seasonGames = getSeasonGames();
+  const typeLabelEl = document.getElementById("playerTypeLabel");
+  if (typeLabelEl) {
+    typeLabelEl.innerText = `${draftLabel}${handFormLabel} / タイプ: ${player.type || "-"}${pitchLabel}`;
+  }
+  const seasonGames = typeof getSeasonGames === "function" ? getSeasonGames() : 143;
   const playedG = (player.current1 && player.current1.teamG) || 0;
   const pct = seasonGames > 0 ? Math.min(100, Math.round((playedG / seasonGames) * 100)) : 0;
-  document.getElementById("seasonProgress").innerText = `チーム試合消化: ${playedG} / ${seasonGames}試合`;
+  const seasonProgEl = document.getElementById("seasonProgress");
+  if (seasonProgEl) {
+    seasonProgEl.innerText = `チーム試合消化: ${playedG} / ${seasonGames}試合`;
+  }
   const progPctEl = document.getElementById("seasonProgressPct");
   if (progPctEl) progPctEl.innerText = `${pct}%`;
   const progFill = document.getElementById("seasonProgressFill");
@@ -2045,10 +2664,12 @@ function updateUI() {
     quickBar.innerHTML = `<div class="qs-season">${seasonHtml}</div><div class="qs-career">${careerHtml}</div>`;
   }
   
-  const tInfo = getTeamInfo(player.teamKey);
+  const tInfo = (typeof getTeamInfo === "function" ? getTeamInfo(player.teamKey) : null) || { name: "-", bg: "#334155" };
   const tBadge = document.getElementById("playerTeamBadge");
-  tBadge.innerText = tInfo.name;
-  tBadge.style.backgroundColor = tInfo.bg;
+  if (tBadge) {
+    tBadge.innerText = tInfo.name;
+    tBadge.style.backgroundColor = tInfo.bg;
+  }
   const tIdentityBadge = document.getElementById("playerTeamIdentityBadge");
   if (tIdentityBadge) {
     if (player.leagueMode === "NPB" && typeof getTeamIdentityProfile === "function") {
@@ -2075,8 +2696,8 @@ function updateUI() {
     accentBar.style.background = `linear-gradient(90deg, ${tInfo.bg} 0%, #2563eb 100%)`;
   }
 
-  const mTrust = Math.round(player.managerTrust);
-  const fSupp = Math.round(player.fanSupport);
+  const mTrust = Math.round(player.managerTrust ?? 50);
+  const fSupp = Math.round(player.fanSupport ?? 50);
   const rankBadgeEl = document.getElementById("playerRankBadge");
   if (rankBadgeEl && typeof getPlayerRankInfo === "function") {
     const rInfo = getPlayerRankInfo(player);
@@ -2113,10 +2734,12 @@ function updateUI() {
   const mStyleBadge = document.getElementById("managerStyleBadge");
   const fBadge = document.getElementById("fanSupportBadge");
   
-  mBadge.innerText = `🤝 信頼 ${mTrust}`;
-  mBadge.style.backgroundColor = "#ffffff";
-  mBadge.style.color = mTrust >= 75 ? "#15803d" : (mTrust <= 30 ? "#b91c1c" : "#334155");
-  mBadge.style.borderColor = mTrust >= 75 ? "#86efac" : (mTrust <= 30 ? "#fca5a5" : "#cbd5e1");
+  if (mBadge) {
+    mBadge.innerText = `🤝 信頼 ${mTrust}`;
+    mBadge.style.backgroundColor = "#ffffff";
+    mBadge.style.color = mTrust >= 75 ? "#15803d" : (mTrust <= 30 ? "#b91c1c" : "#334155");
+    mBadge.style.borderColor = mTrust >= 75 ? "#86efac" : (mTrust <= 30 ? "#fca5a5" : "#cbd5e1");
+  }
 
   if (mStyleBadge) {
     const sKey = player.managerStyle || "BALANCED";
@@ -2131,140 +2754,146 @@ function updateUI() {
     mStyleBadge.style.borderColor = sInfo.borderColor || "#cbd5e1";
   }
   
-  fBadge.innerText = `📣 支持 ${fSupp}`;
-  fBadge.style.backgroundColor = "#ffffff";
-  fBadge.style.color = fSupp >= 75 ? "#15803d" : (fSupp <= 30 ? "#b91c1c" : "#334155");
-  fBadge.style.borderColor = fSupp >= 75 ? "#86efac" : (fSupp <= 30 ? "#fca5a5" : "#cbd5e1");
+  if (fBadge) {
+    fBadge.innerText = `📣 支持 ${fSupp}`;
+    fBadge.style.backgroundColor = "#ffffff";
+    fBadge.style.color = fSupp >= 75 ? "#15803d" : (fSupp <= 30 ? "#b91c1c" : "#334155");
+    fBadge.style.borderColor = fSupp >= 75 ? "#86efac" : (fSupp <= 30 ? "#fca5a5" : "#cbd5e1");
+  }
 
   const faBadge = document.getElementById("faBadge");
   const faMiniBar = document.getElementById("faMiniBar");
   const faMiniFill = document.getElementById("faMiniFill");
   let faPct = null;
-  faBadge.style.background = "transparent";
+  if (faBadge) {
+    faBadge.style.background = "transparent";
+  }
   const multiYearSuffix = (player.isMultiYearContract && (player.contractYearsLeft || 0) >= 2)
     ? ` [複数年 残${player.contractYearsLeft}年]`
     : "";
-  if (player.leagueMode === "MLB") {
-    const srvY = typeof getMlbServiceYears === "function" ? getMlbServiceYears(player) : 0;
-    const srvD = (typeof player.mlbServiceDays === "number" ? player.mlbServiceDays : 0) % 172;
-    const totalSrvDays = typeof player.mlbServiceDays === "number" ? player.mlbServiceDays : srvY * 172;
-    faPct = Math.min(100, Math.round((totalSrvDays / (6 * 172)) * 100));
-    const isMajorActive = player.mlbRosterStatus === "MAJOR" || player.mlbRosterStatus === "MAJORS";
-    const in40Short = player.mlbIlStatus !== "60_DAY" && (isMajorActive || (player.mlbHasReached40Man && player.mlbContractType !== "MINOR_INVITE"));
-    const roster40StatusTxt = in40Short
-      ? (isMajorActive ? "40人枠登録済（メジャー26人枠）" : `40人枠登録済（マイナー待機/${typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : "3A"}）`)
-      : `非40人枠（マイナー契約/${typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : "3A"}）`;
-    let mlbFaNote = `ST ${srvY}年${srvD}日`;
-    if (player.mlbRosterStatus === "MINORS" && srvY < 3) {
-      const remMfa = Math.max(0, 7 - (player.mlbYearsCount || 1));
-      mlbFaNote += remMfa === 0 ? " / マイナーFA可" : ` / マイナーFA残${remMfa}年`;
-    } else if (srvY < 6) {
-      mlbFaNote += ` / FAまで残${Math.max(1, 6 - srvY)}年`;
-    } else {
-      mlbFaNote += " / FA権有";
-    }
-    const optLeftDisp = typeof getMlbOptionsLeft === "function"
-      ? getMlbOptionsLeft(player)
-      : (typeof player.mlbOptionsRemaining === "number" ? player.mlbOptionsRemaining : 3);
-    const optUsedBool = Boolean(player._mlbOptionUsedThisSeason || player.mlbOptionUsedThisYear);
-    const optDemCount = player._mlbOptionDemotionsThisSeason || 0;
-    const optTag = in40Short ? ` / 残OP ${optLeftDisp}回（${optUsedBool ? "今季使用済" : "今季未使用"}・今季降格 ${optDemCount}/5回）` : "";
-    const consentTag = (typeof hasMlbMinorDemotionConsentRight === "function" ? hasMlbMinorDemotionConsentRight(player) : totalSrvDays >= 860)
-      ? " / 🛡️ マイナー降格拒否権あり"
-      : "";
-    faBadge.innerText = `🇺🇸 MLB [${roster40StatusTxt}] ｜ ${mlbFaNote}${optTag}${consentTag}${multiYearSuffix}`;
-    faBadge.title = `${roster40StatusTxt} | 残オプション: ${optLeftDisp}回（${optUsedBool ? "今季使用済" : "未使用"}・今季降格 ${optDemCount}/5回）${consentTag}`;
-    faBadge.style.color = "#1e3a8a";
-  } else if (player.leagueMode === "KBO") {
-    const isForeignKbo = typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, "KBO") : true;
-    if (player.isIkusei) {
-      faBadge.innerText = `🇰🇷 育成枠 ｜ 支配下昇格でFA年数加算${multiYearSuffix}`;
-    } else if (isForeignKbo) {
-      const kboSlotLbl = player.kboSlotType === "FOREIGN" ? "外国人枠" : "アジア枠";
-      const kboCapTxt = typeof getKboSalaryCap === "function" ? `(上限${formatMoney(getKboSalaryCap(player))})` : "";
-      faBadge.innerText = `🇰🇷 ${kboSlotLbl}${kboCapTxt} ｜ オフ自由契約でNPB/他L移籍可${multiYearSuffix}`;
-    } else {
-      const hcK = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "KR";
-      const milSt = player.militaryStatus || "PENDING";
-      const milTag = hcK === "KR"
-        ? (milSt === "EXEMPT"
-          ? " ｜ 🏅 兵役特例（免除）"
-          : (milSt === "COMPLETED" || milSt === "SERVED"
-            ? " ｜ ✅ 兵役満了"
-            : (milSt === "SANGMU"
-              ? ` ｜ 🎖️ 尚武服務中（除隊まで残${player.krMilitaryYearsLeft || 1}年）`
-              : (milSt === "ACTIVE_DUTY" ? " ｜ 🪖 現役兵服務中" : " ｜ 🪖 兵役未了（27歳までに入隊義務）"))))
+  if (faBadge) {
+    if (player.leagueMode === "MLB") {
+      const srvY = typeof getMlbServiceYears === "function" ? getMlbServiceYears(player) : 0;
+      const srvD = (typeof player.mlbServiceDays === "number" ? player.mlbServiceDays : 0) % 172;
+      const totalSrvDays = typeof player.mlbServiceDays === "number" ? player.mlbServiceDays : srvY * 172;
+      faPct = Math.min(100, Math.round((totalSrvDays / (6 * 172)) * 100));
+      const isMajorActive = player.mlbRosterStatus === "MAJOR" || player.mlbRosterStatus === "MAJORS";
+      const in40Short = player.mlbIlStatus !== "60_DAY" && (isMajorActive || (player.mlbHasReached40Man && player.mlbContractType !== "MINOR_INVITE"));
+      const roster40StatusTxt = in40Short
+        ? (isMajorActive ? "40人枠登録済（メジャー26人枠）" : `40人枠登録済（マイナー待機/${typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : "3A"}）`)
+        : `非40人枠（マイナー契約/${typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : "3A"}）`;
+      let mlbFaNote = `ST ${srvY}年${srvD}日`;
+      if (player.mlbRosterStatus === "MINORS" && srvY < 3) {
+        const remMfa = Math.max(0, 7 - (player.mlbYearsCount || 1));
+        mlbFaNote += remMfa === 0 ? " / マイナーFA可" : ` / マイナーFA残${remMfa}年`;
+      } else if (srvY < 6) {
+        mlbFaNote += ` / FAまで残${Math.max(1, 6 - srvY)}年`;
+      } else {
+        mlbFaNote += " / FA権有";
+      }
+      const optLeftDisp = typeof getMlbOptionsLeft === "function"
+        ? getMlbOptionsLeft(player)
+        : (typeof player.mlbOptionsRemaining === "number" ? player.mlbOptionsRemaining : 3);
+      const optUsedBool = Boolean(player._mlbOptionUsedThisSeason || player.mlbOptionUsedThisYear);
+      const optDemCount = player._mlbOptionDemotionsThisSeason || 0;
+      const optTag = in40Short ? ` / 残OP ${optLeftDisp}回（${optUsedBool ? "今季使用済" : "今季未使用"}・今季降格 ${optDemCount}/5回）` : "";
+      const consentTag = (typeof hasMlbMinorDemotionConsentRight === "function" ? hasMlbMinorDemotionConsentRight(player) : totalSrvDays >= 860)
+        ? " / 🛡️ マイナー降格拒否権あり"
         : "";
-      const kboYrs = player.kboYearsCount || 1;
-      const is4YrColK = typeof isFourYearCollegeGradPlayer === "function"
-        ? isFourYearCollegeGradPlayer(player, typeof amateur !== "undefined" ? amateur : null)
-        : Boolean(player.isFourYearCollegeGrad);
-      const kboFaReq = is4YrColK ? 7 : 8;
-      faPct = Math.min(100, Math.round((kboYrs / kboFaReq) * 100));
-      const kboFaTxt = kboYrs >= kboFaReq ? "国内FA取得" : `国内FA: 残${Math.max(1, kboFaReq - kboYrs)}年`;
-      const kboPostTxt = kboYrs >= 7 ? "ポスティング可" : `ポスティング: 残${Math.max(1, 7 - kboYrs)}年`;
-      faBadge.innerText = `🇰🇷 ローカル枠 ｜ ${kboFaTxt} / ${kboPostTxt}${milTag}${multiYearSuffix}`;
-    }
-    faBadge.style.color = "#0f766e";
-  } else if (player.leagueMode === "CPBL") {
-    const isForeignCpbl = typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, "CPBL") : true;
-    if (player.isIkusei && isForeignCpbl) {
-      faBadge.innerText = `🇹🇼 育成洋將 ｜ 831大限まで2軍調整${multiYearSuffix}`;
-    } else if (player.isIkusei) {
-      faBadge.innerText = `🇹🇼 自主培訓 ｜ 支配下昇格で年数加算${multiYearSuffix}`;
-    } else if (isForeignCpbl) {
-      const remLoree = Math.max(1, 9 - (player.cpblImportYears || 0));
-      faPct = Math.min(100, Math.round(((player.cpblImportYears || 0) / 9) * 100));
-      faBadge.innerText = `🇹🇼 外国人枠(831大限対象) ｜ オフ自由契約で移籍可（羅力條款まで残${remLoree}年）${multiYearSuffix}`;
-    } else if (player.hasCpblDomesticForeignExempt) {
+      faBadge.innerText = `🇺🇸 MLB [${roster40StatusTxt}] ｜ ${mlbFaNote}${optTag}${consentTag}${multiYearSuffix}`;
+      faBadge.title = `${roster40StatusTxt} | 残オプション: ${optLeftDisp}回（${optUsedBool ? "今季使用済" : "未使用"}・今季降格 ${optDemCount}/5回）${consentTag}`;
+      faBadge.style.color = "#1e3a8a";
+    } else if (player.leagueMode === "KBO") {
+      const isForeignKbo = typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, "KBO") : true;
+      if (player.isIkusei) {
+        faBadge.innerText = `🇰🇷 育成枠 ｜ 支配下昇格でFA年数加算${multiYearSuffix}`;
+      } else if (isForeignKbo) {
+        const kboSlotLbl = player.kboSlotType === "FOREIGN" ? "外国人枠" : "アジア枠";
+        const kboCapTxt = typeof getKboSalaryCap === "function" ? `(上限${formatMoney(getKboSalaryCap(player))})` : "";
+        faBadge.innerText = `🇰🇷 ${kboSlotLbl}${kboCapTxt} ｜ オフ自由契約でNPB/他L移籍可${multiYearSuffix}`;
+      } else {
+        const hcK = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "KR";
+        const milSt = player.militaryStatus || "PENDING";
+        const milTag = hcK === "KR"
+          ? (milSt === "EXEMPT"
+            ? " ｜ 🏅 兵役特例（免除）"
+            : (milSt === "COMPLETED" || milSt === "SERVED"
+              ? " ｜ ✅ 兵役満了"
+              : (milSt === "SANGMU"
+                ? ` ｜ 🎖️ 尚武服務中（除隊まで残${player.krMilitaryYearsLeft || 1}年）`
+                : (milSt === "ACTIVE_DUTY" ? " ｜ 🪖 現役兵服務中" : " ｜ 🪖 兵役未了（27歳までに入隊義務）"))))
+          : "";
+        const kboYrs = player.kboYearsCount || 1;
+        const is4YrColK = typeof isFourYearCollegeGradPlayer === "function"
+          ? isFourYearCollegeGradPlayer(player, typeof amateur !== "undefined" ? amateur : null)
+          : Boolean(player.isFourYearCollegeGrad);
+        const kboFaReq = is4YrColK ? 7 : 8;
+        faPct = Math.min(100, Math.round((kboYrs / kboFaReq) * 100));
+        const kboFaTxt = kboYrs >= kboFaReq ? "国内FA取得" : `国内FA: 残${Math.max(1, kboFaReq - kboYrs)}年`;
+        const kboPostTxt = kboYrs >= 7 ? "ポスティング可" : `ポスティング: 残${Math.max(1, 7 - kboYrs)}年`;
+        faBadge.innerText = `🇰🇷 ローカル枠 ｜ ${kboFaTxt} / ${kboPostTxt}${milTag}${multiYearSuffix}`;
+      }
+      faBadge.style.color = "#0f766e";
+    } else if (player.leagueMode === "CPBL") {
+      const isForeignCpbl = typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, "CPBL") : true;
+      if (player.isIkusei && isForeignCpbl) {
+        faBadge.innerText = `🇹🇼 育成洋將 ｜ 831大限まで2軍調整${multiYearSuffix}`;
+      } else if (player.isIkusei) {
+        faBadge.innerText = `🇹🇼 自主培訓 ｜ 支配下昇格で年数加算${multiYearSuffix}`;
+      } else if (isForeignCpbl) {
+        const remLoree = Math.max(1, 9 - (player.cpblImportYears || 0));
+        faPct = Math.min(100, Math.round(((player.cpblImportYears || 0) / 9) * 100));
+        faBadge.innerText = `🇹🇼 外国人枠(831大限対象) ｜ オフ自由契約で移籍可（羅力條款まで残${remLoree}年）${multiYearSuffix}`;
+      } else if (player.hasCpblDomesticForeignExempt) {
+        faPct = 100;
+        faBadge.innerText = `🇹🇼 羅力條款(本土洋將) ｜ 外国人枠免除・国内FA対象${multiYearSuffix}`;
+      } else {
+        const cpblYrs = player.cpblServiceYears || 0;
+        const is4YrColC = typeof isFourYearCollegeGradPlayer === "function"
+          ? isFourYearCollegeGradPlayer(player, typeof amateur !== "undefined" ? amateur : null)
+          : Boolean(player.isFourYearCollegeGrad);
+        const cpblFaReq = is4YrColC ? 8 : 9;
+        faPct = Math.min(100, Math.round((cpblYrs / cpblFaReq) * 100));
+        const cpblFaTxt = cpblYrs >= cpblFaReq ? "国内FA取得" : `国内FA: 残${Math.max(1, cpblFaReq - cpblYrs)}年`;
+        const kaigaiTag = cpblYrs >= 3 ? "旅外資格済" : `旅外資格: 残${Math.max(1, 3 - cpblYrs)}年`;
+        const twMilTag = player.twMilitaryDone ? "" : " / 兵役未";
+        faBadge.innerText = `🇹🇼 ローカル枠 ｜ ${kaigaiTag} / ${cpblFaTxt}${twMilTag}${multiYearSuffix}`;
+      }
+      faBadge.style.color = "#b45309";
+    } else if (player.leagueMode === "NPB" && typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, "NPB")) {
+      const pctByYears = ((player.npbImportYears || 0) / 8) * 100;
+      const pctByDays = ((player.faTotalDays || 0) / 1160) * 100;
+      faPct = Math.min(100, Math.round(Math.max(pctByYears, pctByDays)));
+      const cuLockTag = (player.cuGovDispatch && !player.cuDefected) ? " ｜ 🇨🇺 公式派遣(MLBロック)" : "";
+      faBadge.innerText = `🌏 外国人枠(${player.isIkusei ? "育成" : "支配下"}) ｜ オフ自由契約で他球団・海外移籍可${cuLockTag}${multiYearSuffix}`;
+      faBadge.style.color = "#b45309";
+    } else if (player.leagueMode === "NPB_FARM_EXP") {
+      faBadge.innerText = `⚾ NPB2軍参入球団（130試合制）｜ オフにNPBドラフト/支配下・海外移籍挑戦`;
+      faBadge.style.color = "#c2410c";
+      faPct = null;
+    } else if (player.leagueMode === "JP_INDIE") {
+      faBadge.innerText = `🔥 日本独立リーグ（${player.isIndieTrainee ? "練習生" : "選手契約"}）｜ 秋のNPBドラフト指名を目指す`;
+      faBadge.style.color = "#b45309";
+      faPct = null;
+    } else if (player.hasDomesticFA || player.faTotalDays >= player.faRequirementDays) {
       faPct = 100;
-      faBadge.innerText = `🇹🇼 羅力條款(本土洋將) ｜ 外国人枠免除・国内FA対象${multiYearSuffix}`;
+      const faRankInfo = typeof getPlayerFARankInfo === "function" ? getPlayerFARankInfo(player) : null;
+      const rankTag = faRankInfo ? ` [${faRankInfo.faRank}]` : "";
+      faBadge.innerText = `🇯🇵 ローカル枠 ｜ ⭐ 国内FA権 取得済${rankTag}${multiYearSuffix}`;
+      if (faRankInfo && faRankInfo.compText) {
+        faBadge.title = faRankInfo.compText;
+      }
+      faBadge.style.color = "#b45309";
     } else {
-      const cpblYrs = player.cpblServiceYears || 0;
-      const is4YrColC = typeof isFourYearCollegeGradPlayer === "function"
-        ? isFourYearCollegeGradPlayer(player, typeof amateur !== "undefined" ? amateur : null)
-        : Boolean(player.isFourYearCollegeGrad);
-      const cpblFaReq = is4YrColC ? 8 : 9;
-      faPct = Math.min(100, Math.round((cpblYrs / cpblFaReq) * 100));
-      const cpblFaTxt = cpblYrs >= cpblFaReq ? "国内FA取得" : `国内FA: 残${Math.max(1, cpblFaReq - cpblYrs)}年`;
-      const kaigaiTag = cpblYrs >= 3 ? "旅外資格済" : `旅外資格: 残${Math.max(1, 3 - cpblYrs)}年`;
-      const twMilTag = player.twMilitaryDone ? "" : " / 兵役未";
-      faBadge.innerText = `🇹🇼 ローカル枠 ｜ ${kaigaiTag} / ${cpblFaTxt}${twMilTag}${multiYearSuffix}`;
+      const reqDays = Math.max(1, player.faRequirementDays || 1160);
+      faPct = Math.min(100, Math.round(((player.faTotalDays || 0) / reqDays) * 100));
+      const remainDays = (player.faRequirementDays || 1160) - (player.faTotalDays || 0);
+      const remainYears = Math.floor(remainDays / 145);
+      const remainDaysInYear = remainDays % 145;
+      const nextFaLabel = player.faRequirementDays === 580 ? "FA再取得" : "国内FA";
+      faBadge.innerText = `🇯🇵 ローカル枠 ｜ ${nextFaLabel}: 残${remainYears}年${remainDaysInYear}日${multiYearSuffix}`;
+      faBadge.style.color = "#0f766e";
     }
-    faBadge.style.color = "#b45309";
-  } else if (player.leagueMode === "NPB" && typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, "NPB")) {
-    const pctByYears = ((player.npbImportYears || 0) / 8) * 100;
-    const pctByDays = ((player.faTotalDays || 0) / 1160) * 100;
-    faPct = Math.min(100, Math.round(Math.max(pctByYears, pctByDays)));
-    const cuLockTag = (player.cuGovDispatch && !player.cuDefected) ? " ｜ 🇨🇺 公式派遣(MLBロック)" : "";
-    faBadge.innerText = `🌏 外国人枠(${player.isIkusei ? "育成" : "支配下"}) ｜ オフ自由契約で他球団・海外移籍可${cuLockTag}${multiYearSuffix}`;
-    faBadge.style.color = "#b45309";
-  } else if (player.leagueMode === "NPB_FARM_EXP") {
-    faBadge.innerText = `⚾ NPB2軍参入球団（130試合制）｜ オフにNPBドラフト/支配下・海外移籍挑戦`;
-    faBadge.style.color = "#c2410c";
-    faPct = null;
-  } else if (player.leagueMode === "JP_INDIE") {
-    faBadge.innerText = `🔥 日本独立リーグ（${player.isIndieTrainee ? "練習生" : "選手契約"}）｜ 秋のNPBドラフト指名を目指す`;
-    faBadge.style.color = "#b45309";
-    faPct = null;
-  } else if (player.hasDomesticFA || player.faTotalDays >= player.faRequirementDays) {
-    faPct = 100;
-    const faRankInfo = typeof getPlayerFARankInfo === "function" ? getPlayerFARankInfo(player) : null;
-    const rankTag = faRankInfo ? ` [${faRankInfo.faRank}]` : "";
-    faBadge.innerText = `🇯🇵 ローカル枠 ｜ ⭐ 国内FA権 取得済${rankTag}${multiYearSuffix}`;
-    if (faRankInfo && faRankInfo.compText) {
-      faBadge.title = faRankInfo.compText;
-    }
-    faBadge.style.color = "#b45309";
-  } else {
-    const reqDays = Math.max(1, player.faRequirementDays || 1160);
-    faPct = Math.min(100, Math.round(((player.faTotalDays || 0) / reqDays) * 100));
-    const remainDays = player.faRequirementDays - player.faTotalDays;
-    const remainYears = Math.floor(remainDays / 145);
-    const remainDaysInYear = remainDays % 145;
-    const nextFaLabel = player.faRequirementDays === 580 ? "FA再取得" : "国内FA";
-    faBadge.innerText = `🇯🇵 ローカル枠 ｜ ${nextFaLabel}: 残${remainYears}年${remainDaysInYear}日${multiYearSuffix}`;
-    faBadge.style.color = "#0f766e";
   }
   if (faMiniBar && faMiniFill) {
     if (faPct === null) {
@@ -2442,8 +3071,8 @@ function updateUI() {
       tab1Btn.innerText = "独立L公式戦成績";
       tab2Btn.innerText = "2軍（ファーム）成績";
     } else if (player.leagueMode === "NPB_FARM_EXP") {
-      tab1Btn.innerText = "2軍参入公式戦成績";
-      tab2Btn.innerText = "2軍（ファーム）成績";
+      tab1Btn.innerText = "1軍成績";
+      tab2Btn.innerText = "2軍参入公式戦成績";
     } else {
       tab1Btn.innerText = "1軍成績";
       tab2Btn.innerText = "2軍（ファーム）成績";
@@ -2466,11 +3095,15 @@ function updateUI() {
     splitBtn.style.display = hasHist ? "inline-block" : "none";
   }
 
-  const cond = conditionData[player.conditionIdx];
+  const cond = (typeof conditionData !== "undefined" && conditionData[player.conditionIdx])
+    ? conditionData[player.conditionIdx]
+    : { name: "普通", bg: "#e2e8f0", color: "#334155" };
   const condBadge = document.getElementById("conditionBadge");
-  condBadge.innerText = `調子: ${cond.name}`;
-  condBadge.style.backgroundColor = cond.bg;
-  condBadge.style.color = cond.color;
+  if (condBadge) {
+    condBadge.innerText = `調子: ${cond.name}`;
+    condBadge.style.backgroundColor = cond.bg;
+    condBadge.style.color = cond.color;
+  }
 
   const resBadge = document.getElementById("resilienceBadge");
   if (resBadge) {
@@ -2488,54 +3121,64 @@ function updateUI() {
   }
 
   const injBadge = document.getElementById("injuryBadge");
-  if (player.injuryGamesLeft > 0 && !player.isRetired) {
-    injBadge.style.display = "inline-block";
-    injBadge.style.background = "#dc2626";
-    injBadge.innerText = `ケガ離脱中 (残り${player.injuryGamesLeft}試合)`;
-  } else if ((player.rehabGamesLeft || 0) > 0 && !player.isRetired) {
-    injBadge.style.display = "inline-block";
-    injBadge.style.background = "#d97706";
-    const mLvlRehab = typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : (player.mlbMinorLevel || "3A");
-    const farmLbl = player.leagueMode === "MLB" ? `${mLvlRehab}リハビリ中` : "2軍リハビリ中";
-    injBadge.innerText = `🩹 ${farmLbl} (残り${player.rehabGamesLeft}試合)`;
-  } else {
-    injBadge.style.display = "none";
+  if (injBadge) {
+    if ((player.injuryGamesLeft || 0) > 0 && !player.isRetired) {
+      injBadge.style.display = "inline-block";
+      injBadge.style.background = "#dc2626";
+      injBadge.innerText = `ケガ離脱中 (残り${player.injuryGamesLeft}試合)`;
+    } else if ((player.rehabGamesLeft || 0) > 0 && !player.isRetired) {
+      injBadge.style.display = "inline-block";
+      injBadge.style.background = "#d97706";
+      const mLvlRehab = typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : (player.mlbMinorLevel || "3A");
+      const farmLbl = player.leagueMode === "MLB" ? `${mLvlRehab}リハビリ中` : "2軍リハビリ中";
+      injBadge.innerText = `🩹 ${farmLbl} (残り${player.rehabGamesLeft}試合)`;
+    } else {
+      injBadge.style.display = "none";
+    }
   }
 
+  const salaryBadgeEl = document.getElementById("salaryBadge");
   const isMlbSplitOrNri = player.leagueMode === "MLB" && (player.mlbContractType === "SPLIT_CONTRACT" || player.mlbContractType === "MINOR_INVITE" || (player.mlbContractType === "UNDER_25_RULE" && (player.mlbYearsCount || 1) <= 3));
-  if (isMlbSplitOrNri) {
-    const mLvlSal = typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : (player.mlbMinorLevel || "3A");
-    const minSal = player.mlbMinorSalary || 3500;
-    document.getElementById("salaryBadge").innerText = `見込 ${formatMoney(player.salary)}円 (${player.mlbRosterStatus === "MINORS" ? `${mLvlSal}:${formatMoney(player.mlbMinorSalary || player.salary)}` : `MLB:${formatMoney(player.mlbMajorSalary || player.salary)}`})`;
-  } else {
-    document.getElementById("salaryBadge").innerText = `${formatMoney(player.salary)}円`;
+  if (salaryBadgeEl) {
+    if (isMlbSplitOrNri) {
+      const mLvlSal = typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : (player.mlbMinorLevel || "3A");
+      salaryBadgeEl.innerText = `見込 ${formatMoney(player.salary || 0)}円 (${player.mlbRosterStatus === "MINORS" ? `${mLvlSal}:${formatMoney(player.mlbMinorSalary || player.salary || 0)}` : `MLB:${formatMoney(player.mlbMajorSalary || player.salary || 0)}`})`;
+    } else {
+      salaryBadgeEl.innerText = `${formatMoney(player.salary || 0)}円`;
+    }
   }
-  document.getElementById("fundsBadge").innerText = `${formatMoney(getFunds())}円`;
+  const fundsBadgeEl = document.getElementById("fundsBadge");
+  if (fundsBadgeEl) {
+    fundsBadgeEl.innerText = `${formatMoney(typeof getFunds === "function" ? getFunds() : 0)}円`;
+  }
   
   const cBadge = document.getElementById("contractBadge");
-  if (player.contractYearsLeft > 0) {
-    cBadge.style.display = "inline-block";
-    cBadge.innerText = (player.leagueMode === "MLB" && player.hasMlbOptOut)
-      ? (player.mlbOptOutAfterYear1
-        ? `残り${player.contractYearsLeft}年 (1年目終了後オプトアウト権有)`
-        : `残り${player.contractYearsLeft}年 (${player.mlbOptOutYear ? `${player.mlbOptOutYear}年目後` : ""}オプトアウト権有)`)
-      : `残り${player.contractYearsLeft}年`;
-  } else {
-    cBadge.style.display = "none";
+  if (cBadge) {
+    if ((player.contractYearsLeft || 0) > 0) {
+      cBadge.style.display = "inline-block";
+      cBadge.innerText = (player.leagueMode === "MLB" && player.hasMlbOptOut)
+        ? (player.mlbOptOutAfterYear1
+          ? `残り${player.contractYearsLeft}年 (1年目終了後オプトアウト権有)`
+          : `残り${player.contractYearsLeft}年 (${player.mlbOptOutYear ? `${player.mlbOptOutYear}年目後` : ""}オプトアウト権有)`)
+        : `残り${player.contractYearsLeft}年`;
+    } else {
+      cBadge.style.display = "none";
+    }
   }
 
-  const phase = getAgePhase(player.age, player.growthCurve);
+  const phase = typeof getAgePhase === "function" ? getAgePhase(player.age, player.growthCurve) : { label: "---" };
   const pBadge = document.getElementById("agePhaseBadge");
-  pBadge.innerText = `成長: ${phase.label}`;
-  
-  const curveInfo = curveData[player.growthCurve] || curveData.normal;
-  const pStart = curveInfo.peakStart || curveInfo.peak || 27;
-  const pEnd = curveInfo.peakEnd || curveInfo.peak || 29;
-  pBadge.style.background = "#ffffff";
-  if (player.age >= curveInfo.declineStart + 6) { pBadge.style.color = "#475569"; pBadge.style.borderColor = "#94a3b8"; } 
-  else if (player.age >= pStart && player.age <= pEnd) { pBadge.style.color = "#b45309"; pBadge.style.borderColor = "#fcd34d"; } 
-  else if (player.age >= curveInfo.declineStart) { pBadge.style.color = "#64748b"; pBadge.style.borderColor = "#cbd5e1"; } 
-  else { pBadge.style.color = "#1d4ed8"; pBadge.style.borderColor = "#bfdbfe"; }
+  if (pBadge) {
+    pBadge.innerText = `成長: ${phase.label}`;
+    const curveInfo = (typeof curveData !== "undefined" && (curveData[player.growthCurve] || curveData.normal)) || { peakStart: 27, peakEnd: 29, declineStart: 32 };
+    const pStart = curveInfo.peakStart || curveInfo.peak || 27;
+    const pEnd = curveInfo.peakEnd || curveInfo.peak || 29;
+    pBadge.style.background = "#ffffff";
+    if ((player.age || 0) >= curveInfo.declineStart + 6) { pBadge.style.color = "#475569"; pBadge.style.borderColor = "#94a3b8"; } 
+    else if ((player.age || 0) >= pStart && (player.age || 0) <= pEnd) { pBadge.style.color = "#b45309"; pBadge.style.borderColor = "#fcd34d"; } 
+    else if ((player.age || 0) >= curveInfo.declineStart) { pBadge.style.color = "#64748b"; pBadge.style.borderColor = "#cbd5e1"; } 
+    else { pBadge.style.color = "#1d4ed8"; pBadge.style.borderColor = "#bfdbfe"; }
+  }
 
   const isP = Boolean(player.isPitcher);
   const statKeys = getStatKeys(isP);
@@ -2679,7 +3322,7 @@ function updateUI() {
         if (rawTeamName.includes("兵役") || rawTeamName.includes("尚武")) return;
         const lg = h.leagueMode || "NPB";
         if (!WAR_LEAGUE_CONSTANTS[lg]) return;
-        const ctxP = { ...player, posName: h.posName || player.posName, stats: h.statsSnapshot || player.stats, teamKey: h.teamKey || player.teamKey };
+        const ctxP = { ...player, posKey: h.posKey || "", posName: h.posName || player.posName, stats: h.statsSnapshot || player.stats, teamKey: h.teamKey || player.teamKey };
         addCarBd(calculateBatterWARBreakdown(h.stats1 || {}, ctxP, lg));
       });
       if (!player._inOffseasonWrap && !player.isRetired && player.current1 && WAR_LEAGUE_CONSTANTS[player.leagueMode || "NPB"]) {
@@ -2803,145 +3446,173 @@ function updateUI() {
   };
 
   const tbody1 = document.getElementById("historyTableBody1");
-  tbody1.innerHTML = "";
-  const inProgressStintsB = (!player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints))
-    ? player.currentSeasonStints.map((st, idx) => ({ ...st, isContinuationStint: idx > 0, _isInProgressStint: true }))
-    : [];
-  buildHistoryRowsWithSeasonTotals([...player.history, ...inProgressStintsB], false).forEach(h => {
-    const r = calcRates(h.stats1);
-    const u = formatUZR(h.stats1.uzr);
-    const pa = h.stats1.ab + h.stats1.bb + h.stats1.hbp + h.stats1.sf;
-    const isRowMLB = !h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB");
-    const role = getRoleInfo(h.stats1.ab, h.stats1.bb, h.stats1.hbp, h.stats1.sf, isRowMLB, h.stats1, h.lineupLabel || "", { posName: h.posName, age: h.age, ovr: h.ovr, isCurrent: false });
-    const tr = document.createElement("tr");
-    tr.className = "history-row";
-    if (h.isSeasonTotalRow) tr.style.backgroundColor = "#f1f5f9";
-    else if (h.stintSubLabel) tr.style.backgroundColor = "#fafafa";
-    
-    let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
-    const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
-    if (!h.isSeasonTotalRow) {
-      for (let k in allTeams) { if(allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
-    }
-    const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
-    const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
-    const mlbTag = isRowMLB
-      ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">MLB</span>`
-      : (isRowKBO
-        ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
-        : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
-    const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
-    const stintTag = h.isSeasonTotalRow
-      ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
-      : (h.stintSubLabel
-        ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
-        : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-    const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
-    const pBadgeHtml = `<span style="font-size:10px; background:#e2e8f0; color:#4a5568; padding:2px 4px; border-radius:3px; margin-left:3px;">${h.posName}</span>`;
-    const yearCell = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
-    const salaryCell = h.isContinuationStint ? `<span style="color:#64748b;">-</span>` : formatMoney(h.salary);
-    const hWarVal = typeof h.war === "number"
-      ? h.war
-      : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null);
-    const hLg = resolveRowLeagueMode(h);
-    const hCtxP = {
-      ...(player || {}),
-      posName: h.posName || (player && player.posName),
-      stats: h.statsSnapshot || (player && player.stats),
-      teamKey: h.teamKey || (player && player.teamKey)
-    };
-    const hWarBd = (typeof hWarVal === "number" && typeof calculateBatterWARBreakdown === "function")
-      ? calculateBatterWARBreakdown(h.stats1, hCtxP, hLg)
-      : null;
-    const hWarColor = (hWarVal === null || typeof hWarVal !== "number") ? "#64748b" : (hWarVal >= 4.0 ? "#1d4ed8" : (hWarVal < 0 ? "#c53030" : "#1e293b"));
-    const hWarTitleAttr = hWarBd ? ` title="${formatWarBreakdownTitle(hWarBd)}"` : "";
+  if (tbody1) {
+    tbody1.innerHTML = "";
+    const inProgressStintsB = (!player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints))
+      ? player.currentSeasonStints.map((st, idx) => ({ ...st, isContinuationStint: idx > 0, _isInProgressStint: true }))
+      : [];
+    const histListB = Array.isArray(player.history) ? player.history : [];
+    buildHistoryRowsWithSeasonTotals([...histListB, ...inProgressStintsB], false).forEach(h => {
+      if (!h || !h.stats1) return;
+      const r = calcRates(h.stats1);
+      const pa = (h.stats1.ab || 0) + (h.stats1.bb || 0) + (h.stats1.hbp || 0) + (h.stats1.sf || 0);
+      const isRowMLB = !h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB");
+      const role = getRoleInfo(h.stats1.ab, h.stats1.bb, h.stats1.hbp, h.stats1.sf, isRowMLB, h.stats1, h.lineupLabel || "", { posName: h.posName, age: h.age, ovr: h.ovr, isCurrent: false });
+      const tr = document.createElement("tr");
+      tr.className = "history-row";
+      if (h.isSeasonTotalRow) {
+        tr.style.backgroundColor = "#f1f5f9";
+        tr.dataset.isSeasonTotal = "1";
+        tr.classList.add("is-season-total-row");
+      } else if (h.stintSubLabel) {
+        tr.style.backgroundColor = "#fafafa";
+        tr.classList.add("is-sub-stint-row");
+      }
+      setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
+      
+      let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
+      const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+      if (!h.isSeasonTotalRow) {
+        for (let k in allTeams) { if(allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
+      }
+      const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
+      const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
+      const mlbTag = isRowMLB
+        ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">MLB</span>`
+        : (isRowKBO
+          ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
+          : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
+      const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
+      const stintTag = h.isSeasonTotalRow
+        ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
+        : (h.stintSubLabel
+          ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
+          : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
+      const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
+      const pBadgeHtml = `<span style="font-size:10px; background:#e2e8f0; color:#4a5568; padding:2px 4px; border-radius:3px; margin-left:3px;">${h.posName}</span>`;
+      const yearCell = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
+      const salaryCell = h.isContinuationStint ? `<span style="color:#64748b;">-</span>` : formatMoney(h.salary);
+      const hWarVal = typeof h.war === "number"
+        ? h.war
+        : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null);
+      const hLg = resolveRowLeagueMode(h);
+      const hCtxP = {
+        ...(player || {}),
+        posKey: h.posKey || "",
+        posName: h.posName || (player && player.posName),
+        stats: h.statsSnapshot || (player && player.stats),
+        teamKey: h.teamKey || (player && player.teamKey)
+      };
+      const hWarBd = (typeof hWarVal === "number" && typeof calculateBatterWARBreakdown === "function")
+        ? calculateBatterWARBreakdown(h.stats1, hCtxP, hLg)
+        : null;
+      const hWarColor = (hWarVal === null || typeof hWarVal !== "number") ? "#64748b" : (hWarVal >= 4.0 ? "#1d4ed8" : (hWarVal < 0 ? "#c53030" : "#1e293b"));
+      const hWarTitleAttr = hWarBd ? ` title="${formatWarBreakdownTitle(hWarBd)}"` : "";
 
-    tr.innerHTML = `
-      <td>${yearCell}</td>
-      <td>${h.age}</td>
-      <td>${tBadgeHtml}</td>
-      <td class="money-text">${salaryCell}</td>
-      <td>${h.stats1.g} / ${pa} <span class="role-badge ${role.cls}">${role.name}</span>${pBadgeHtml}</td>
-      <td>${h.stats1.ab}</td>
-      <td>${h.stats1.h}</td>
-      <td>${h.stats1.double}</td>
-      <td>${h.stats1.triple}</td>
-      <td>${h.stats1.hr}</td>
-      <td>${h.stats1.rbi}</td>
-      <td>${h.stats1.bb}</td>
-      <td>${h.stats1.hbp}</td>
-      <td>${h.stats1.so}</td>
-      <td>${h.stats1.gdp}</td>
-      <td>${formatSbCellHtml(h.stats1, r)}</td>
-      <td>${r.avg}</td>
-      <td>${r.risp}</td>
-      <td>${r.obp}</td>
-      <td>${r.slg}</td>
-      <td>${r.ops}</td>
-      <td>${(h.posName === "指名打者" || h.posName === "DH") ? "-" : h.stats1.e}</td>
-      <td>${renderUZRCellHtml(h.stats1, h.posName, false)}</td>
-      <td>${h.posName === "捕手" ? r.csPct : "-"}</td>
-      <td style="font-weight:bold; color:${hWarColor};"${hWarTitleAttr}>${formatWarBreakdownHtml(hWarVal, hWarBd)}</td>
-      <td>${renderTitles(h.titles)}</td>
-    `;
-    tbody1.appendChild(tr);
-  });
+      tr.innerHTML = `
+        <td>${yearCell}</td>
+        <td>${h.age}</td>
+        <td>${tBadgeHtml}</td>
+        <td class="money-text">${salaryCell}</td>
+        <td>${h.stats1.g} / ${pa} <span class="role-badge ${role.cls}">${role.name}</span>${pBadgeHtml}</td>
+        <td>${h.stats1.ab}</td>
+        <td>${h.stats1.h}</td>
+        <td>${h.stats1.double}</td>
+        <td>${h.stats1.triple}</td>
+        <td>${h.stats1.hr}</td>
+        <td>${h.stats1.rbi}</td>
+        <td>${h.stats1.bb}</td>
+        <td>${h.stats1.hbp}</td>
+        <td>${h.stats1.so}</td>
+        <td>${h.stats1.gdp}</td>
+        <td>${formatSbCellHtml(h.stats1, r)}</td>
+        <td>${r.avg}</td>
+        <td>${r.risp}</td>
+        <td>${r.obp}</td>
+        <td>${r.slg}</td>
+        <td>${r.ops}</td>
+        <td>${(h.posName === "指名打者" || h.posName === "DH") ? "-" : h.stats1.e}</td>
+        <td>${renderUZRCellHtml(h.stats1, h.posName, false)}</td>
+        <td>${h.posName === "捕手" ? r.csPct : "-"}</td>
+        <td style="font-weight:bold; color:${hWarColor};"${hWarTitleAttr}>${formatWarBreakdownHtml(hWarVal, hWarBd)}</td>
+        <td>${renderTitles(h.titles)}</td>
+      `;
+      tbody1.appendChild(tr);
+    });
+  }
 
   const tbody2 = document.getElementById("historyTableBody2");
-  tbody2.innerHTML = "";
-  mViewB.rows.forEach(({ h, st, levelTag }) => {
-    const r = calcRates(st);
-    const tr = document.createElement("tr");
-    tr.className = "history-row";
-    if (h.isSeasonTotalRow) tr.style.backgroundColor = "#f1f5f9";
-    else if (h.stintSubLabel) tr.style.backgroundColor = "#fafafa";
+  if (tbody2) {
+    tbody2.innerHTML = "";
+    mViewB.rows.forEach(({ h, st, levelTag }) => {
+      if (!h || !st) return;
+      const r = calcRates(st);
+      const tr = document.createElement("tr");
+      tr.className = "history-row";
+      if (h.isSeasonTotalRow) {
+        tr.style.backgroundColor = "#f1f5f9";
+        tr.dataset.isSeasonTotal = "1";
+        tr.classList.add("is-season-total-row");
+      } else if (h.stintSubLabel) {
+        tr.style.backgroundColor = "#fafafa";
+        tr.classList.add("is-sub-stint-row");
+      }
+      setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
 
-    let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
-    const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
-    if (!h.isSeasonTotalRow) {
-      for (let k in allTeams) { if(allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
-    }
-    const isRowMLB = (!h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB"))
-      || (h.isSeasonTotalRow && (h.leagueMode === "MLB" || Boolean(levelTag)));
-    const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
-    const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
-    const mlbTag = isRowMLB
-      ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">${levelTag ? levelTag : "MLB"}</span>`
-      : (isRowKBO
-        ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
-        : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
-    const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
-    const stintTag = h.isSeasonTotalRow
-      ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
-      : (h.stintSubLabel
-        ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
-        : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-    const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
-    const yearCell2 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
+      let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
+      const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+      if (!h.isSeasonTotalRow) {
+        for (let k in allTeams) { if(allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
+      }
+      const isRowMLB = (!h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB"))
+        || (h.isSeasonTotalRow && (h.leagueMode === "MLB" || Boolean(levelTag)));
+      const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
+      const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
+      const mlbTag = isRowMLB
+        ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">${levelTag ? levelTag : "MLB"}</span>`
+        : (isRowKBO
+          ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
+          : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
+      const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
+      const stintTag = h.isSeasonTotalRow
+        ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
+        : (h.stintSubLabel
+          ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
+          : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
+      const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
+      const yearCell2 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
 
-    tr.innerHTML = `
-      <td>${yearCell2}</td>
-      <td>${h.age}</td>
-      <td>${tBadgeHtml}</td>
-      <td>${st.g}試合</td>
-      <td>${st.ab}</td>
-      <td>${st.h}</td>
-      <td>${st.double || 0}</td>
-      <td>${st.triple || 0}</td>
-      <td>${st.hr}</td>
-      <td>${st.rbi}</td>
-      <td>${st.bb + st.hbp}</td>
-      <td>${st.so}</td>
-      <td>${formatSbCellHtml(st, r)}</td>
-      <td>${r.avg}</td>
-      <td>${r.risp}</td>
-      <td>${r.obp}</td>
-      <td>${r.slg}</td>
-      <td>${r.ops}</td>
-      <td>${renderTitles(h.farmTitles)}</td>
-    `;
-    tbody2.appendChild(tr);
+      tr.innerHTML = `
+        <td>${yearCell2}</td>
+        <td>${h.age}</td>
+        <td>${tBadgeHtml}</td>
+        <td>${st.g}試合</td>
+        <td>${st.ab}</td>
+        <td>${st.h}</td>
+        <td>${st.double || 0}</td>
+        <td>${st.triple || 0}</td>
+        <td>${st.hr}</td>
+        <td>${st.rbi}</td>
+        <td>${st.bb + st.hbp}</td>
+        <td>${st.so}</td>
+        <td>${formatSbCellHtml(st, r)}</td>
+        <td>${r.avg}</td>
+        <td>${r.risp}</td>
+        <td>${r.obp}</td>
+        <td>${r.slg}</td>
+        <td>${r.ops}</td>
+        <td>${renderTitles(h.farmTitles)}</td>
+      `;
+      tbody2.appendChild(tr);
+    });
+  }
+
+  const curLgCls = getCareerRowLeagueClass(player.leagueMode, tInfo && tInfo.name, false);
+  document.querySelectorAll("#tableTeam1 .current-row, #tableTeam2 .current-row").forEach(row => {
+    setRowLeagueBarClass(row, curLgCls);
   });
+  decorateCareerStatsTable(document.getElementById("tableTeam1"), "team1");
+  decorateCareerStatsTable(document.getElementById("tableTeam2"), "team2");
 
   document.querySelectorAll(".current-row").forEach(row => {
     row.style.display = (player.isRetired || player._inOffseasonWrap) ? "none" : "";
@@ -3251,169 +3922,198 @@ function updatePitcherTables(tInfo) {
   document.getElementById("pCareerFarmTitlesCount").innerText = `計 ${totalFarmTitles}個`;
 
   const tbody1 = document.getElementById("pHistoryTableBody1");
-  tbody1.innerHTML = "";
-  const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
-  const inProgressStintsP = hasMidStintsP
-    ? player.currentSeasonStints.map((st, idx) => ({ ...st, isContinuationStint: idx > 0, _isInProgressStint: true }))
-    : [];
-  const buildPitcherSeasonList = (rawList) => {
-    const out = [];
-    const byYear = {};
-    rawList.forEach(item => {
-      if (!item) return;
-      const yk = `${item.year || ""}_${resolveRowLeagueMode(item)}`;
-      if (!byYear[yk]) { byYear[yk] = []; out.push(byYear[yk]); }
-      byYear[yk].push(item);
-    });
-    const flat = [];
-    out.forEach(items => {
-      if (items.length >= 2 && items.every(x => !x._isInProgressStint)) {
-        const totS = createStatObject(true);
-        let totWar = 0, hasWar = false, totSal = 0;
-        const totTitles = [];
-        items.forEach(st => {
-          const s = st.stats1 || {};
-          Object.keys(totS).forEach(k => { totS[k] += (s[k] || 0); });
-          totSal = Math.max(totSal, st.salary || 0);
-          const wVal = typeof st.war === "number" ? st.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(st, player)?.war : null);
-          if (typeof wVal === "number") { totWar += wVal; hasWar = true; }
-          if (Array.isArray(st.titles)) totTitles.push(...st.titles);
-        });
-        const lastSt = items[items.length - 1];
-        flat.push({
-          ...items[0],
-          isSeasonTotalRow: true,
-          isContinuationStint: false,
-          teamName: `${items.length}球団計`,
-          teamRank: lastSt.teamRank,
-          posName: lastSt.posName || items[0].posName,
-          salary: totSal,
-          stats1: totS,
-          war: hasWar ? Number(totWar.toFixed(1)) : null,
-          titles: totTitles
-        });
-        items.forEach((st, idx) => {
-          flat.push({
-            ...st,
-            isContinuationStint: true,
-            stintSubLabel: idx === 0 ? "移籍前" : (idx === items.length - 1 ? "移籍後" : "途中")
+  if (tbody1) {
+    tbody1.innerHTML = "";
+    const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+    const inProgressStintsP = hasMidStintsP
+      ? player.currentSeasonStints.map((st, idx) => ({ ...st, isContinuationStint: idx > 0, _isInProgressStint: true }))
+      : [];
+    const buildPitcherSeasonList = (rawList) => {
+      const out = [];
+      const byYear = {};
+      rawList.forEach(item => {
+        if (!item) return;
+        const yk = `${item.year || ""}_${resolveRowLeagueMode(item)}`;
+        if (!byYear[yk]) { byYear[yk] = []; out.push(byYear[yk]); }
+        byYear[yk].push(item);
+      });
+      const flat = [];
+      out.forEach(items => {
+        if (items.length >= 2 && items.every(x => !x._isInProgressStint)) {
+          const totS = createStatObject(true);
+          let totWar = 0, hasWar = false, totSal = 0;
+          const totTitles = [];
+          items.forEach(st => {
+            const s = st.stats1 || {};
+            Object.keys(totS).forEach(k => { totS[k] += (s[k] || 0); });
+            totSal = Math.max(totSal, st.salary || 0);
+            const wVal = typeof st.war === "number" ? st.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(st, player)?.war : null);
+            if (typeof wVal === "number") { totWar += wVal; hasWar = true; }
+            if (Array.isArray(st.titles)) totTitles.push(...st.titles);
           });
-        });
-      } else {
-        items.forEach(st => flat.push(st));
+          const lastSt = items[items.length - 1];
+          flat.push({
+            ...items[0],
+            isSeasonTotalRow: true,
+            isContinuationStint: false,
+            teamName: `${items.length}球団計`,
+            teamRank: lastSt.teamRank,
+            posName: lastSt.posName || items[0].posName,
+            salary: totSal,
+            stats1: totS,
+            war: hasWar ? Number(totWar.toFixed(1)) : null,
+            titles: totTitles
+          });
+          items.forEach((st, idx) => {
+            flat.push({
+              ...st,
+              isContinuationStint: true,
+              stintSubLabel: idx === 0 ? "移籍前" : (idx === items.length - 1 ? "移籍後" : "途中")
+            });
+          });
+        } else {
+          items.forEach(st => flat.push(st));
+        }
+      });
+      return flat;
+    };
+    const pHistList = Array.isArray(player.history) ? player.history : [];
+    buildPitcherSeasonList([...pHistList, ...inProgressStintsP]).forEach(h => {
+      if (!h || !h.stats1) return;
+      const s1 = h.stats1;
+      const r = calcPitcherRates(s1);
+      let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
+      if (!h.isSeasonTotalRow) {
+        for (let k in allTeams) { if (allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
       }
+      const isRowMLB = !h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB");
+      const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
+      const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
+      const rowRole = getPitcherRoleInfo(s1, h.posName, isRowMLB, false, { age: h.age, ovr: h.ovr });
+      const mlbTag = isRowMLB
+        ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">MLB</span>`
+        : (isRowKBO
+          ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
+          : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
+      const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
+      const stintTag = h.isSeasonTotalRow
+        ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
+        : (h.stintSubLabel
+          ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
+          : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
+      const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
+      const pBadgeHtml = `<span style="font-size:10px; background:#e2e8f0; color:#4a5568; padding:2px 4px; border-radius:3px; margin-left:3px;">${h.posName}</span>`;
+      const yearCellP1 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
+      const salaryCellP1 = h.isContinuationStint ? `<span style="color:#64748b;">-</span>` : formatMoney(h.salary);
+      const tr = document.createElement("tr");
+      tr.className = "history-row";
+      if (h.isSeasonTotalRow) {
+        tr.style.backgroundColor = "#f1f5f9";
+        tr.dataset.isSeasonTotal = "1";
+        tr.classList.add("is-season-total-row");
+      } else if (h.stintSubLabel) {
+        tr.style.backgroundColor = "#fafafa";
+        tr.classList.add("is-sub-stint-row");
+      }
+      setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
+      tr.innerHTML = `
+        <td>${yearCellP1}</td>
+        <td>${h.age}</td>
+        <td>${tBadgeHtml}</td>
+        <td class="money-text">${salaryCellP1}</td>
+        <td>${s1.g}(${s1.gs || 0}) <span class="role-badge ${rowRole.cls}">${rowRole.name}</span>${pBadgeHtml}</td>
+        <td>${s1.w}</td>
+        <td>${s1.l}</td>
+        <td>${s1.hld}</td>
+        <td>${s1.sv}</td>
+        <td>${s1.cg}</td>
+        <td>${fmtSho(s1)}</td>
+        <td>${formatInnings(s1.ipOuts)}</td>
+        <td>${s1.h}</td>
+        <td>${s1.hr}</td>
+        <td>${s1.so}</td>
+        <td>${s1.bb + (s1.hbp || 0)}</td>
+        <td>${s1.r}</td>
+        <td>${s1.er}</td>
+        <td>${r.era}</td>
+        <td>${r.whip}</td>
+        <td>${r.k9}</td>
+        <td>${r.winPct}</td>
+        <td style="font-weight:bold; color:${(() => { const w = typeof h.war === "number" ? h.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null); return w === null ? "#64748b" : (w >= 4.0 ? "#1d4ed8" : (w < 0 ? "#c53030" : "#1e293b")); })()};">${(() => { const w = typeof h.war === "number" ? h.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null); return typeof w === "number" ? w.toFixed(1) : "—"; })()}</td>
+        <td>${renderTitles(h.titles)}</td>
+      `;
+      tbody1.appendChild(tr);
     });
-    return flat;
-  };
-  buildPitcherSeasonList([...player.history, ...inProgressStintsP]).forEach(h => {
-    const s1 = h.stats1;
-    const r = calcPitcherRates(s1);
-    let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
-    if (!h.isSeasonTotalRow) {
-      for (let k in allTeams) { if (allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
-    }
-    const isRowMLB = !h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB");
-    const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
-    const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
-    const rowRole = getPitcherRoleInfo(s1, h.posName, isRowMLB, false, { age: h.age, ovr: h.ovr });
-    const mlbTag = isRowMLB
-      ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">MLB</span>`
-      : (isRowKBO
-        ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
-        : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
-    const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
-    const stintTag = h.isSeasonTotalRow
-      ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
-      : (h.stintSubLabel
-        ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
-        : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-    const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
-    const pBadgeHtml = `<span style="font-size:10px; background:#e2e8f0; color:#4a5568; padding:2px 4px; border-radius:3px; margin-left:3px;">${h.posName}</span>`;
-    const yearCellP1 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
-    const salaryCellP1 = h.isContinuationStint ? `<span style="color:#64748b;">-</span>` : formatMoney(h.salary);
-    const tr = document.createElement("tr");
-    tr.className = "history-row";
-    if (h.isSeasonTotalRow) tr.style.backgroundColor = "#f1f5f9";
-    else if (h.stintSubLabel) tr.style.backgroundColor = "#fafafa";
-    tr.innerHTML = `
-      <td>${yearCellP1}</td>
-      <td>${h.age}</td>
-      <td>${tBadgeHtml}</td>
-      <td class="money-text">${salaryCellP1}</td>
-      <td>${s1.g}(${s1.gs || 0}) <span class="role-badge ${rowRole.cls}">${rowRole.name}</span>${pBadgeHtml}</td>
-      <td>${s1.w}</td>
-      <td>${s1.l}</td>
-      <td>${s1.hld}</td>
-      <td>${s1.sv}</td>
-      <td>${s1.cg}</td>
-      <td>${fmtSho(s1)}</td>
-      <td>${formatInnings(s1.ipOuts)}</td>
-      <td>${s1.h}</td>
-      <td>${s1.hr}</td>
-      <td>${s1.so}</td>
-      <td>${s1.bb + (s1.hbp || 0)}</td>
-      <td>${s1.r}</td>
-      <td>${s1.er}</td>
-      <td>${r.era}</td>
-      <td>${r.whip}</td>
-      <td>${r.k9}</td>
-      <td>${r.winPct}</td>
-      <td style="font-weight:bold; color:${(() => { const w = typeof h.war === "number" ? h.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null); return w === null ? "#64748b" : (w >= 4.0 ? "#1d4ed8" : (w < 0 ? "#c53030" : "#1e293b")); })()};">${(() => { const w = typeof h.war === "number" ? h.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null); return typeof w === "number" ? w.toFixed(1) : "—"; })()}</td>
-      <td>${renderTitles(h.titles)}</td>
-    `;
-    tbody1.appendChild(tr);
-  });
+  }
 
   const tbody2 = document.getElementById("pHistoryTableBody2");
-  tbody2.innerHTML = "";
-  mViewP.rows.forEach(({ h, st: s2, levelTag }) => {
-    const r = calcPitcherRates(s2);
-    let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
-    if (!h.isSeasonTotalRow) {
-      for (let k in allTeams) { if (allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
-    }
-    const isRowMLB = (!h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB"))
-      || (h.isSeasonTotalRow && (h.leagueMode === "MLB" || Boolean(levelTag)));
-    const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
-    const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
-    const mlbTag = isRowMLB
-      ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">${levelTag ? levelTag : "MLB"}</span>`
-      : (isRowKBO
-        ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
-        : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
-    const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
-    const stintTagP2 = h.isSeasonTotalRow
-      ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
-      : (h.stintSubLabel
-        ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
-        : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-    const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTagP2}`;
-    const yearCellP2 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
-    const tr = document.createElement("tr");
-    tr.className = "history-row";
-    if (h.isSeasonTotalRow) tr.style.backgroundColor = "#f1f5f9";
-    else if (h.stintSubLabel) tr.style.backgroundColor = "#fafafa";
-    tr.innerHTML = `
-      <td>${yearCellP2}</td>
-      <td>${h.age}</td>
-      <td>${tBadgeHtml}</td>
-      <td>${s2.g}試合</td>
-      <td>${s2.w}</td>
-      <td>${s2.l}</td>
-      <td>${s2.sv}</td>
-      <td>${formatInnings(s2.ipOuts)}</td>
-      <td>${s2.h}</td>
-      <td>${s2.hr}</td>
-      <td>${s2.so}</td>
-      <td>${s2.bb + (s2.hbp || 0)}</td>
-      <td>${s2.er}</td>
-      <td>${r.era}</td>
-      <td>${r.whip}</td>
-      <td>${r.k9}</td>
-      <td>${renderTitles(h.farmTitles)}</td>
-    `;
-    tbody2.appendChild(tr);
+  if (tbody2) {
+    const allTeamsP2 = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+    tbody2.innerHTML = "";
+    mViewP.rows.forEach(({ h, st: s2, levelTag }) => {
+      if (!h || !s2) return;
+      const r = calcPitcherRates(s2);
+      let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
+      if (!h.isSeasonTotalRow) {
+        for (let k in allTeamsP2) { if (allTeamsP2[k].name === h.teamName) { tBg = allTeamsP2[k].bg; break; } }
+      }
+      const isRowMLB = (!h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB"))
+        || (h.isSeasonTotalRow && (h.leagueMode === "MLB" || Boolean(levelTag)));
+      const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
+      const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
+      const mlbTag = isRowMLB
+        ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">${levelTag ? levelTag : "MLB"}</span>`
+        : (isRowKBO
+          ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
+          : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
+      const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
+      const stintTagP2 = h.isSeasonTotalRow
+        ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
+        : (h.stintSubLabel
+          ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
+          : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
+      const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTagP2}`;
+      const yearCellP2 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
+      const tr = document.createElement("tr");
+      tr.className = "history-row";
+      if (h.isSeasonTotalRow) {
+        tr.style.backgroundColor = "#f1f5f9";
+        tr.dataset.isSeasonTotal = "1";
+        tr.classList.add("is-season-total-row");
+      } else if (h.stintSubLabel) {
+        tr.style.backgroundColor = "#fafafa";
+        tr.classList.add("is-sub-stint-row");
+      }
+      setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
+      tr.innerHTML = `
+        <td>${yearCellP2}</td>
+        <td>${h.age}</td>
+        <td>${tBadgeHtml}</td>
+        <td>${s2.g}試合</td>
+        <td>${s2.w}</td>
+        <td>${s2.l}</td>
+        <td>${s2.sv}</td>
+        <td>${formatInnings(s2.ipOuts)}</td>
+        <td>${s2.h}</td>
+        <td>${s2.hr}</td>
+        <td>${s2.so}</td>
+        <td>${s2.bb + (s2.hbp || 0)}</td>
+        <td>${s2.er}</td>
+        <td>${r.era}</td>
+        <td>${r.whip}</td>
+        <td>${r.k9}</td>
+        <td>${renderTitles(h.farmTitles)}</td>
+      `;
+      tbody2.appendChild(tr);
+    });
+  }
+
+  const curLgClsP = getCareerRowLeagueClass(player.leagueMode, tInfo && tInfo.name, false);
+  document.querySelectorAll("#tablePitcher1 .current-row, #tablePitcher2 .current-row").forEach(row => {
+    setRowLeagueBarClass(row, curLgClsP);
   });
+  decorateCareerStatsTable(document.getElementById("tablePitcher1"), "pitcher1");
+  decorateCareerStatsTable(document.getElementById("tablePitcher2"), "pitcher2");
 }
 
 function getUnlockedMilestoneObjects() {
@@ -4942,6 +5642,449 @@ async function clearArchiveWithConfirm() {
   }
 }
 
+function parseStatNumberSafe(rawText) {
+  if (rawText === null || rawText === undefined) return null;
+  const s = String(rawText).replace(/,/g, "").trim();
+  if (!s || s === "-" || s === "—" || s === "-.--" || s === "---") return null;
+  const m = s.match(/^[+-]?(?:\d+\.?\d*|\.\d+)/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseJapaneseMoneySafe(rawText) {
+  if (rawText === null || rawText === undefined) return null;
+  const s = String(rawText).replace(/,/g, "").replace(/\s+/g, "").trim();
+  if (!s || s === "-" || s === "—") return null;
+  let total = 0;
+  let matched = false;
+  const okuM = s.match(/(\d+(?:\.\d+)?)億/);
+  if (okuM) {
+    const v = Number(okuM[1]);
+    if (Number.isFinite(v)) { total += v * 10000; matched = true; }
+  }
+  const manM = s.match(/(?:億|^)(\d+(?:\.\d+)?)万?/);
+  if (manM) {
+    const v = Number(manM[1]);
+    if (Number.isFinite(v)) { total += v; matched = true; }
+  }
+  return matched && Number.isFinite(total) ? total : null;
+}
+
+function getCareerRowLeagueClass(leagueMode, teamName = "", isSeasonTotalRow = false, category = "") {
+  if (isSeasonTotalRow) return "league-bar-total";
+  const cat = String(category || "");
+  if (cat) {
+    if (cat.includes("独立") || cat.includes("LMB")) return "league-bar-indie";
+    if (cat.includes("社会人")) return "league-bar-corp";
+    if (cat.includes("大学") || cat.includes("短大") || cat.includes("NCAA") || cat.includes("JUCO")) return "league-bar-college";
+    if (cat.includes("高校")) return "league-bar-hs";
+    return "league-bar-amat";
+  }
+  const lg = String(leagueMode || "");
+  const tm = String(teamName || "");
+  if (lg === "MLB" || tm === "MLB" || (typeof mlbTeamsData !== "undefined" && mlbTeamsData && Object.values(mlbTeamsData).some(m => m && m.name === tm))) {
+    return "league-bar-mlb";
+  }
+  if (lg === "KBO" || (typeof kboTeamsData !== "undefined" && kboTeamsData && Object.values(kboTeamsData).some(k => k && k.name === tm))) {
+    return "league-bar-kbo";
+  }
+  if (lg === "CPBL" || (typeof cpblTeamsData !== "undefined" && cpblTeamsData && Object.values(cpblTeamsData).some(c => c && c.name === tm))) {
+    return "league-bar-cpbl";
+  }
+  if (lg === "JP_INDIE" || (typeof indieTeamsData !== "undefined" && indieTeamsData && Object.values(indieTeamsData).some(i => i && i.name === tm))) {
+    return "league-bar-indie";
+  }
+  if (lg === "NPB_FARM_EXP") return "league-bar-farm-exp";
+  if (lg === "WBC") return "league-bar-wbc";
+  if (lg === "PREMIER12") return "league-bar-p12";
+  return "league-bar-npb";
+}
+
+function setRowLeagueBarClass(tr, cls) {
+  if (!tr || !tr.classList) return;
+  Array.from(tr.classList).forEach(c => {
+    if (c.startsWith("league-bar-")) tr.classList.remove(c);
+  });
+  if (cls) tr.classList.add(cls);
+}
+
+const CAREER_TABLE_CONFIGS = {
+  team1: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 25],
+    mixedCols: [4],
+    metrics: [
+      { col: 3, mode: "max", parser: "money" },
+      { col: 6, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 10, mode: "max" },
+      { col: 15, mode: "max" },
+      { col: 16, mode: "max", guardCol: 5, minGuard: 100 },
+      { col: 18, mode: "max", guardCol: 5, minGuard: 100 },
+      { col: 20, mode: "max", guardCol: 5, minGuard: 100 },
+      { col: 24, mode: "max" }
+    ]
+  },
+  team2: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 18],
+    mixedCols: [],
+    metrics: [
+      { col: 5, mode: "max" },
+      { col: 8, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 12, mode: "max" },
+      { col: 13, mode: "max", guardCol: 4, minGuard: 50 },
+      { col: 17, mode: "max", guardCol: 4, minGuard: 50 }
+    ]
+  },
+  pitcher1: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 23],
+    mixedCols: [4],
+    metrics: [
+      { col: 3, mode: "max", parser: "money" },
+      { col: 5, mode: "max" },
+      { col: 7, mode: "max" },
+      { col: 8, mode: "max" },
+      { col: 11, mode: "max" },
+      { col: 14, mode: "max" },
+      { col: 18, mode: "min", guardCol: 11, minGuard: 30 },
+      { col: 19, mode: "min", guardCol: 11, minGuard: 30 },
+      { col: 20, mode: "max", guardCol: 11, minGuard: 30 },
+      { col: 22, mode: "max" }
+    ]
+  },
+  pitcher2: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 16],
+    mixedCols: [],
+    metrics: [
+      { col: 4, mode: "max" },
+      { col: 6, mode: "max" },
+      { col: 7, mode: "max" },
+      { col: 10, mode: "max" },
+      { col: 13, mode: "min", guardCol: 7, minGuard: 15 },
+      { col: 14, mode: "min", guardCol: 7, minGuard: 15 },
+      { col: 15, mode: "max", guardCol: 7, minGuard: 15 }
+    ]
+  },
+  ps_batter: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 3, 19],
+    mixedCols: [4],
+    metrics: [
+      { col: 6, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 10, mode: "max" },
+      { col: 13, mode: "max" },
+      { col: 14, mode: "max", guardCol: 5, minGuard: 10 },
+      { col: 18, mode: "max", guardCol: 5, minGuard: 10 }
+    ]
+  },
+  ps_pitcher: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 3, 18],
+    mixedCols: [4],
+    metrics: [
+      { col: 5, mode: "max" },
+      { col: 7, mode: "max" },
+      { col: 8, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 12, mode: "max" },
+      { col: 15, mode: "min", guardCol: 9, minGuard: 5 },
+      { col: 16, mode: "min", guardCol: 9, minGuard: 5 },
+      { col: 17, mode: "max", guardCol: 9, minGuard: 5 }
+    ]
+  },
+  wbc_batter: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 3, 19],
+    mixedCols: [4],
+    metrics: [
+      { col: 6, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 10, mode: "max" },
+      { col: 13, mode: "max" },
+      { col: 14, mode: "max", guardCol: 5, minGuard: 10 },
+      { col: 18, mode: "max", guardCol: 5, minGuard: 10 }
+    ]
+  },
+  wbc_pitcher: {
+    stickyCount: 3,
+    idCols: [0, 1],
+    textCols: [2, 3, 18],
+    mixedCols: [4],
+    metrics: [
+      { col: 5, mode: "max" },
+      { col: 7, mode: "max" },
+      { col: 8, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 12, mode: "max" },
+      { col: 15, mode: "min", guardCol: 9, minGuard: 5 },
+      { col: 16, mode: "min", guardCol: 9, minGuard: 5 },
+      { col: 17, mode: "max", guardCol: 9, minGuard: 5 }
+    ]
+  },
+  amat_batter: {
+    stickyCount: 4,
+    idCols: [0, 1],
+    textCols: [2, 3, 12],
+    mixedCols: [],
+    metrics: [
+      { col: 6, mode: "max" },
+      { col: 7, mode: "max" },
+      { col: 8, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 10, mode: "max", guardCol: 5, minGuard: 20 },
+      { col: 11, mode: "max", guardCol: 5, minGuard: 20 }
+    ]
+  },
+  amat_pitcher: {
+    stickyCount: 4,
+    idCols: [0, 1],
+    textCols: [2, 3, 12],
+    mixedCols: [],
+    metrics: [
+      { col: 5, mode: "max" },
+      { col: 7, mode: "max" },
+      { col: 8, mode: "max" },
+      { col: 9, mode: "max" },
+      { col: 10, mode: "min", guardCol: 8, minGuard: 10 },
+      { col: 11, mode: "min", guardCol: 8, minGuard: 10 }
+    ]
+  }
+};
+
+function getEffectiveCareerStickyCount(cfg) {
+  const isMobileSticky = typeof isMobileUiEffective === "function"
+    ? isMobileUiEffective()
+    : document.body.classList.contains("mobile-ui");
+  return isMobileSticky ? 1 : ((cfg && cfg.stickyCount) || 3);
+}
+
+function applyStickyColumnClassesToTable(table) {
+  if (!table || !table.tHead) return;
+  const key = table.dataset ? table.dataset.careerTableKey : "";
+  const cfg = CAREER_TABLE_CONFIGS[key];
+  if (!cfg) return;
+  const stickyCount = getEffectiveCareerStickyCount(cfg);
+  const updateCell = (cell, idx) => {
+    if (!cell) return;
+    cell.classList.remove("is-sticky-col", "is-sticky-last");
+    if (idx < stickyCount) {
+      cell.classList.add("is-sticky-col");
+      if (idx === stickyCount - 1) cell.classList.add("is-sticky-last");
+    } else {
+      cell.style.left = "";
+    }
+  };
+  Array.from(table.tHead.rows || []).forEach(hRow => {
+    Array.from(hRow.cells || []).forEach((th, idx) => {
+      if ((th.colSpan || 1) > 1) return;
+      updateCell(th, idx);
+    });
+  });
+  Array.from(table.tBodies || []).forEach(tb => {
+    Array.from(tb.rows || []).forEach(tr => {
+      if (!tr || !tr.cells || tr.querySelector("td[colspan]")) return;
+      Array.from(tr.cells).forEach((td, idx) => updateCell(td, idx));
+    });
+  });
+}
+
+function syncStickyTableOffsets(table) {
+  if (!table || !table.tHead || !table.tHead.rows || table.tHead.rows.length === 0) return;
+  const key = table.dataset ? table.dataset.careerTableKey : "";
+  const cfg = CAREER_TABLE_CONFIGS[key];
+  if (!cfg) return;
+  applyStickyColumnClassesToTable(table);
+  if (table.offsetParent === null) return;
+  const stickyCount = getEffectiveCareerStickyCount(cfg);
+  const headRow = table.tHead.rows[0];
+  if (!headRow || !headRow.cells) return;
+
+  const widths = [];
+  for (let i = 0; i < stickyCount && i < headRow.cells.length; i++) {
+    const w = headRow.cells[i].getBoundingClientRect().width;
+    if (!Number.isFinite(w) || w <= 0) return;
+    widths.push(w);
+  }
+  const leftOffsets = [];
+  let acc = 0;
+  widths.forEach(w => {
+    leftOffsets.push(acc);
+    acc += w;
+  });
+
+  for (let i = 0; i < headRow.cells.length; i++) {
+    if ((headRow.cells[i].colSpan || 1) > 1) continue;
+    headRow.cells[i].style.left = i < stickyCount ? `${leftOffsets[i]}px` : "";
+  }
+  Array.from(table.tBodies || []).forEach(tb => {
+    Array.from(tb.rows || []).forEach(tr => {
+      if (!tr || !tr.cells || tr.querySelector("td[colspan]")) return;
+      for (let i = 0; i < tr.cells.length; i++) {
+        tr.cells[i].style.left = i < stickyCount ? `${leftOffsets[i]}px` : "";
+      }
+    });
+  });
+}
+
+function syncAllVisibleCareerTablesSticky(rootEl = document) {
+  const scope = rootEl || document;
+  if (!scope || typeof scope.querySelectorAll !== "function") return;
+  scope.querySelectorAll("table.career-stats-table").forEach(tbl => syncStickyTableOffsets(tbl));
+}
+
+function decorateCareerStatsTable(tableOrContainer, configKey) {
+  if (!tableOrContainer) return;
+  const table = tableOrContainer.tagName === "TABLE" ? tableOrContainer : tableOrContainer.querySelector("table");
+  if (!table || !table.tHead || !table.tBodies || table.tBodies.length === 0) return;
+  const cfg = CAREER_TABLE_CONFIGS[configKey];
+  if (!cfg) return;
+
+  table.classList.add("career-stats-table");
+  table.dataset.careerTableKey = configKey;
+  const stickyCount = getEffectiveCareerStickyCount(cfg);
+  const idSet = new Set(cfg.idCols || []);
+  const textSet = new Set(cfg.textCols || []);
+  const mixedSet = new Set(cfg.mixedCols || []);
+
+  const applyColClasses = (cell, idx, isHeader) => {
+    if (!cell) return;
+    cell.classList.remove("cell-id", "cell-text", "cell-mixed", "cell-num", "is-sticky-col", "is-sticky-last");
+    if (idSet.has(idx)) cell.classList.add("cell-id");
+    else if (textSet.has(idx)) cell.classList.add("cell-text");
+    else if (mixedSet.has(idx)) cell.classList.add("cell-mixed");
+    else if (!isHeader) cell.classList.add("cell-num");
+
+    if (idx < stickyCount) {
+      cell.classList.add("is-sticky-col");
+      if (idx === stickyCount - 1) cell.classList.add("is-sticky-last");
+    }
+  };
+
+  Array.from(table.tHead.rows || []).forEach(hRow => {
+    Array.from(hRow.cells || []).forEach((th, idx) => {
+      if ((th.colSpan || 1) > 1) return;
+      applyColClasses(th, idx, true);
+    });
+  });
+
+  const comparableRows = [];
+  Array.from(table.tBodies).forEach(tb => {
+    Array.from(tb.rows || []).forEach(tr => {
+      if (!tr || !tr.cells) return;
+      tr.classList.remove("is-award-season", "is-mvp-season", "is-title-season");
+      tr.querySelectorAll(".season-award-tag").forEach(tag => tag.remove());
+      Array.from(tr.cells).forEach(cell => {
+        cell.classList.remove("cell-career-high");
+        if (cell.title === "自己最高記録（キャリアハイ）") {
+          cell.removeAttribute("title");
+        } else if (cell.title && cell.title.startsWith("【自己最高記録】")) {
+          cell.title = cell.title.replace(/^【自己最高記録】/, "");
+        }
+      });
+
+      const hasColspan = Boolean(tr.querySelector("td[colspan]"));
+      if (hasColspan) {
+        if (tr.cells[0]) {
+          tr.cells[0].classList.add("cell-career-label");
+          tr.cells[0].classList.remove("is-sticky-col", "is-sticky-last");
+        }
+        Array.from(tr.cells).forEach((cell, idx) => {
+          if (idx === 0) return;
+          cell.classList.add("cell-num");
+        });
+        return;
+      }
+
+      Array.from(tr.cells).forEach((td, idx) => applyColClasses(td, idx, false));
+
+      const isCareerOrCurrent = tr.classList.contains("career-row") || tr.classList.contains("current-row");
+      if (isCareerOrCurrent) return;
+
+      const awardBadges = Array.from(tr.querySelectorAll(".title-badge")).filter(b => {
+        const lbl = (b.getAttribute("title") || b.textContent || "").trim();
+        return lbl && !/^月間MVP|^兵役完了/.test(lbl);
+      });
+      if (awardBadges.length > 0) {
+        const isMvp = awardBadges.some(b => {
+          const lbl = (b.getAttribute("title") || b.textContent || "").trim();
+          return b.classList.contains("t-mvp") || /MVP|沢村賞|サイ・ヤング/.test(lbl);
+        });
+        tr.classList.add("is-award-season", isMvp ? "is-mvp-season" : "is-title-season");
+        const firstCell = tr.cells[0];
+        if (firstCell && !firstCell.querySelector(".season-award-tag")) {
+          const tag = document.createElement("span");
+          tag.className = `season-award-tag ${isMvp ? "is-mvp" : "is-title"}`;
+          tag.textContent = isMvp ? "👑" : "🏅";
+          tag.title = isMvp ? "MVP・最高栄誉獲得年" : "タイトル・表彰獲得年";
+          firstCell.appendChild(tag);
+        }
+      }
+
+      if (tr.dataset.isSeasonTotal !== "1") {
+        comparableRows.push(tr);
+      }
+    });
+  });
+
+  if (comparableRows.length >= 2 && Array.isArray(cfg.metrics)) {
+    cfg.metrics.forEach(rule => {
+      const valid = [];
+      comparableRows.forEach(tr => {
+        const cell = tr.cells[rule.col];
+        if (!cell) return;
+        if (typeof rule.guardCol === "number") {
+          const gCell = tr.cells[rule.guardCol];
+          const gVal = gCell ? parseStatNumberSafe(gCell.textContent) : null;
+          const minGuard = typeof rule.minGuard === "number" ? rule.minGuard : 0;
+          if (!Number.isFinite(gVal) || gVal <= 0 || gVal < minGuard) return;
+        }
+        const rawText = cell.firstChild && cell.firstChild.nodeType === Node.TEXT_NODE
+          ? cell.firstChild.textContent
+          : cell.textContent;
+        const val = rule.parser === "money"
+          ? parseJapaneseMoneySafe(rawText)
+          : parseStatNumberSafe(rawText);
+        if (!Number.isFinite(val)) return;
+        if (rule.mode === "min") {
+          if (val < 0) return;
+        } else {
+          if (val <= 0) return;
+        }
+        valid.push({ cell, val });
+      });
+      if (valid.length === 0) return;
+      const bestVal = valid.reduce((acc, item) => (
+        rule.mode === "min" ? Math.min(acc, item.val) : Math.max(acc, item.val)
+      ), valid[0].val);
+      valid.forEach(({ cell, val }) => {
+        if (Math.abs(val - bestVal) < 1e-9) {
+          cell.classList.add("cell-career-high");
+          if (!cell.title) {
+            cell.title = "自己最高記録（キャリアハイ）";
+          } else if (!cell.title.includes("自己最高記録")) {
+            cell.title = `【自己最高記録】${cell.title}`;
+          }
+        }
+      });
+    });
+  }
+
+  syncStickyTableOffsets(table);
+}
+
 function renderAmateurStatsTab() {
   const proContainer = document.getElementById('amateurStatsTableContainer');
   const amatContainer = document.getElementById('amateurScreenStatsTableContainer');
@@ -4990,7 +6133,8 @@ function renderAmateurStatsTab() {
       const noteHtml = tList.length > 0
         ? roleSpan + tList.map(t => `<span class="title-badge t-awd" style="margin-right:3px;">${t}</span>`).join("")
         : `<span style="color:#64748b; font-size:11.5px;">${rec.note || "-"}</span>`;
-      return `<tr class="history-row">
+      const lgClsAmatP = getCareerRowLeagueClass("", "", false, rec.category);
+      return `<tr class="history-row ${lgClsAmatP}">
         <td>${rec.yearLabel || "-"}</td>
         <td>${rec.age || "-"}</td>
         <td>${getCatBadge(rec.category)}</td>
@@ -5044,6 +6188,8 @@ function renderAmateurStatsTab() {
         </tbody>
       </table>
     `);
+    decorateCareerStatsTable(proContainer, "amat_pitcher");
+    decorateCareerStatsTable(amatContainer, "amat_pitcher");
   } else {
     let totalG = 0, totalAB = 0, totalH = 0, totalHR = 0, totalRBI = 0, totalSB = 0, totalTitles = 0;
     const rowsHtml = records.map(rec => {
@@ -5060,7 +6206,8 @@ function renderAmateurStatsTab() {
       const noteHtml = tList.length > 0
         ? roleSpan + tList.map(t => `<span class="title-badge t-awd" style="margin-right:3px;">${t}</span>`).join("")
         : `<span style="color:#64748b; font-size:11.5px;">${rec.note || "-"}</span>`;
-      return `<tr class="history-row">
+      const lgClsAmatB = getCareerRowLeagueClass("", "", false, rec.category);
+      return `<tr class="history-row ${lgClsAmatB}">
         <td>${rec.yearLabel || "-"}</td>
         <td>${rec.age || "-"}</td>
         <td>${getCatBadge(rec.category)}</td>
@@ -5114,6 +6261,8 @@ function renderAmateurStatsTab() {
         </tbody>
       </table>
     `);
+    decorateCareerStatsTable(proContainer, "amat_batter");
+    decorateCareerStatsTable(amatContainer, "amat_batter");
   }
 }
 
@@ -5161,7 +6310,8 @@ function renderPSStatsTab() {
       const titleHtml = tList.length > 0
         ? tList.map(t => `<span class="title-badge t-mvp" style="margin-right:3px;">👑${t}</span>`).join("")
         : "-";
-      return `<tr class="history-row">
+      const lgClsPsP = getCareerRowLeagueClass(rec.leagueMode, rec.teamName, false);
+      return `<tr class="history-row ${lgClsPsP}">
         <td>${rec.year || "-"}</td>
         <td>${rec.age || "-"}</td>
         <td>${getTeamBadge(rec.teamName || "-", rec.teamRank, rec.leagueMode)}</td>
@@ -5233,6 +6383,7 @@ function renderPSStatsTab() {
         </tbody>
       </table>
     `;
+    decorateCareerStatsTable(container, "ps_pitcher");
   } else {
     let totalTitles = 0;
     const rowsHtml = records.map(rec => {
@@ -5244,7 +6395,8 @@ function renderPSStatsTab() {
       const titleHtml = tList.length > 0
         ? tList.map(t => `<span class="title-badge t-mvp" style="margin-right:3px;">👑${t}</span>`).join("")
         : "-";
-      return `<tr class="history-row">
+      const lgClsPsB = getCareerRowLeagueClass(rec.leagueMode, rec.teamName, false);
+      return `<tr class="history-row ${lgClsPsB}">
         <td>${rec.year || "-"}</td>
         <td>${rec.age || "-"}</td>
         <td>${getTeamBadge(rec.teamName || "-", rec.teamRank, rec.leagueMode)}</td>
@@ -5320,6 +6472,7 @@ function renderPSStatsTab() {
         </tbody>
       </table>
     `;
+    decorateCareerStatsTable(container, "ps_batter");
   }
 }
 
@@ -5380,7 +6533,9 @@ function renderWBCStatsTab() {
       const titleHtml = tList.length > 0
         ? tList.map(t => `<span class="title-badge t-mvp" style="margin-right:3px;">👑${t}</span>`).join("")
         : "-";
-      return `<tr class="history-row">
+      const tNameWbcP = String(rec.tournamentName || "");
+      const lgClsWbcP = getCareerRowLeagueClass(tNameWbcP.includes("プレミア") ? "PREMIER12" : "WBC", "", false);
+      return `<tr class="history-row ${lgClsWbcP}">
         <td>${rec.year || "-"}</td>
         <td>${rec.age || "-"}</td>
         <td>${getTournamentBadge(rec.tournamentName)}</td>
@@ -5479,6 +6634,7 @@ function renderWBCStatsTab() {
         </tbody>
       </table>
     `;
+    decorateCareerStatsTable(container, "wbc_pitcher");
   } else {
     let totalTitles = 0;
     const rowsHtml = records.map(rec => {
@@ -5490,7 +6646,9 @@ function renderWBCStatsTab() {
       const titleHtml = tList.length > 0
         ? tList.map(t => `<span class="title-badge t-mvp" style="margin-right:3px;">👑${t}</span>`).join("")
         : "-";
-      return `<tr class="history-row">
+      const tNameWbcB = String(rec.tournamentName || "");
+      const lgClsWbcB = getCareerRowLeagueClass(tNameWbcB.includes("プレミア") ? "PREMIER12" : "WBC", "", false);
+      return `<tr class="history-row ${lgClsWbcB}">
         <td>${rec.year || "-"}</td>
         <td>${rec.age || "-"}</td>
         <td>${getTournamentBadge(rec.tournamentName)}</td>
@@ -5595,6 +6753,7 @@ function renderWBCStatsTab() {
         </tbody>
       </table>
     `;
+    decorateCareerStatsTable(container, "wbc_batter");
   }
 }
 
@@ -5636,10 +6795,12 @@ function switchTab(target) {
     if (b1) b1.style.display = isP ? 'none' : 'block';
     if (p1) p1.style.display = isP ? 'block' : 'none';
     if (tab1Btn) tab1Btn.classList.add('active');
+    syncAllVisibleCareerTablesSticky(isP ? p1 : b1);
   } else if (target === '2軍') {
     if (b2) b2.style.display = isP ? 'none' : 'block';
     if (p2) p2.style.display = isP ? 'block' : 'none';
     if (tab2Btn) tab2Btn.classList.add('active');
+    syncAllVisibleCareerTablesSticky(isP ? p2 : b2);
   } else if (target === 'ps') {
     if (psPanel) psPanel.style.display = 'block';
     if (tabPsBtn) tabPsBtn.classList.add('active');
@@ -5849,7 +7010,7 @@ let activeMobileProTab = "home";
 function isMobileUiEffective() {
   if (mobileUiPreference === "on") return true;
   if (mobileUiPreference === "off") return false;
-  return window.innerWidth <= 768;
+  return window.innerWidth <= 767;
 }
 
 function applyMobileUiMode() {
@@ -5862,6 +7023,7 @@ function applyMobileUiMode() {
     btn.classList.toggle("active", active);
   }
   switchMobileProTab(activeMobileProTab);
+  syncAllVisibleCareerTablesSticky(document);
 }
 
 function toggleMobileUiMode() {
@@ -5878,6 +7040,9 @@ function switchMobileProTab(tabKey) {
   document.querySelectorAll(".mobile-nav-btn").forEach(btn => {
     btn.classList.toggle("active", btn.getAttribute("data-mtab") === activeMobileProTab);
   });
+  if (activeMobileProTab === "stats" || activeMobileProTab === "all") {
+    syncAllVisibleCareerTablesSticky();
+  }
   if (activeMobileProTab === "stats" && typeof renderCareerReport === "function") {
     const sumPanel = document.getElementById("careerSummaryTabPanel");
     if (sumPanel && sumPanel.style.display !== "none") {
@@ -5889,12 +7054,15 @@ function switchMobileProTab(tabKey) {
 window.addEventListener("resize", () => {
   if (mobileUiPreference === "auto") {
     applyMobileUiMode();
+  } else {
+    syncAllVisibleCareerTablesSticky();
   }
 });
 
 window.addEventListener("DOMContentLoaded", () => {
   applyMobileUiMode();
   syncFastForwardButtons();
+  syncProHeaderDetailsState();
   initCreateScreenCards();
   renderResumeBanner();
   renderArchiveSection();

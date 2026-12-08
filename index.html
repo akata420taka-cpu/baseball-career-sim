@@ -38,7 +38,7 @@
 
     <div class="create-layout">
       <div class="create-main-col">
-        <div class="create-basic-row">
+        <div class="create-basic-row" style="margin-bottom: 12px;">
           <div class="form-group">
             <label for="inputNationality">🌍 出身国・スタート舞台</label>
             <select id="inputNationality" onchange="onNationalitySelectChange()">
@@ -219,10 +219,9 @@
           </div>
         </div>
 
-        <div class="info-groups">
-          <!-- 左パネル：契約・資金・FA進捗（バッジではなく整然としたステータス行） -->
-          <div class="info-group info-group-structured">
-            <div class="info-row-top">
+        <div class="header-core-row">
+          <div class="header-core-items">
+            <div class="header-core-money">
               <div class="kv-item">
                 <span class="kv-label">今季年俸</span>
                 <span id="salaryBadge" class="kv-value kv-salary">1,000万円</span>
@@ -234,41 +233,52 @@
                 <span id="fundsBadge" class="kv-value kv-funds">0万円</span>
               </div>
             </div>
-            <div class="info-row-sub">
-              <div class="fa-line-item">
-                <span class="fa-dot"></span>
-                <div class="fa-status-wrap">
-                  <span id="faBadge" class="fa-status-text">国内FAまで: 計算中</span>
-                  <div id="faMiniBar" class="fa-mini-bar" style="display:none;"><div id="faMiniFill" class="fa-mini-fill"></div></div>
-                </div>
-              </div>
-              <div class="fa-line-item">
-                <span class="fa-dot fa-dot-mlb"></span>
-                <div class="fa-status-wrap">
-                  <span id="overseasFaBadge" class="fa-status-text">海外FA: ---</span>
-                  <div id="overseasFaMiniBar" class="fa-mini-bar" style="display:none;"><div id="overseasFaMiniFill" class="fa-mini-fill fa-mini-fill-mlb"></div></div>
-                </div>
-              </div>
-              <button type="button" id="transferRulesBtn" class="transfer-rules-btn" onclick="openTransferRulesModal()" title="現在の国籍・枠に適用される移籍ルールを確認">ℹ️ 移籍条件</button>
-            </div>
-          </div>
-
-          <!-- 右パネル：評価・状態（主役バッジ3個＋サブ項目テーブル） -->
-          <div class="info-group info-group-structured">
-            <div class="info-row-top info-badges-primary">
-              <span id="playerRankBadge" class="eval-badge" style="background: #475569;" title="実力・成績・通算実績・年俸から決まる球界内ランク">球界格: C</span>
-              <span id="roleStatusBadge" class="eval-badge" style="background: #475569;" title="現在のチーム内起用序列">序列: ---</span>
+            <div class="header-core-status">
               <span id="conditionBadge" class="condition-badge">調子: 普通</span>
               <span id="injuryBadge" class="condition-badge" style="background: #dc2626; color: white; display: none;">ケガ離脱中</span>
               <span id="careBadge" class="condition-badge" style="background: #0d9488; color: white; display: none;">医療チーム帯同</span>
             </div>
-            <div class="info-row-sub info-sub-chips">
-              <span id="managerTrustBadge" class="sub-stat-chip" title="監督の信頼度">🤝 信頼 50</span>
-              <span id="managerStyleBadge" class="sub-stat-chip" title="監督の起用方針">監督: ⚖️バランス</span>
-              <span id="fanSupportBadge" class="sub-stat-chip" title="ファン・メディア支持率">📣 支持 50</span>
-              <span id="rivalBadge" class="sub-stat-chip" title="同ポジションのチーム内ライバル能力値">⚔️ 定位置 ---</span>
-              <span id="agePhaseBadge" class="sub-stat-chip">状態: ---</span>
-              <span id="resilienceBadge" class="sub-stat-chip">ケガ耐性: C</span>
+          </div>
+          <button type="button" id="proHeaderToggleBtn" class="header-details-toggle-btn" onclick="toggleProHeaderDetails()" aria-expanded="false" aria-controls="proHeaderDetails">▾ FA・評価詳細</button>
+        </div>
+
+        <div id="proHeaderDetails" class="pro-header-details is-collapsed">
+          <div class="info-groups">
+            <!-- 左パネル：FA進捗・サービスタイム・オプション・移籍ルール -->
+            <div class="info-group info-group-structured info-group-fa">
+              <div class="info-row-sub">
+                <div class="fa-line-item">
+                  <span class="fa-dot"></span>
+                  <div class="fa-status-wrap">
+                    <span id="faBadge" class="fa-status-text">国内FAまで: 計算中</span>
+                    <div id="faMiniBar" class="fa-mini-bar" style="display:none;"><div id="faMiniFill" class="fa-mini-fill"></div></div>
+                  </div>
+                </div>
+                <div class="fa-line-item">
+                  <span class="fa-dot fa-dot-mlb"></span>
+                  <div class="fa-status-wrap">
+                    <span id="overseasFaBadge" class="fa-status-text">海外FA: ---</span>
+                    <div id="overseasFaMiniBar" class="fa-mini-bar" style="display:none;"><div id="overseasFaMiniFill" class="fa-mini-fill fa-mini-fill-mlb"></div></div>
+                  </div>
+                </div>
+                <button type="button" id="transferRulesBtn" class="transfer-rules-btn" onclick="openTransferRulesModal()" title="現在の国籍・枠に適用される移籍ルールを確認">ℹ️ 移籍条件</button>
+              </div>
+            </div>
+
+            <!-- 右パネル：評価・状態（主役バッジ＋サブ項目チップ） -->
+            <div class="info-group info-group-structured">
+              <div class="info-row-top info-badges-primary">
+                <span id="playerRankBadge" class="eval-badge" style="background: #475569;" title="実力・成績・通算実績・年俸から決まる球界内ランク">球界格: C</span>
+                <span id="roleStatusBadge" class="eval-badge" style="background: #475569;" title="現在のチーム内起用序列">序列: ---</span>
+              </div>
+              <div class="info-row-sub info-sub-chips">
+                <span id="managerTrustBadge" class="sub-stat-chip" title="監督の信頼度">🤝 信頼 50</span>
+                <span id="managerStyleBadge" class="sub-stat-chip" title="監督の起用方針">監督: ⚖️バランス</span>
+                <span id="fanSupportBadge" class="sub-stat-chip" title="ファン・メディア支持率">📣 支持 50</span>
+                <span id="rivalBadge" class="sub-stat-chip" title="同ポジションのチーム内ライバル能力値">⚔️ 定位置 ---</span>
+                <span id="agePhaseBadge" class="sub-stat-chip">状態: ---</span>
+                <span id="resilienceBadge" class="sub-stat-chip">ケガ耐性: C</span>
+              </div>
             </div>
           </div>
         </div>
@@ -285,8 +295,8 @@
             <div class="stat-box"><span id="proLabel5">守備力</span><br><span id="rankDefense" class="rank-badge"></span><b id="statDefense" class="stat-val">0</b><div class="stat-bar"><div class="stat-bar-fill"></div></div></div>
           </div>
 
-          <div id="quickSeasonStatsBar" class="quick-season-stats-bar"></div>
           <div id="milestoneBar" class="milestone-bar"></div>
+          <div id="quickSeasonStatsBar" class="quick-season-stats-bar"></div>
           
           <div id="actionButtons" class="action-area">
             <div class="progress-header-row">
@@ -302,6 +312,7 @@
               </div>
               <div class="action-secondary-group">
                 <button type="button" id="npbStandingsBtn" onclick="openNpbStandingsAndColorsModal()" class="btn-cmd-sub">🏟️ 12球団・順位表</button>
+                <button type="button" id="gameGuideBtn" onclick="openGameGuideModal()" class="btn-cmd-sub">📖 ガイド</button>
                 <button type="button" id="retireBtn" onclick="retireVoluntarily()" class="btn-cmd-retire">現役引退</button>
               </div>
             </div>
@@ -763,10 +774,14 @@
 
   <div id="eventModal" class="modal-overlay">
     <div class="modal-content">
-      <div class="modal-header-strip">
+      <div class="modal-header-strip" id="eventModalHeaderStrip">
+        <div id="eventPhaseRow" class="event-phase-row" style="display: none;">
+          <span id="eventPhaseLabel" class="event-phase-badge"></span>
+        </div>
         <h3 id="eventTitle"></h3>
       </div>
       <div class="modal-body-wrap">
+        <div id="eventSpecSummary" class="event-spec-summary" style="display: none;"></div>
         <p id="eventText"></p>
         <div id="eventChoices"></div>
       </div>

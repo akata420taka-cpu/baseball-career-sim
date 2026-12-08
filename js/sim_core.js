@@ -790,8 +790,10 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   const batRuns = (adjOPS - c.lgOPS) * 0.235 * pa;
   const bsrRuns = (sb * 0.18 - cs * 0.38) + ((speed - 50) / 10) * 0.6 * (g / c.lgG);
   const statFld = (((fielding + arm) / 2) - 50) * 0.18 * (g / c.lgG);
-  const fldRuns = isDH ? 0 : (typeof stats.uzr === "number" ? (stats.uzr * 0.60 + statFld * 0.40) : statFld);
-  const posRuns = (WAR_POS_ADJ[pos] ?? 0) * (g / c.lgG);
+  const fldRuns = isDH ? 0 : (typeof stats.uzr === "number" ? stats.uzr : statFld);
+  const posRuns = typeof calcDefenseSeasonPosAdjustment === "function"
+    ? calcDefenseSeasonPosAdjustment(stats, p, leagueMode)
+    : (WAR_POS_ADJ[pos] ?? 0) * (g / c.lgG);
   const repRuns = 15.5 * (pa / 600);
 
   const round1 = (v) => (Math.round(v * 10) / 10) || 0;
@@ -842,6 +844,7 @@ function calculateHistoryRecordWAR(h, p = player) {
   const s1 = h.stats1 || {};
   const ctxP = {
     ...(p || {}),
+    posKey: h.posKey || "",
     posName: h.posName || (p && p.posName),
     stats: h.statsSnapshot || (p && p.stats),
     teamKey: h.teamKey || (p && p.teamKey)

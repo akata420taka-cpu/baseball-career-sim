@@ -4731,6 +4731,16 @@ async function wrapUpNpbFarmExpSeason(isVoluntaryRetire = false) {
     titles: [],
     farmTitles: farmTitlesWon
   });
+  if (!player.career2 || typeof player.career2 !== "object") {
+    player.career2 = createStatObject(isP);
+  }
+  for (const key in c2) {
+    if (key === "teamG") continue;
+    if (typeof c2[key] === "number" && Number.isFinite(c2[key])) {
+      const curVal = (typeof player.career2[key] === "number" && Number.isFinite(player.career2[key])) ? player.career2[key] : 0;
+      player.career2[key] = curVal + c2[key];
+    }
+  }
   if (typeof recordCareerHighlight === "function") {
     recordCareerHighlight(`⚾ ${teamInfo.name}（NPB2軍参入・${farmExpYearNo}年目）でプレー（${summaryText}）。`);
   }
