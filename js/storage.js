@@ -7,8 +7,8 @@ let currentPhase = "create";
 let isProcessing = false;
 
 const NPB_FARM_EXP_TEAMS = {
-  OISIX: { name: "オイシックス新潟", short: "オイシックス", bg: "#ea580c", pfHR: 1.0, league: "E" },
-  HAYATE: { name: "くふうハヤテ静岡", short: "ハヤテ", bg: "#0284c7", pfHR: 1.0, league: "W" }
+  OISIX: { name: "オイシックス新潟", fullName: "オイシックス新潟アルビレックスBC", short: "オイシックス", bg: "#ea580c", pfHR: 1.0, league: "E" },
+  HAYATE: { name: "ハヤテベンチャーズ静岡", fullName: "ハヤテベンチャーズ静岡", short: "ハヤテ", legacyNames: ["くふうハヤテ静岡"], bg: "#0284c7", pfHR: 1.0, league: "W" }
 };
 
 // 中南米ルート（ドミニカ・ベネズエラ・キューバからのプロ入り）有効化フラグ
@@ -27,7 +27,7 @@ const CHALLENGES_CATALOG = [
   { id: "CH05_JOURNEYMAN", title: "究極のジャーニーマン", desc: "プロ通算6球団以上に所属し、1000安打または100勝または100セーブ達成", badge: "🧳" },
   { id: "CH06_DSL_DREAM", title: "16歳・DSLからのアメリカンドリーム", desc: "ドミニカ/ベネズエラ16歳スタートからMLB通算WAR50以上またはMLB殿堂入り", badge: "⭐", latamOnly: true },
   { id: "CH07_CUBAN_TREASURE", title: "キューバの至宝", desc: "キューバ野球連盟公式派遣のNPB育成からMVPまたは沢村賞を獲得する", badge: "🇨🇺", latamOnly: true },
-  { id: "CH08_FARM_EXP_STAR", title: "2軍参入球団の星", desc: "オイシックス/くふうハヤテ経由でNPBドラフト指名され、1軍オールスター出場", badge: "🌟" },
+  { id: "CH08_FARM_EXP_STAR", title: "2軍参入球団の星", desc: "オイシックス/ハヤテベンチャーズ静岡経由でNPBドラフト指名され、1軍オールスター出場", badge: "🌟" },
   { id: "CH09_KBO_SOLDIER", title: "兵役を乗り越えて", desc: "韓国・尚武（国軍体育部隊）を経てKBOポスティングでMLBメジャー昇格", badge: "🫡" },
   { id: "CH10_NAGATA_STAR", title: "永田條款・逆輸入の星", desc: "日本出身→台湾留学で永田ルール/CPBL実績を積み、NPBまたはMLBの1軍で活躍", badge: "✈️" },
   { id: "CH11_MONEY_GAME", title: "マネーゲームの覇者", desc: "MONEY型代理人のみを貫き、生涯獲得年俸300億円以上に到達する", badge: "💰" },
@@ -166,7 +166,8 @@ function resolveTeamMetaStrict(teamKey = "", teamName = "", leagueHint = "", raw
       if (!info || !info.name) return;
       const distName = DISTINGUISHED_TEAM_DISPLAY_MAP[`${d.league}:${k}`] || "";
       const distCore = distName.replace(/^【[^】]+】/, "").trim();
-      const tokens = [info.name, info.shortName, info.short, distName, distCore].filter(Boolean);
+      const legacyList = Array.isArray(info.legacyNames) ? info.legacyNames : [];
+      const tokens = [info.name, info.shortName, info.short, info.fullName, ...legacyList, distName, distCore].filter(Boolean);
       candidates.push({ league: d.league, teamKey: k, info, tokens });
     });
   });
@@ -792,6 +793,11 @@ function loadGameState() {
       if (typeof p.hasPlayedKBO !== "boolean") p.hasPlayedKBO = hasPlayedHomeLeague(p, "KBO");
       if (typeof p.hasPlayedCPBL !== "boolean") p.hasPlayedCPBL = hasPlayedHomeLeague(p, "CPBL");
       if (!Array.isArray(p.recentReleaseYears)) p.recentReleaseYears = [];
+      if (!Array.isArray(p.releasedByTeams)) {
+        p.releasedByTeams = [];
+      } else {
+        p.releasedByTeams = Array.from(new Set(p.releasedByTeams.filter(Boolean)));
+      }
       if (typeof p.indieYearsInRow !== "number") p.indieYearsInRow = 0;
       if (typeof p.lmbYearsInRow !== "number") p.lmbYearsInRow = 0;
       if (typeof p.wlFatigueNextSeason !== "boolean") p.wlFatigueNextSeason = false;
@@ -947,6 +953,18 @@ function loadGameState() {
         p.initialDraftRank = (p.draftRank !== undefined && p.draftRank !== null)
           ? p.draftRank
           : (p.wasDraftedIkusei ? "IKUSEI" : null);
+      }
+      if (!["NONE", "GEM", "SUPER_GEM"].includes(p.hiddenPotential)) {
+        p.hiddenPotential = "NONE";
+      }
+      if (!["", "INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason)) {
+        p.stealReason = "";
+      }
+      if (typeof p._underdogAwakeningDone !== "boolean") {
+        p._underdogAwakeningDone = false;
+      }
+      if (typeof p._hiddenPotentialRevealed !== "boolean") {
+        p._hiddenPotentialRevealed = false;
       }
       if (!p.declineProfile && typeof generateDeclineProfile === "function") {
         p.declineProfile = generateDeclineProfile(Boolean(p.isPitcher));
@@ -2371,7 +2389,8 @@ function resolveTeamKeyForReplayDex(teamKey, teamName, leagueMode) {
         .filter(([, t]) => t && t.name)
         .sort((a, b) => (b[1].name.length || 0) - (a[1].name.length || 0));
       for (const [k, t] of entriesSorted) {
-        if (rawName.includes(t.name)) {
+        const legacyHit = Array.isArray(t.legacyNames) && t.legacyNames.some(ln => rawName.includes(ln));
+        if (rawName.includes(t.name) || (t.shortName && rawName.includes(t.shortName)) || legacyHit) {
           return { teamKey: k, teamName: t.name || t.shortName || k, leagueMode: mode };
         }
       }

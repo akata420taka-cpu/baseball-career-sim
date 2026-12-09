@@ -171,7 +171,11 @@ async function startHighSchool() {
       hadNonMoneyAgent: (document.getElementById("inputAgentPolicy")?.value || "BALANCED") !== "MONEY",
       cuGovDispatch: false,
       cuDefected: false,
-      hasNagataRuleOrigin: false
+      hasNagataRuleOrigin: false,
+      hiddenPotential: "NONE",
+      stealReason: "",
+      _underdogAwakeningDone: false,
+      _hiddenPotentialRevealed: false
     };
     if (isPitcher) player.signaturePitch = getSignaturePitch(player);
     if (!player.declineProfile && typeof generateDeclineProfile === "function") {
@@ -465,7 +469,96 @@ function doAmateurPractice(type) {
   saveGameState("amateur");
 }
 
-function playHSTournament(season) {
+/**
+ * 高校・大学・社会人編の最終学年ドラフト前に低確率（約4%）で「訳あり大物（評価落ち）」イベントを発生させる。
+ * @param {"HS"|"COLLEGE"|"CORPORATE"} stageType
+ * @param {object} [opts]
+ */
+async function maybeTriggerAmateurStealEvent(stageType, opts = {}) {
+  if (!player || !amateur || player.stealReason) return false;
+  if (!amateur._stealCheckedStages || typeof amateur._stealCheckedStages !== "object") {
+    amateur._stealCheckedStages = {};
+  }
+  if (amateur._stealCheckedStages[stageType]) return false;
+  amateur._stealCheckedStages[stageType] = true;
+
+  // 発生確率: 約4%（3〜5%帯）
+  if (Math.random() >= 0.04) return false;
+
+  const tier = opts.tier || (stageType === "HS" ? (amateur.hsTier || "MEIMON") : (stageType === "COLLEGE" ? (amateur.collegeTier || "CHUKEN") : (amateur.corpTier || "CHUKEN")));
+  const isHiddenEnv = tier === "MUMEI" || tier === "SHINKO" || tier === "CLUB";
+  const r = Math.random();
+  let reason = "INJURY_DROP";
+  if (isHiddenEnv) {
+    reason = r < 0.58 ? "HIDDEN_SCHOOL" : (r < 0.85 ? "INJURY_DROP" : "LATE_BLOOM");
+  } else {
+    reason = r < 0.44 ? "INJURY_DROP" : (r < 0.88 ? "LATE_BLOOM" : "HIDDEN_SCHOOL");
+  }
+
+  player.stealReason = reason;
+  player.hiddenPotential = Math.random() < 0.60 ? "SUPER_GEM" : "GEM";
+
+  // 訳あり大物の素材（能力潜在）を上位級以上に保証
+  const isP = Boolean(player.isPitcher);
+  const mainKeys = isP ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
+  const jpNames = typeof getStatNamesJP === "function" ? getStatNamesJP(isP) : {};
+  const potFloor = player.hiddenPotential === "SUPER_GEM" ? 78 : 70;
+  if (player.potentials) {
+    mainKeys.forEach(k => {
+      player.potentials[k] = Math.min(100, Math.max(player.potentials[k] || 60, potFloor));
+    });
+  }
+
+  let statNote = "";
+  if (reason === "LATE_BLOOM" && player.stats) {
+    const upParts = [];
+    mainKeys.forEach(k => {
+      const add = 2 + Math.floor(Math.random() * 2);
+      const before = player.stats[k] || 40;
+      const after = Math.min(95, before + add);
+      player.stats[k] = after;
+      if (after > before) upParts.push(`${jpNames[k] || k}+${after - before}`);
+    });
+    if (upParts.length > 0) statNote = `\n（最終盤の急成長: ${upParts.join(" / ")}）`;
+  } else if (player.stats) {
+    // 故障落ち・隠し玉でも基礎素質をわずかに底上げ
+    mainKeys.slice(0, 2).forEach(k => {
+      player.stats[k] = Math.min(92, (player.stats[k] || 40) + 1);
+    });
+  }
+
+  // 一時的なスカウト評価の低下（ただしドラフト指名圏からは極端に落ちすぎないように下限を確保）
+  const beforePt = amateur.scoutPoint || 40;
+  const droppedPt = Math.max(30, Math.min(39, beforePt - (12 + Math.floor(Math.random() * 5))));
+  amateur.scoutPoint = droppedPt;
+
+  const stageLabel = stageType === "HS" ? "高校最終学年" : (stageType === "COLLEGE" ? "大学最終学年" : "社会人ドラフト直前");
+  let title = "";
+  let body = "";
+  let logMsg = "";
+
+  if (reason === "INJURY_DROP") {
+    title = "🩹 【訳あり評価落ち】最終学年の故障で評価急落…";
+    body = `${stageLabel}の重要なアピール期間に故障に見舞われ、実戦登板・出場機会を大きく減らしてしまった…。\nスカウト評価は一時的に急落した（${beforePt}pt ➔ ${droppedPt}pt）が、素材そのものは紛れもなくドラフト上位級！プロ入り後の完治による大逆転に懸ける。${statNote}`;
+    logMsg = `🩹 【訳あり大物：故障による評価落ち】 最終学年の故障でアピール不足となり評価が急落（${beforePt}→${droppedPt}pt）。ただし完治すれば上位級の素材！`;
+  } else if (reason === "HIDDEN_SCHOOL") {
+    title = "🌾 【訳あり大物】地方・無名環境の“隠し玉”";
+    body = `全国大会での露出や大舞台の実績に乏しい環境ゆえ、多くのプロ球団のスカウト網から漏れ、評価は控えめなまま（${beforePt}pt ➔ ${droppedPt}pt）ドラフトを迎えることに…。\nしかしその実力とポテンシャルは全国区スターに一切引けを取らない「球界の隠し玉」だ！${statNote}`;
+    logMsg = `🌾 【訳あり大物：スカウト網から漏れた隠し玉】 全国実績の乏しさから評価は低迷（${beforePt}→${droppedPt}pt）も、秘めた素材は球界屈指の原石！`;
+  } else {
+    title = "🌱 【訳あり大物】最終盤に急成長した未完の大器";
+    body = `強豪の厚い選手層の中で長く控えに甘んじていたが、${stageLabel}の最終盤に入って身体と技術が突如噛み合い始め急成長！${statNote}\n通算実績の乏しさからドラフト評価は抑えめ（${beforePt}pt ➔ ${droppedPt}pt）だが、一部スカウトは「未完の大器」として熱視線を送っている。`;
+    logMsg = `🌱 【訳あり大物：最終盤急成長の未完の大器】 控え期間の長さから評価は低め（${beforePt}→${droppedPt}pt）に留まるも、終盤に急成長を遂げた！`;
+  }
+
+  logAmateur(`<span style="color:#b45309; font-weight:bold;">${logMsg}</span>`);
+  if (typeof showAlertModal === "function") {
+    await showAlertModal(title, body, "ドラフトの舞台へ進む");
+  }
+  return true;
+}
+
+async function playHSTournament(season) {
   const s = player.stats;
   const jpNames = getStatNamesJP(player.isPitcher);
   const statsKeys = Object.keys(jpNames);
@@ -786,6 +879,7 @@ function playHSTournament(season) {
         player.studyAbroadLocalLeague = "CPBL";
         logAmateur(`✈️ 【永田條款達成！】台湾の高校に3年間在学・卒業したことで、CPBL「台湾ローカル枠」資格を取得しました！`);
       }
+      await maybeTriggerAmateurStealEvent("HS");
       amateur.stage = "HS_DECISION";
     }
   } else if (season === 'fall') {
@@ -1152,6 +1246,10 @@ function getDraftSnubInfo(scoutPt, bgLabel = "高卒", candidateAge = null, opti
       // 調査書0球団時は極めて低い確率（サプライズ指名約6%）を除き指名漏れ
       prob = Math.max(prob, 0.94);
     }
+  }
+  if (typeof player !== "undefined" && player && player.stealReason) {
+    // 訳あり大物は評価は低くても下位・育成で拾われやすい
+    prob = Math.min(prob, 0.04);
   }
   return { snubbed: Math.random() < prob, rankLabel, prob, draftProb: Math.round((1.0 - prob) * 100), pt };
 }
@@ -1909,8 +2007,10 @@ async function chooseCareer(choice) {
           value: "indie"
         });
       }
-      if (curHsCountry === "JP" && hcHsFallback === "JP") {
-        hsFallbackChoices.push({ label: "⚾ NPB2軍参入球団（オイシックス新潟 / くふうハヤテ静岡）へ入団", value: "npb_farm_exp" });
+      if (curHsCountry === "JP" && hcHsFallback === "JP" && typeof rollNpbFarmExpOffers === "function" && typeof buildNpbFarmExpOfferChoice === "function") {
+        rollNpbFarmExpOffers(player, { route: "AMATEUR", age: 18, scoutPoint: amateur.scoutPoint }).forEach(fo => {
+          hsFallbackChoices.push(buildNpbFarmExpOfferChoice(fo, { kind: "npb_farm_exp", teamKey: fo.teamKey, salary: fo.salary }, { isProOrigin: false }));
+        });
       }
       if (curHsCountry === "JP" && hcHsFallback === "KR") {
         hsFallbackChoices.push({ label: "🇰🇷 母国・KBO高卒ドラフトに挑戦する", value: "kr_draft" });
@@ -1927,6 +2027,7 @@ async function chooseCareer(choice) {
         });
         if (nextChoice === "college") await simulateCollege({ studyCountry: curHsCountry });
         else if (nextChoice === "indie") await simulateIndependentLeagueFromAmateur(18, "高卒独立L");
+        else if (nextChoice && typeof nextChoice === "object" && nextChoice.kind === "npb_farm_exp") await enterNpbFarmExpansionLeague(19, "高卒", false, { teamKey: nextChoice.teamKey, salary: nextChoice.salary });
         else if (nextChoice === "npb_farm_exp") await enterNpbFarmExpansionLeague(19, "高卒", false);
         else if (nextChoice === "kr_draft") {
           const krRes = await enterProDraft("高卒", 18, amateur.scoutPoint < 35, { forceHomeAsianDraft: true });
@@ -1947,7 +2048,11 @@ async function chooseCareer(choice) {
         else await simulateCorporate(curHsCountry === "TW" ? 1 : 3, curHsCountry === "TW" ? 19 : 21, "高卒社会人");
         return;
       }
-      const ikuseiDecline = hsFallbackChoices.map(c => ({ ...c, label: `辞退して${c.label}` }));
+      const ikuseiDecline = hsFallbackChoices.map(c => (
+        c && c.leagueMode === "NPB_FARM_EXP"
+          ? { ...c, styleTag: "育成指名を辞退して入団" }
+          : { ...c, label: `辞退して${c.label}` }
+      ));
       const hsDraftRes = await enterProDraft("高卒", 18, amateur.scoutPoint < 35, {
         ikuseiDeclineChoices: ikuseiDecline
       });
@@ -1955,6 +2060,7 @@ async function chooseCareer(choice) {
         if (hsDraftRes.choice === "college") { await simulateCollege({ studyCountry: curHsCountry }); return; }
         if (hsDraftRes.choice === "corporate") { await simulateCorporate(curHsCountry === "TW" ? 1 : 3, curHsCountry === "TW" ? 19 : 21, "高卒社会人"); return; }
         if (hsDraftRes.choice === "indie") { await simulateIndependentLeagueFromAmateur(18, "高卒独立L"); return; }
+        if (hsDraftRes.choice && typeof hsDraftRes.choice === "object" && hsDraftRes.choice.kind === "npb_farm_exp") { await enterNpbFarmExpansionLeague(19, "高卒", false, { teamKey: hsDraftRes.choice.teamKey, salary: hsDraftRes.choice.salary }); return; }
         if (hsDraftRes.choice === "npb_farm_exp") { await enterNpbFarmExpansionLeague(19, "高卒", false); return; }
         if (hsDraftRes.choice === "kr_draft" || hsDraftRes.choice === "tw_draft") {
           const asianRes = await enterProDraft("高卒", 18, amateur.scoutPoint < 35, { forceHomeAsianDraft: true });
@@ -2106,9 +2212,13 @@ async function chooseCareer(choice) {
           const hasEmergencySpecial = colEvalSnapshot >= 48 && Math.random() < 0.25;
           const snubChoices = [
             { label: "🔥 独立リーグへ進む（最短1年・来年のドラフトを目指す）", value: "indie" },
-            { label: "⚾ NPB2軍参入球団（オイシックス新潟 / くふうハヤテ静岡）へ入団", value: "npb_farm_exp" },
             { label: "⚒️ クラブ・新興社会人へ進む（2年後のドラフトを目指す）", value: "club" }
           ];
+          if (typeof rollNpbFarmExpOffers === "function" && typeof buildNpbFarmExpOfferChoice === "function") {
+            rollNpbFarmExpOffers(player, { route: "AMATEUR", age: gradAge, scoutPoint: amateur.scoutPoint }).forEach(fo => {
+              snubChoices.splice(1, 0, buildNpbFarmExpOfferChoice(fo, { kind: "npb_farm_exp", teamKey: fo.teamKey, salary: fo.salary }, { isProOrigin: false }));
+            });
+          }
           if (hasEmergencySpecial) {
             snubChoices.unshift({ label: "✨ 【緊急特別枠】強豪社会人チームから追加オファー！（2年後にドラフト）", value: "special_corp" });
           }
@@ -2118,6 +2228,7 @@ async function chooseCareer(choice) {
             choices: snubChoices
           });
           if (colSnubChoice === "indie") await simulateIndependentLeagueFromAmateur(gradAge, "大卒独立L");
+          else if (colSnubChoice && typeof colSnubChoice === "object" && colSnubChoice.kind === "npb_farm_exp") await enterNpbFarmExpansionLeague(gradAge + 1, "大卒", false, { teamKey: colSnubChoice.teamKey, salary: colSnubChoice.salary });
           else if (colSnubChoice === "npb_farm_exp") await enterNpbFarmExpansionLeague(gradAge + 1, "大卒", false);
           else if (colSnubChoice === "special_corp") await simulateCorporate(2, gradAge + 2, "大卒社会人", "CHUKEN", false);
           else await simulateCorporate(2, gradAge + 2, "大卒社会人", "CLUB", false);
@@ -2130,9 +2241,13 @@ async function chooseCareer(choice) {
           ? [{ label: "🔥 独立リーグへ進む（最短1年・来年のドラフトを目指す）", value: "indie" }]
           : [
               { label: choice === 'pro_college_e' ? "⚒️ クラブ・新興社会人へ進む（2年後のドラフトを目指す）" : "🏭 社会人チームへ進む（2年後のドラフトを目指す）", value: "corporate" },
-              { label: "🔥 独立リーグへ進む（最短1年・来年のドラフトを目指す）", value: "indie" },
-              { label: "⚾ NPB2軍参入球団（オイシックス新潟 / くふうハヤテ静岡）へ入団", value: "npb_farm_exp" }
+              { label: "🔥 独立リーグへ進む（最短1年・来年のドラフトを目指す）", value: "indie" }
             ];
+        if (!isJpColStudyFallback && typeof rollNpbFarmExpOffers === "function" && typeof buildNpbFarmExpOfferChoice === "function") {
+          rollNpbFarmExpOffers(player, { route: "AMATEUR", age: gradAge, scoutPoint: amateur.scoutPoint }).forEach(fo => {
+            colSnubChoicesList.push(buildNpbFarmExpOfferChoice(fo, { kind: "npb_farm_exp", teamKey: fo.teamKey, salary: fo.salary }, { isProOrigin: false }));
+          });
+        }
         if (curColCountry === "JP" && hcColFallback === "KR") {
           colSnubChoicesList.push({ label: "🇰🇷 母国・KBOドラフトに挑戦する", value: "kr_draft" });
           colSnubChoicesList.push({ label: "🔥 韓国・京畿道独立リーグへ進む（毎年KBOドラフト挑戦）", value: "kr_indie" });
@@ -2146,6 +2261,7 @@ async function chooseCareer(choice) {
           choices: colSnubChoicesList
         });
         if (colSnubChoice === "indie") await simulateIndependentLeagueFromAmateur(gradAge, "大卒独立L");
+        else if (colSnubChoice && typeof colSnubChoice === "object" && colSnubChoice.kind === "npb_farm_exp") await enterNpbFarmExpansionLeague(gradAge + 1, "大卒", false, { teamKey: colSnubChoice.teamKey, salary: colSnubChoice.salary });
         else if (colSnubChoice === "npb_farm_exp") await enterNpbFarmExpansionLeague(gradAge + 1, "大卒", false);
         else if (colSnubChoice === "kr_draft" || colSnubChoice === "tw_draft") {
           const colAsianSnubRes = await enterProDraft("大卒", gradAge, false, { forceHomeAsianDraft: true });
@@ -2168,7 +2284,11 @@ async function chooseCareer(choice) {
           : [
               { label: "🔥 育成指名を辞退して独立リーグへ進む（1年後〜本指名を目指す）", value: "indie" },
               ...(hcColDecline === "JP" ? [
-                { label: "⚾ 育成指名を辞退してNPB2軍参入球団（オイシックス/ハヤテ）へ入団", value: "npb_farm_exp" },
+                ...((typeof rollNpbFarmExpOffers === "function" && typeof buildNpbFarmExpOfferChoice === "function")
+                  ? rollNpbFarmExpOffers(player, { route: "AMATEUR", age: gradAge, scoutPoint: amateur.scoutPoint }).map(fo =>
+                      buildNpbFarmExpOfferChoice(fo, { kind: "npb_farm_exp", teamKey: fo.teamKey, salary: fo.salary }, { isProOrigin: false, styleTag: "育成指名を辞退して入団" })
+                    )
+                  : []),
                 { label: "⚒️ 育成指名を辞退して社会人野球へ進む（2年後のドラフトを目指す）", value: "corporate" }
               ] : []),
               ...(hcColDecline === "KR" ? [
@@ -2190,6 +2310,7 @@ async function chooseCareer(choice) {
       });
       if (colDraftRes && !colDraftRes.drafted) {
         if (colDraftRes.choice === "indie") await simulateIndependentLeagueFromAmateur(gradAge, "大卒独立L");
+        else if (colDraftRes.choice && typeof colDraftRes.choice === "object" && colDraftRes.choice.kind === "npb_farm_exp") await enterNpbFarmExpansionLeague(gradAge + 1, "大卒", false, { teamKey: colDraftRes.choice.teamKey, salary: colDraftRes.choice.salary });
         else if (colDraftRes.choice === "npb_farm_exp") await enterNpbFarmExpansionLeague(gradAge + 1, "大卒", false);
         else if (colDraftRes.choice === "kr_draft" || colDraftRes.choice === "tw_draft") {
           const colAsianRes = await enterProDraft("大卒", gradAge, false, { forceHomeAsianDraft: true });
@@ -2407,6 +2528,9 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   const resolvedStartYear = Math.max(1, Number((collegeOpts && collegeOpts.startYear) || startYear) || 1);
   if (resolvedStartYear === 1 && typeof amateur === "object" && amateur && amateur.draftQuestionnaires) {
     delete amateur.draftQuestionnaires;
+  }
+  if (resolvedStartYear === 1 && typeof player === "object" && player) {
+    player.stealReason = "";
   }
   const homeC = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
   const collegeCountry = (collegeOpts && collegeOpts.studyCountry) || amateur.collegeCountry || amateur.hsCountry || homeC;
@@ -2828,6 +2952,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
 
   amateur.isFourYearCollegeGrad = (maxCollegeYears === 4);
   amateur.scoutPoint = Math.max(10, carryPt + accumulatedRolePt + totalUsageBonusPt);
+  await maybeTriggerAmateurStealEvent("COLLEGE", { tier: collegeTier });
   amateur.stage = "COLLEGE_DECISION";
   amateur.currentYearInStage = 0;
 
@@ -2840,6 +2965,9 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
   const resolvedStartYear = Math.max(1, Number(startYear) || 1);
   if (resolvedStartYear === 1 && typeof amateur === "object" && amateur && amateur.draftQuestionnaires) {
     delete amateur.draftQuestionnaires;
+  }
+  if (resolvedStartYear === 1 && typeof player === "object" && player) {
+    player.stealReason = "";
   }
   amateur.backgroundHistory = label;
   const corpCountry = amateur.corpCountry || amateur.collegeCountry || amateur.hsCountry || (typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP");
@@ -3128,6 +3256,7 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
   }
 
   amateur.scoutPoint = Math.max(10, carryPt + accumulatedCorpRolePt + totalCorpTournamentBonus);
+  await maybeTriggerAmateurStealEvent("CORPORATE", { tier: corpTier });
 
   if (resolvedStartYear <= years + 1 && amateur.scoutPoint >= 88) {
     const mlbChoicesCorp = [
@@ -3199,7 +3328,11 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
       }
       if (!isTwCorp) {
         corpChoices.push({ label: `🔥 退社して独立リーグへ移り、実戦漬けで来年（${nextAge}歳）のドラフトに挑む`, value: "indie" });
-        corpChoices.push({ label: "⚾ NPB2軍参入球団（オイシックス新潟 / くふうハヤテ静岡）へ入団", value: "npb_farm_exp" });
+        if (typeof rollNpbFarmExpOffers === "function" && typeof buildNpbFarmExpOfferChoice === "function") {
+          rollNpbFarmExpOffers(player, { route: "AMATEUR", age: curAge, scoutPoint: amateur.scoutPoint }).forEach(fo => {
+            corpChoices.push(buildNpbFarmExpOfferChoice(fo, { kind: "npb_farm_exp", teamKey: fo.teamKey, salary: fo.salary }, { isProOrigin: false }));
+          });
+        }
       }
       if (curAge >= 24 || (isTwCorp && corpTier === "MEIMON")) {
         corpChoices.push({ label: isTwCorp ? "🏦 終身雇用正社員として台湾社会人（爆米花連盟）に専念する" : "🏆 ドラフト挑戦に区切りをつけ、社会人野球に専念する（ミスター社会人ルート）", value: "dedicate_corp" });
@@ -3235,6 +3368,10 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
 
       if (retryChoice === "indie") {
         await simulateIndependentLeagueFromAmateur(curAge, "社会人独立L");
+        return;
+      }
+      if (retryChoice && typeof retryChoice === "object" && retryChoice.kind === "npb_farm_exp") {
+        await enterNpbFarmExpansionLeague(curAge + 1, label, false, { teamKey: retryChoice.teamKey, salary: retryChoice.salary });
         return;
       }
       if (retryChoice === "npb_farm_exp") {
@@ -3863,8 +4000,10 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
       if (!isKrIndie && curAge <= 23) {
         retryChoices.push({ label: "⚒️ クラブ・新興社会人へ移籍する（2年後に解禁）", value: "club" });
       }
-      if (!isKrIndie) {
-        retryChoices.push({ label: "⚾ NPB2軍参入球団（オイシックス新潟 / くふうハヤテ静岡）へ入団", value: "npb_farm_exp" });
+      if (!isKrIndie && typeof rollNpbFarmExpOffers === "function" && typeof buildNpbFarmExpOfferChoice === "function") {
+        rollNpbFarmExpOffers(player, { route: "AMATEUR", age: curAge, scoutPoint: amateur.scoutPoint }).forEach(fo => {
+          retryChoices.push(buildNpbFarmExpOfferChoice(fo, { kind: "npb_farm_exp", teamKey: fo.teamKey, salary: fo.salary }, { isProOrigin: false }));
+        });
       }
       if (curAge >= 23) {
         retryChoices.push({ label: `🌟 プロ入りに区切りをつけ、${indieLeagueLabel}専念ルートへ進む`, value: "dedicate_indie" });
@@ -3904,6 +4043,10 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
         await simulateCorporate(2, curAge + 2, "独立社会人", "CLUB", false);
         return;
       }
+      if (retryChoice && typeof retryChoice === "object" && retryChoice.kind === "npb_farm_exp") {
+        await enterNpbFarmExpansionLeague(curAge + 1, indieLeagueLabel, false, { teamKey: retryChoice.teamKey, salary: retryChoice.salary });
+        return;
+      }
       if (retryChoice === "npb_farm_exp") {
         await enterNpbFarmExpansionLeague(curAge + 1, indieLeagueLabel, false);
         return;
@@ -3915,8 +4058,10 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
       const finalChoicesInd = [
         { label: `🌟 ${indieTeam}で独立リーグに専念し、独立Lの星を目指す`, value: "dedicate_indie" }
       ];
-      if (!isKrIndie) {
-        finalChoicesInd.push({ label: "⚾ NPB2軍参入球団（オイシックス新潟 / くふうハヤテ静岡）へ入団", value: "npb_farm_exp" });
+      if (!isKrIndie && typeof rollNpbFarmExpOffers === "function" && typeof buildNpbFarmExpOfferChoice === "function") {
+        rollNpbFarmExpOffers(player, { route: "AMATEUR", age: curAge, scoutPoint: amateur.scoutPoint }).forEach(fo => {
+          finalChoicesInd.push(buildNpbFarmExpOfferChoice(fo, { kind: "npb_farm_exp", teamKey: fo.teamKey, salary: fo.salary }, { isProOrigin: false }));
+        });
       }
       if (!isKrIndie && (seasonRes.titles.length >= 1 || perfRoll >= 0.70 || avgStat >= 52)) {
         const indReason26 = seasonRes.titles.length >= 1 ? "独立Lでのタイトル実績を評価" : "独立Lでの好成績を評価";
@@ -3934,6 +4079,10 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
         text: `${buildDraftSnubMessage(indSnub, "独立リーグ")}26歳を超えると事実上ドラフト指名の道は閉ざされます。\n\n独立リーグ専念・海外プロ挑戦・現役引退から進路を選択してください。`,
         choices: finalChoicesInd
       });
+      if (finalIndieChoice && typeof finalIndieChoice === "object" && finalIndieChoice.kind === "npb_farm_exp") {
+        await enterNpbFarmExpansionLeague(curAge + 1, indieLeagueLabel, false, { teamKey: finalIndieChoice.teamKey, salary: finalIndieChoice.salary });
+        return;
+      }
       if (finalIndieChoice === "npb_farm_exp") {
         await enterNpbFarmExpansionLeague(curAge + 1, indieLeagueLabel, false);
         return;
@@ -4863,19 +5012,29 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
 }
 
 // ============================================================================
-// NPB2軍参入球団（オイシックス新潟・くふうハヤテ静岡）共通入団ルート
+// NPB2軍参入球団（オイシックス新潟・ハヤテベンチャーズ静岡）共通入団ルート
 // ============================================================================
-async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュア", isFromSenryokugai = false) {
-  const pickedFarmKey = await triggerEvent({
-    title: "⚾ NPB2軍参入球団：入団先選択",
-    text: `イースタン・ウエスタン各リーグに参入しているNPB2軍球団から入団先を選択します。\n130試合制の2軍公式戦で実績を積み、秋のNPBドラフト指名（または戦力外組はNPB支配下/他リーグ復帰）を目指しましょう！\n\n（※プレー中も毎オフの進路選択や「現役引退」ボタンが利用できます）`,
-    choices: [
-      { label: "🍊 オイシックス新潟アルビレックスBC（イースタン・リーグ参入）", value: "OISIX" },
-      { label: "🌊 くふうハヤテベンチャーズ静岡（ウエスタン・リーグ参入）", value: "HAYATE" }
-    ]
-  });
+async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュア", isFromSenryokugai = false, opts = {}) {
+  let pickedFarmKey = (opts && (opts.teamKey === "OISIX" || opts.teamKey === "HAYATE")) ? opts.teamKey : null;
+  if (!pickedFarmKey) {
+    pickedFarmKey = await triggerEvent({
+      title: "⚾ NPB2軍参入球団：入団先選択",
+      text: `イースタン・ウエスタン各リーグに参入しているNPB2軍球団から入団先を選択します。\n130試合制の2軍公式戦で実績を積み、秋のNPBドラフト指名（または戦力外組はNPB支配下/他リーグ復帰）を目指しましょう！\n\n（※プレー中も毎オフの進路選択や「現役引退」ボタンが利用できます）`,
+      choices: [
+        { label: "🍊 オイシックス新潟アルビレックスBC（イースタン・リーグ参入）", value: "OISIX" },
+        { label: "🌊 ハヤテベンチャーズ静岡（ウエスタン・リーグ参入）", value: "HAYATE" }
+      ]
+    });
+  }
   const farmKey = pickedFarmKey === "HAYATE" ? "HAYATE" : "OISIX";
-  const farmTeamName = (typeof getTeamInfo === "function" ? getTeamInfo(farmKey).name : null) || (farmKey === "HAYATE" ? "くふうハヤテ静岡" : "オイシックス新潟");
+  const farmTeamInfo = typeof getTeamInfo === "function" ? getTeamInfo(farmKey) : null;
+  const farmTeamName = (farmTeamInfo && farmTeamInfo.fullName)
+    || (farmTeamInfo && farmTeamInfo.name)
+    || (farmKey === "HAYATE" ? "ハヤテベンチャーズ静岡" : "オイシックス新潟アルビレックスBC");
+  const preserveCareer = Boolean(isFromSenryokugai || (opts && opts.preserveCareer));
+  const offerSal = (opts && typeof opts.salary === "number" && opts.salary > 0)
+    ? opts.salary
+    : (isFromSenryokugai ? 380 : 280);
   const keepChallenge = {
     challengeMode: Boolean(player.challengeMode),
     challengeTargetId: player.challengeTargetId || null,
@@ -4887,11 +5046,13 @@ async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュ
     _hasReturnedFromSenryokugai: Boolean(isFromSenryokugai && (player.senryokugaiAge || 0) >= 28),
     hasNagataRuleOrigin: Boolean(player.hasNagataRuleOrigin),
     wasKboSangmu: Boolean(player.wasKboSangmu),
-    wasDraftedIkusei: Boolean(player.wasDraftedIkusei)
+    wasDraftedIkusei: Boolean(player.wasDraftedIkusei),
+    releasedByTeams: Array.isArray(player.releasedByTeams) ? [...player.releasedByTeams] : []
   };
-  const preserveProYear = isFromSenryokugai ? (player.proYear || 1) : 0;
+  const resolvedOriginType = (opts && opts.forceOriginType) || (isFromSenryokugai ? "PRO_RETURN" : "AMATEUR");
+  const preserveProYear = resolvedOriginType === "PRO_RETURN" ? (player.proYear || 1) : 0;
 
-  if (!isFromSenryokugai && typeof amateur === "object" && amateur) {
+  if (!preserveCareer && typeof amateur === "object" && amateur) {
     amateur.stage = null;
     amateur.backgroundHistory = `${originLabel}→${farmTeamName}`;
   }
@@ -4901,11 +5062,11 @@ async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュ
   if (proScr) proScr.style.display = "block";
   currentPhase = "pro";
 
-  if (!isFromSenryokugai) {
+  if (!preserveCareer) {
     setupProScreenAndBaseState({
       startAge: startAge,
       teamKey: farmKey,
-      salary: 360,
+      salary: offerSal,
       signBonus: 0,
       trust: 54,
       fanSupport: 44,
@@ -4914,15 +5075,20 @@ async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュ
       draftRank: null
     });
   } else {
+    if (typeof cleanupMlbStatusOnLeave === "function" && player.leagueMode === "MLB") {
+      cleanupMlbStatusOnLeave("NPB_FARM_EXP");
+    }
     if (typeof clearForeignLeagueTransientState === "function") {
       clearForeignLeagueTransientState("NPB_FARM_EXP");
     }
     player.teamKey = farmKey;
-    player.salary = 600;
+    player.salary = offerSal;
     player.contractYearsLeft = 0;
     player.contractAnnualSalary = 0;
     player.isMultiYearContract = false;
     player.managerTrust = 54;
+    if (opts && typeof opts.nextAge === "number") player.age = opts.nextAge;
+    if (opts && typeof opts.nextYear === "number") player.calendarYear = opts.nextYear;
     player.current1 = createStatObject(player.isPitcher);
     player.current2 = createStatObject(player.isPitcher);
     player.currentMonthlyStats = [];
@@ -4936,10 +5102,11 @@ async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュ
   player.leagueMode = "NPB_FARM_EXP";
   player.proYear = preserveProYear;
   player.hasPlayedNpbFarmExp = true;
-  player.farmExpOriginType = isFromSenryokugai ? "PRO_RETURN" : "AMATEUR";
+  player.farmExpOriginType = resolvedOriginType;
   player.farmExpOriginLabel = originLabel;
   player.farmExpYearsInRow = 1;
   player.isIkusei = false;
+  player.ikuseiType = "NONE";
   player._inOffseasonWrap = false;
 
   if (typeof recordCareerHighlight === "function") {

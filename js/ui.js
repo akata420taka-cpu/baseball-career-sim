@@ -984,7 +984,7 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     totalText = safeFormatEventMoney(totalNum);
   }
   if (Number.isFinite(salaryNum) && !salaryText) salaryText = safeFormatEventMoney(salaryNum);
-  if ((leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL") && yearsNum === 1 && !diffText && !rivalCompText && Number.isFinite(salaryNum)
+  if ((leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL" || leagueCode === "NPB2軍") && yearsNum === 1 && !diffText && !rivalCompText && Number.isFinite(salaryNum)
       && typeof player !== "undefined" && player && typeof player.salary === "number" && Number.isFinite(player.salary) && player.salary > 0) {
     const salDiffMan = Math.round(salaryNum - player.salary);
     if (salDiffMan > 0) diffText = `▲${safeFormatEventMoney(salDiffMan)}`;
@@ -1054,6 +1054,12 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
       slotTag = "CPBL・洋將枠";
       slotClass = "is-asian";
     }
+  } else if (leagueCode === "NPB2軍") {
+    const farmDiv = resolvedTeamInfo && resolvedTeamInfo.league === "E"
+      ? "イースタン"
+      : (resolvedTeamInfo && resolvedTeamInfo.league === "W" ? "ウエスタン" : "");
+    slotTag = farmDiv ? `NPB2軍・${farmDiv}` : "NPB2軍参入";
+    slotClass = "is-ikusei";
   } else if (leagueCode) {
     slotTag = leagueCode;
   }
@@ -1151,6 +1157,7 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     else if (offerObj.isStarImport) roleText = "主力助っ人";
     else if (offerObj.contenderLabel) roleText = offerObj.contenderLabel;
     else if (leagueCode === "KBO" || leagueCode === "CPBL") roleText = "一軍戦力";
+    else if (leagueCode === "NPB2軍") roleText = "2軍公式戦(130試合)";
     else roleText = "支配下戦力";
   }
 
@@ -1302,15 +1309,15 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
         roleText,
         startStatusLabel,
         headTag,
-        (leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL") && yearsNum === 1 ? rivalCompText : "",
-        (leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL") && yearsNum === 1 && rivalCompText ? "定位置競争" : "",
+        (leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL" || leagueCode === "NPB2軍") && yearsNum === 1 ? rivalCompText : "",
+        (leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL" || leagueCode === "NPB2軍") && yearsNum === 1 && rivalCompText ? "定位置競争" : "",
         ...termTags,
         ...badges.map(b => b.text)
       ]
         .map(stripNoteKey)
         .filter(k => k.length >= 2)
     : [];
-  const redundantOfferNoteRe = /^(?:単年(?:契約)?|複数年(?:契約|保証)?|マイナー(?:契約|招待)?(?:3A|2A|1A|R|DSL)?|招待選手|スプリット(?:変動|契約|条件)?|メジャー(?:保証|契約|\/マイナー連動)|オプトアウト付?|\d+年目オプトアウト|NTC|トレード拒否権?|25歳未満ルール|年俸後払い(?:あり)?|育成(?:・?単年|枠|契約|オファー|スタート|枠・支配下昇格狙い)?|支配下(?:・?単年|登録|戦力|選手契約|契約)?|支配下昇格狙い|一軍戦力|開幕メジャー|(?:3A|2A|1A|R|DSL)スタート|外国人枠(?:・育成契約|・主力助っ人)?|一般外国人枠|アジアクォーター枠|アジア枠|洋將枠|ローカル枠|育成洋將|NPB(?:\([セパ]\))?(?:・?(?:支配下|育成枠?))?|KBO(?:・?(?:ローカル枠|アジア枠|一般外国人枠))?|CPBL(?:・?(?:ローカル枠|洋將枠|育成洋將))?|NPB移籍|MLB|KBO|CPBL|セ|パ|セ・リーグ|パ・リーグ|古巣|元所属|補強ポジション合致|補強最優先|主力(?:確約|・中核保証|枠|助っ人)?|レジェンド助っ人|[ABC]等級|[AB]級|10年破億級(?:超大型契約)?|ステップアップ|保留権放棄・?自由契約|自由契約(?:\(1\/15(?:議約期限)?後\))?|1\/15(?:議約期限)?後|母国復帰|海外移籍|12球団未所属|12球団未優勝|未所属球団|未制覇球団|単一球団途切れ|一生一球団継続|定位置[:：]?(?:穴場|標準|激戦)(?:\(\d+\))?)$/;
+  const redundantOfferNoteRe = /^(?:単年(?:契約)?|複数年(?:契約|保証)?|マイナー(?:契約|招待)?(?:3A|2A|1A|R|DSL)?|招待選手|スプリット(?:変動|契約|条件)?|メジャー(?:保証|契約|\/マイナー連動)|オプトアウト付?|\d+年目オプトアウト|NTC|トレード拒否権?|25歳未満ルール|年俸後払い(?:あり)?|育成(?:・?単年|枠|契約|オファー|スタート|枠・支配下昇格狙い)?|支配下(?:・?単年|登録|戦力|選手契約|契約)?|支配下昇格狙い|一軍戦力|開幕メジャー|(?:3A|2A|1A|R|DSL)スタート|外国人枠(?:・育成契約|・主力助っ人)?|一般外国人枠|アジアクォーター枠|アジア枠|洋將枠|ローカル枠|育成洋將|NPB(?:\([セパ]\))?(?:・?(?:支配下|育成枠?))?|NPB2軍(?:・?(?:イースタン|ウエスタン|参入))?|イースタン(?:・?リーグ(?:参入)?)?|ウエスタン(?:・?リーグ(?:参入)?)?|2軍公式戦(?:\(130試合\))?|KBO(?:・?(?:ローカル枠|アジア枠|一般外国人枠))?|CPBL(?:・?(?:ローカル枠|洋將枠|育成洋將))?|NPB移籍|MLB|KBO|CPBL|セ|パ|セ・リーグ|パ・リーグ|古巣|元所属|補強ポジション合致|補強最優先|主力(?:確約|・中核保証|枠|助っ人)?|レジェンド助っ人|[ABC]等級|[AB]級|10年破億級(?:超大型契約)?|ステップアップ|保留権放棄・?自由契約|自由契約(?:\(1\/15(?:議約期限)?後\))?|1\/15(?:議約期限)?後|母国復帰|海外移籍|12球団未所属|12球団未優勝|未所属球団|未制覇球団|単一球団途切れ|一生一球団継続|定位置[:：]?(?:穴場|標準|激戦)(?:\(\d+\))?)$/;
   const filterOfferNoteSegment = (rawSeg) => {
     const trimmed = String(rawSeg || "").trim();
     if (!trimmed) return "";
@@ -1672,7 +1679,7 @@ function triggerEvent(evData) {
             let thirdLbl = parsed.totalCellLabel || "契約総額";
             let thirdVal = parsed.totalText || "—";
             let thirdCls = thirdVal === "—" ? "is-muted" : "is-total";
-            if ((parsed.leagueCode === "NPB" || parsed.leagueCode === "KBO" || parsed.leagueCode === "CPBL" || parsed.leagueCode === "MLB") && parsed.yearsNum === 1) {
+            if ((parsed.leagueCode === "NPB" || parsed.leagueCode === "KBO" || parsed.leagueCode === "CPBL" || parsed.leagueCode === "MLB" || parsed.leagueCode === "NPB2軍") && parsed.yearsNum === 1) {
               if (parsed.rivalCompText) {
                 thirdLbl = "定位置競争";
                 thirdVal = parsed.rivalCompText;
@@ -1749,7 +1756,7 @@ function triggerEvent(evData) {
             if (parsed.diffText) {
               const dCls = /^▲|^\+/.test(parsed.diffText) ? "is-up" : (/^▼|^-/.test(parsed.diffText) ? "is-down" : "");
               cells.push({ lbl: "年俸増減", val: parsed.diffText, cls: dCls });
-            } else if (parsed.totalText) {
+            } else if (parsed.totalText && parsed.yearsNum !== 1) {
               cells.push({ lbl: "契約総額", val: parsed.totalText });
             }
             if (parsed.roleText) cells.push({ lbl: "期待役割", val: parsed.roleText });
@@ -8110,10 +8117,15 @@ function downloadResultImage() {
   
   html2canvas(targetElement, {
     scale: 2, 
-    backgroundColor: "#fffaf0"
+    backgroundColor: "#fffaf0",
+    ignoreElements: (el) => Boolean(
+      el &&
+      ((el.getAttribute && el.getAttribute("data-html2canvas-ignore") === "true") ||
+        (el.classList && el.classList.contains("no-capture")))
+    )
   }).then(canvas => {
     const link = document.createElement("a");
-    link.download = `${player.name}_プロ野球人生の結果.png`;
+    link.download = `${player.name}_GBC_キャリア結果.png`;
     link.href = canvas.toDataURL("image/png");
     link.click();
   });
@@ -8125,7 +8137,7 @@ function copyResultText() {
   const scoreText = document.getElementById("retireScore")?.innerText || "";
   const summaryEl = document.getElementById("retireStatsSummary");
   const summaryLines = summaryEl ? summaryEl.innerText.trim() : "";
-  const shareText = `⚾ 野球キャリアシミュレーター 結果\n${nameText}\n${rankText}\n${scoreText}\n\n${summaryLines}`;
+  const shareText = `⚾ GLOBAL BASEBALL CAREER (GBC) 結果\n${nameText}\n${rankText}\n${scoreText}\n\n${summaryLines}\n\n#GBC`;
 
   const btn = document.getElementById("copyResultBtn");
   const markCopied = () => {

@@ -763,9 +763,26 @@ function calculateDraftEvalPt(bgLabel, startAge) {
   const extraIndieAgePenalty = bgLabel.includes("独立") ? Math.max(0, (startAge || 19) - 21) * 2 : 0;
   const agePenalty = (bgLabel === "高卒" ? 0 : (bgLabel === "大卒" ? 2 : (isYoungHsCorp ? 1 : 3))) + extraCorpAgePenalty + corpOver25NoTitlePenalty + extraIndieAgePenalty;
   const leftyPitcherBonus = (player.isPitcher && player.throws === "L") ? 2 : 0;
-  const evalPt = pt - agePenalty + abilityAdj + amatPerf.perfAdj + leftyPitcherBonus;
+  let evalPt = pt - agePenalty + abilityAdj + amatPerf.perfAdj + leftyPitcherBonus;
+  if (player && player.stealReason) {
+    // 訳あり大物（評価落ち）：ドラフト評価に一時的なマイナス補正を掛けて5位〜育成の下位指名圏へ落とす
+    evalPt = Math.min(39, evalPt - 16);
+  }
   const maxDraftRankFloor = amatPerf.maxDraftRankFloor || 1;
   return { pt, avgStat, maxStat, evalPt, maxDraftRankFloor };
+}
+
+function getDraftStealFlavorComment(stealReason) {
+  if (stealReason === "INJURY_DROP") {
+    return "「最終学年の故障で順位を落としたが素材はドラ1級。完治後の大化けに懸けて下位で確保した」（担当スカウト評）";
+  }
+  if (stealReason === "HIDDEN_SCHOOL") {
+    return "「地方・無名環境ゆえ全国実績は乏しいが、現場スカウトが密かに推していた“地方の隠し玉”」（担当スカウト評）";
+  }
+  if (stealReason === "LATE_BLOOM") {
+    return "「控え期間が長く評価を落としたが、最終盤の急成長ぶりから伸びしろは上位級と踏んだ未完の大器」（担当スカウト評）";
+  }
+  return "";
 }
 
 /**
@@ -779,7 +796,7 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
   const promisedCorpTier = draftOptions && draftOptions.promisedCorpTier ? draftOptions.promisedCorpTier : null;
   const liveJitter = (bgLabel === "大卒" && draftOptions) ? Math.round((Math.random() - 0.45) * 6) : 0;
   const evalPt = baseEvalPt + liveJitter;
-  const isGeniusDraft = ((evalPt >= 78 || player.isGenius) && (maxDraftRankFloor || 1) === 1);
+  const isGeniusDraft = (!player.stealReason && (evalPt >= 78 || player.isGenius) && (maxDraftRankFloor || 1) === 1);
 
   let draftRank = 6;
   if (isKBO) {
@@ -802,6 +819,9 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
 
   if ((maxDraftRankFloor || 1) > 1 && draftRank < maxDraftRankFloor) {
     draftRank = maxDraftRankFloor;
+  }
+  if (player && player.stealReason && draftRank < 5) {
+    draftRank = 5 + Math.floor(Math.random() * 3);
   }
 
   const isCorporateBg = bgLabel.includes("社会人") && !bgLabel.includes("独立");
@@ -902,6 +922,10 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
     ? `ドラフト本指名は見送られましたが、<b>${draftedTeamName}</b>から<b>${ikuseiRoleLabel}</b>としての契約オファーが届きました！2軍でアピールして正式登録（支配下昇格）を目指します。`
     : `<b>${draftedTeamName}</b>から <b>${draftRank}巡目</b> で指名されました！（母国リーグのためローカル選手枠として契約）`;
   const titleBadgeLine = allAmatTitles.length > 0 ? `<div><b>🏅 アマチュア実績:</b> ${allAmatTitles.join("・")}</div>` : "";
+  const asianStealComment = getDraftStealFlavorComment(player.stealReason);
+  const asianStealLine = asianStealComment
+    ? `<div style="margin-top:6px; padding:6px 8px; background:#fffbeb; border-radius:6px; color:#92400e; font-size:12px;">💬 <b>指名コメント:</b> ${asianStealComment}</div>`
+    : "";
 
   const draftHtml = `
     <div class="draft-stage-banner" style="background:${draftBannerBg};">
@@ -926,6 +950,7 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
     <div class="draft-meta-note">
       <div>${draftDescLine}</div>
       ${titleBadgeLine}
+      ${asianStealLine}
     </div>
   `;
 
@@ -978,6 +1003,15 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
       player.potentials[k] = Math.min(98, (player.potentials[k] || 55) + rankBoost + (mainKeys.includes(k) && draftRank === 1 ? 2 : 0));
     });
   }
+  if (typeof rollHiddenPotentialOnDraft === "function") {
+    rollHiddenPotentialOnDraft(player, {
+      isLowOrIkusei: isIkuseiDraft || Number(draftRank) >= 5,
+      isGeniusDraft
+    });
+  }
+  if (typeof applyHiddenPotentialCapRelief === "function") {
+    applyHiddenPotentialCapRelief(player);
+  }
   player.uniformNumber = assignedUniform;
   player.previousUniformNumber = null;
   initNPBAdaptationProfile(bgLabel);
@@ -993,6 +1027,7 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
     draftLog += `${draftedTeamName}から 【${draftRank}巡目】 指名を受けました！（ローカル枠 / 契約金${formatMoney(signBonus)}円 / 年俸${formatMoney(initSal)}円）<br>`;
   }
   if (allAmatTitles.length > 0) draftLog += `[アマ実績: ${allAmatTitles.join("、")}] `;
+  if (asianStealComment) draftLog += `<br>💬 ${asianStealComment}`;
   draftLog += `</div>`;
 
   document.getElementById("gameLog").innerHTML = draftLog;
@@ -1032,7 +1067,7 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   const evalPt = baseEvalPt + liveJitter;
 
   let draftRank = 6;
-  let isGeniusDraft = ((evalPt >= 78 || player.isGenius) && (maxDraftRankFloor || 1) === 1);
+  let isGeniusDraft = (!player.stealReason && (evalPt >= 78 || player.isGenius) && (maxDraftRankFloor || 1) === 1);
 
   const isCorporateBg = bgLabel.includes("社会人") && !bgLabel.includes("独立");
   const isIndieBg = bgLabel.includes("独立");
@@ -1078,9 +1113,12 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   // 大学・社会人で控えや準レギュラー止まりだった選手は上位指名（1〜3位）されないよう上限を適用
   if ((maxDraftRankFloor || 1) > 1 && draftRank < maxDraftRankFloor) {
     draftRank = maxDraftRankFloor;
-  } else if (!forceIkusei && (maxDraftRankFloor || 1) === 1 && publicizedFirstKeys.length > 0) {
+  } else if (!player.stealReason && !forceIkusei && (maxDraftRankFloor || 1) === 1 && publicizedFirstKeys.length > 0) {
     // 1位公言球団が存在する場合は確実にドラフト1位指名へ
     draftRank = 1;
+  }
+  if (player && player.stealReason && draftRank < 5) {
+    draftRank = 5 + Math.floor(Math.random() * 3);
   }
 
   const trustMap = { 1: 65, 2: 60, 3: 55, 4: 50, 5: 46, 6: 42, 7: 39, 8: 36 };
@@ -1348,6 +1386,10 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   const teamIdentityLine = draftedTeamInfo.identity
     ? `<div><b>🏟️ 球団カラー:</b> ${draftedTeamInfo.identity}（${draftedTeamInfo.needNote || "戦力バランス重視"}）</div>`
     : "";
+  const npbStealComment = getDraftStealFlavorComment(player.stealReason);
+  const npbStealLine = npbStealComment
+    ? `<div style="margin-top:6px; padding:6px 8px; background:#fffbeb; border-radius:6px; color:#92400e; font-size:12px;">💬 <b>指名コメント:</b> ${npbStealComment}</div>`
+    : "";
   if (draft1stType === "COMPETE" && typeof triggerCelebrationEffect === "function") {
     triggerCelebrationEffect(`🏆 ${competeTeamNames.length}球団競合 ドラフト1位指名！`);
   }
@@ -1383,6 +1425,7 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
       <div>${draftDescLine}</div>
       ${teamIdentityLine}
       ${titleBadgeLine}
+      ${npbStealLine}
     </div>
   `;
 
@@ -1435,6 +1478,15 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
       player.potentials[k] = Math.min(98, nextPot);
     });
   }
+  if (typeof rollHiddenPotentialOnDraft === "function") {
+    rollHiddenPotentialOnDraft(player, {
+      isLowOrIkusei: isIkuseiDraft || Number(draftRank) >= 5,
+      isGeniusDraft
+    });
+  }
+  if (typeof applyHiddenPotentialCapRelief === "function") {
+    applyHiddenPotentialCapRelief(player);
+  }
   player.uniformNumber = assignedUniform;
   player.previousUniformNumber = null;
   initNPBAdaptationProfile(bgLabel);
@@ -1454,6 +1506,7 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   }
   draftLog += `（出身: ${bgLabel} / ${isIkuseiDraft ? "支度金" : "契約金"}: ${formatMoney(signBonus)}円 / 初年度年俸: ${formatMoney(initSal)}円）<br>`;
   if (allAmatTitles.length > 0) draftLog += `[アマ実績: ${allAmatTitles.join("、")}] `;
+  if (npbStealComment) draftLog += `<br>💬 ${npbStealComment}`;
   draftLog += `</div>`;
 
   document.getElementById("gameLog").innerHTML = draftLog;

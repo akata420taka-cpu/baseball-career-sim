@@ -5519,7 +5519,7 @@ const REPLAY_PATH_DEFS = [
   { id: "COLLEGE_GRAD", label: "大卒ルート", category: "出身・経歴", desc: "大学野球（日本・米国）を経てプロ入り" },
   { id: "CORPORATE_GRAD", label: "社会人野球ルート", category: "出身・経歴", desc: "社会人野球を経てプロ入り" },
   { id: "JP_INDIE_START", label: "日本独立リーグ経由", category: "特別経路", desc: "日本独立リーグでプレーした経歴を持つ" },
-  { id: "NPB_FARM_EXP_START", label: "NPB2軍参入球団経由", category: "特別経路", desc: "オイシックス／くふうハヤテでプレー" },
+  { id: "NPB_FARM_EXP_START", label: "NPB2軍参入球団経由", category: "特別経路", desc: "オイシックス／ハヤテベンチャーズ静岡でプレー" },
   { id: "MLB_DIRECT_OR_STUDY", label: "米国高卒・MLB直行ルート", category: "海外経路", desc: "米国高校・MLBドラフト等から海外挑戦" },
   { id: "ASIAN_ROUTE", label: "KBO・CPBL出身／アジア経路", category: "海外経路", desc: "KBO・CPBL起源またはアジア圏リーグを経由" }
 ];

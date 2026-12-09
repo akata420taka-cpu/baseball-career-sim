@@ -5,6 +5,61 @@
  * @param {Array} [extraChoices]
  * @returns {Array}
  */
+function recordReleasedByTeam(p = player, teamKey = p?.teamKey) {
+  if (!p || !teamKey) return;
+  if (!Array.isArray(p.releasedByTeams)) p.releasedByTeams = [];
+  if (!p.releasedByTeams.includes(teamKey)) {
+    p.releasedByTeams.push(teamKey);
+  }
+}
+
+function removeReleasedByTeam(p = player, teamKey = p?.teamKey) {
+  if (!p || !teamKey || !Array.isArray(p.releasedByTeams)) return;
+  p.releasedByTeams = p.releasedByTeams.filter(k => k !== teamKey);
+}
+
+function isReleasedByTeam(p = player, teamKey) {
+  if (!p || !teamKey || !Array.isArray(p.releasedByTeams)) return false;
+  return p.releasedByTeams.includes(teamKey);
+}
+
+function rollExceptionalReacquireTeam(p = player, statsObj = null, titles = [], opts = {}) {
+  if (!p || typeof teamsData === "undefined") return null;
+  const releasedList = Array.isArray(p.releasedByTeams)
+    ? p.releasedByTeams.filter(k => k && teamsData[k] && k !== opts.excludeKey)
+    : [];
+  if (releasedList.length === 0) return null;
+
+  const keys = typeof getStatKeys === "function" ? getStatKeys(Boolean(p.isPitcher)) : [];
+  const ovr = keys.length > 0
+    ? keys.reduce((acc, k) => acc + (p.stats?.[k] || 0), 0) / keys.length
+    : 0;
+  if (ovr < 58) return null;
+
+  const titleCnt = Array.isArray(titles) ? titles.length : 0;
+  let hasDominantStats = false;
+  if (statsObj && typeof statsObj === "object") {
+    if (p.isPitcher) {
+      const ipOuts = statsObj.ipOuts || 0;
+      const era = typeof calcPitcherRates === "function" ? parseFloat(calcPitcherRates(statsObj).era) : NaN;
+      hasDominantStats = ipOuts >= 270 && !isNaN(era) && era <= 2.60;
+    } else {
+      const pa = (statsObj.ab || 0) + (statsObj.bb || 0) + (statsObj.hbp || 0) + (statsObj.sf || 0);
+      const ops = typeof calcRates === "function" ? (parseFloat(calcRates(statsObj).ops) || 0) : 0;
+      hasDominantStats = pa >= 350 && ops >= 0.850;
+    }
+  }
+  const hasExceptionalPerf = titleCnt >= 1
+    || Boolean(opts.hasMvp)
+    || Boolean(opts.isOverwhelming)
+    || opts.perfGrade === "DOMINANT"
+    || hasDominantStats;
+  if (!hasExceptionalPerf) return null;
+
+  if (Math.random() >= 0.08) return null;
+  return releasedList[Math.floor(Math.random() * releasedList.length)];
+}
+
 function getOffseasonPositionTag(reasonHint = "オフ移籍・契約判定", p = player) {
   const elig = typeof getPlayerEligibility === "function"
     ? getPlayerEligibility(p, typeof amateur !== "undefined" ? amateur : {})
@@ -4495,7 +4550,10 @@ function calculateNpbReturnContract(p = player, opts = {}) {
   const mlbGames = Math.max(getMlbCareerGames(p), mlbPed.mlbCareerG || 0);
   const age = p.age || 25;
   const legacy = evaluatePreTransferNpbLegacy(p);
-  const isFormerTeam = Boolean(opts.isFormerTeam || (opts.teamKey && legacy.lastNpbTeamKey && opts.teamKey === legacy.lastNpbTeamKey));
+  const isReleasedTeam = isReleasedByTeam(p, opts.teamKey);
+  const isFormerTeam = !isReleasedTeam && !opts.isExceptionalReacquire && Boolean(
+    opts.isFormerTeam || (opts.teamKey && legacy.lastNpbTeamKey && opts.teamKey === legacy.lastNpbTeamKey)
+  );
   const hasPlayedNpb = typeof hasNpbDraftOrPlayHistory === "function"
     ? hasNpbDraftOrPlayHistory(p)
     : Boolean(p.hasPlayedNPB || (p.npbServiceYears || 0) > 0);
@@ -5445,7 +5503,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
   if (isDslOrRookieMinor(p)) {
     if (!mlbPed.forbidNpbIkusei && !blockDirectNpbForUnplayedJp && !(hcImp === "KR" && p.militaryStatus === "PENDING") && !opts.requireGood3APerf && !hasProTitlesMlb && isEligibleForMinorToNpbIkuseiOffer(p)) {
       const ikCountDsl = age <= 23 && avgStat >= 52 ? 2 : 1;
-      const ikKeysDsl = Object.keys(teamsData).sort(() => Math.random() - 0.5).slice(0, ikCountDsl);
+      const ikKeysDsl = Object.keys(teamsData).filter(k => !isReleasedByTeam(p, k)).sort(() => Math.random() - 0.5).slice(0, ikCountDsl);
       const npbIkDslOffers = ikKeysDsl.map(k => ({
         league: "NPB",
         teamKey: k,
@@ -5461,7 +5519,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
   if (!isAtLeast3A) {
     if (!mlbPed.forbidNpbIkusei && !blockDirectNpbForUnplayedJp && !(hcImp === "KR" && p.militaryStatus === "PENDING") && !opts.requireGood3APerf && !hasProTitlesMlb && isEligibleForMinorToNpbIkuseiOffer(p)) {
       const ikCount = age <= 23 && avgStat >= 52 ? 2 : 1;
-      const ikKeys = Object.keys(teamsData).sort(() => Math.random() - 0.5).slice(0, ikCount);
+      const ikKeys = Object.keys(teamsData).filter(k => !isReleasedByTeam(p, k)).sort(() => Math.random() - 0.5).slice(0, ikCount);
       const npbIkOffers = ikKeys.map(k => ({
         league: "NPB",
         teamKey: k,
@@ -5607,22 +5665,38 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
   }
 
   const legacyImp = typeof evaluatePreTransferNpbLegacy === "function" ? evaluatePreTransferNpbLegacy(p) : { lastNpbTeamKey: null };
-  const formerKeyImp = (p.npbLastTeamKey && teamsData[p.npbLastTeamKey])
+  const rawFormerKeyImp = (p.npbLastTeamKey && teamsData[p.npbLastTeamKey])
     ? p.npbLastTeamKey
     : (legacyImp.lastNpbTeamKey && teamsData[legacyImp.lastNpbTeamKey] ? legacyImp.lastNpbTeamKey : null);
+  const formerKeyImp = (rawFormerKeyImp && !isReleasedByTeam(p, rawFormerKeyImp)) ? rawFormerKeyImp : null;
   const pickKeys = (obj, n, firstKey = null) => {
-    const rest = Object.keys(obj).filter(k => k !== firstKey).sort(() => Math.random() - 0.5);
-    if (firstKey && obj[firstKey] && n > 0) return [firstKey, ...rest.slice(0, Math.max(0, n - 1))];
+    const rest = Object.keys(obj)
+      .filter(k => k !== firstKey && !(obj === teamsData && isReleasedByTeam(p, k)))
+      .sort(() => Math.random() - 0.5);
+    if (firstKey && obj[firstKey] && !(obj === teamsData && isReleasedByTeam(p, firstKey)) && n > 0) {
+      return [firstKey, ...rest.slice(0, Math.max(0, n - 1))];
+    }
     return rest.slice(0, n);
   };
   const srcLgImp = opts.sourceLeague || ((p.leagueMode === "KBO" || p.leagueMode === "CPBL") ? p.leagueMode : "MLB");
   const npbCalcImp = calculateNpbReturnContract(p, { sourceLeague: srcLgImp, isFromDFA: Boolean(opts.isFromDFA) });
-  let npbOffers = (npbCalcImp.requiresDraft ? [] : pickKeys(teamsData, npbCount, formerKeyImp)).map(k => {
-    const isFormerImp = Boolean(formerKeyImp && k === formerKeyImp);
+  const refTitlesImp = (lastHist && Array.isArray(lastHist.titles)) ? lastHist.titles : [];
+  const exceptionalKeyImp = (!npbCalcImp.requiresDraft && npbCount > 0)
+    ? rollExceptionalReacquireTeam(p, evalStats, refTitlesImp, { perfGrade: npbCalcImp.perfGrade, excludeKey: formerKeyImp })
+    : null;
+  const pickedNpbKeysImp = npbCalcImp.requiresDraft ? [] : pickKeys(teamsData, npbCount, formerKeyImp);
+  if (exceptionalKeyImp && !pickedNpbKeysImp.includes(exceptionalKeyImp)) {
+    if (pickedNpbKeysImp.length < npbCount) pickedNpbKeysImp.push(exceptionalKeyImp);
+    else if (pickedNpbKeysImp.length > 0) pickedNpbKeysImp[pickedNpbKeysImp.length - 1] = exceptionalKeyImp;
+  }
+  let npbOffers = pickedNpbKeysImp.map(k => {
+    const isExceptionalImp = Boolean(exceptionalKeyImp && k === exceptionalKeyImp);
+    const isFormerImp = !isExceptionalImp && Boolean(formerKeyImp && k === formerKeyImp);
     const teamCalc = calculateNpbReturnContract(p, {
       sourceLeague: srcLgImp,
       teamKey: k,
       isFormerTeam: isFormerImp,
+      isExceptionalReacquire: isExceptionalImp,
       isFromDFA: Boolean(opts.isFromDFA),
       applyMarketVariance: !isFormerImp
     });
@@ -5634,6 +5708,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
       salary: teamCalc.salary,
       years: teamCalc.years || 1,
       isFormerTeam: isFormerImp,
+      isExceptionalReacquire: isExceptionalImp,
       isIkusei: false,
       isLegendImport: vetPedImp.isMlbLegendTier || teamCalc.legacy?.tier === "S",
       isStarImport: vetPedImp.hasStrongMlbPedigree || teamCalc.legacy?.tier === "A"

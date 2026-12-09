@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>野球キャリアシミュレーター</title>
+  <title>GLOBAL BASEBALL CAREER (GBC)｜プロ野球人生シミュレーター</title>
   <!-- 画像保存用のライブラリ html2canvas を読み込み -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <link rel="stylesheet" href="styles.css">
@@ -951,9 +951,12 @@
   <div class="top-bar">
     <div class="brand-wrap">
       <span class="brand-emblem">⚾</span>
-      <div>
-        <h1 style="margin-bottom: 0;">野球キャリアシミュレーター</h1>
-        <span class="brand-sub">PRO BASEBALL FRANCHISE &amp; PLAYER LIFE</span>
+      <div class="brand-titles">
+        <h1 style="margin-bottom: 0;">
+          <span class="brand-title-full">GLOBAL BASEBALL CAREER</span>
+          <span class="brand-title-short" aria-hidden="true">GBC</span>
+        </h1>
+        <span class="brand-sub">グローバル・ベースボール・キャリア（GBC）｜プロ野球人生シミュレーター</span>
       </div>
     </div>
     <div class="top-actions">
@@ -1304,10 +1307,14 @@
 
       <div id="retirementScreen">
         <div id="retireCard">
+          <div class="retire-brand-header">⚾ GLOBAL BASEBALL CAREER (GBC)</div>
           <div class="retire-title">⚾ 現役引退 ⚾</div>
           <h2 id="retirePlayerName" style="color: #2b6cb0; margin-top: 0; margin-bottom: 5px;"></h2>
           <div class="retire-rank" id="retireRankTitle">肩書: プロ野球選手</div>
           <div class="retire-score" id="retireScore">⭐ キャリアスコア: 0 pt</div>
+          <div class="retire-score-restart-wrap no-capture" data-html2canvas-ignore="true">
+            <button type="button" id="retireTopRestartBtn" class="retire-top-restart-btn" onclick="startNewCareerFromRetirement()">🔄 新しい選手で始める</button>
+          </div>
           
           <div style="margin: 15px 0; font-size: 15px; color: #1a202c; background: white; padding: 15px; border-radius: 8px; border: 1px solid #cbd5e0; text-align: left; line-height: 1.8; display: inline-block; min-width: 80%;" id="retireStatsSummary">
           </div>
