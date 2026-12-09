@@ -1539,7 +1539,7 @@ th {
   position: fixed;
   top: 14px;
   right: 16px;
-  z-index: 10100;
+  z-index: 9900;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2422,7 +2422,7 @@ body.mobile-ui .game-toast-container {
   bottom: 138px;
   right: 8px;
   left: 8px;
-  z-index: 10100;
+  z-index: 9900;
 }
 
 .quick-season-stats-bar {

@@ -777,9 +777,12 @@ function buildAsianLeagueOfferPreview(routeType) {
   }
   const poolObj = isKBO ? kboTeamsData : cpblTeamsData;
   const allKeys = Object.keys(poolObj);
-  const availKeys = player.leagueMode === targetMode ? allKeys.filter(k => k !== player.teamKey) : allKeys;
+  const availKeys = player.leagueMode === targetMode ? allKeys.filter(k => String(k) !== String(player.teamKey)) : allKeys;
   const pickedKey = availKeys[Math.floor(Math.random() * availKeys.length)] || allKeys[0];
   const teamName = poolObj[pickedKey].name;
+  const displayTeamName = typeof formatOfferTeamName === "function"
+    ? formatOfferTeamName(pickedKey, targetMode, teamName)
+    : teamName;
 
   const keys = getStatKeys(player.isPitcher);
   const avgStat = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
@@ -870,6 +873,7 @@ function buildAsianLeagueOfferPreview(routeType) {
     teamKey: pickedKey,
     leagueMode: targetMode,
     teamName,
+    displayTeamName,
     kboSlotType,
     isIkuseiContract: isCpblIkuseiForeign,
     salary: offeredSal,
@@ -1290,27 +1294,29 @@ function formatFAStatusForMultiYearOffer() {
     if (typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, "KBO")) {
       return "・KBO外国人枠（単年・複数年契約／FA権対象外）";
     }
-    const is4YrColKbo = typeof isFourYearCollegeGradPlayer === "function"
-      ? isFourYearCollegeGradPlayer(player, typeof amateur !== "undefined" ? amateur : null)
-      : Boolean(player.isFourYearCollegeGrad);
-    const reqKboFa = is4YrColKbo ? 7 : 8;
     const curKboYrs = player.kboYearsCount || 1;
-    const remKboFa = Math.max(0, reqKboFa - curKboYrs);
+    const kboFaSt = typeof getAsianFaStatus === "function"
+      ? getAsianFaStatus(player, typeof amateur !== "undefined" ? amateur : null, "KBO")
+      : { isReacquireMode: false, remainYears: Math.max(0, (Boolean(player.isFourYearCollegeGrad) ? 7 : 8) - curKboYrs), isEligible: false };
     const remKboPost = Math.max(0, 7 - curKboYrs);
-    return `・KBO FA資格：${remKboFa === 0 ? "取得済" : `あと${remKboFa}年`}\n・MLBポスティング：${remKboPost === 0 ? "資格あり" : `あと${remKboPost}年`}`;
+    const kboFaLine = kboFaSt.isEligible
+      ? "取得済"
+      : (kboFaSt.isReacquireMode ? `再取得まであと${kboFaSt.remainYears}年` : `あと${kboFaSt.remainYears}年`);
+    return `・KBO FA資格：${kboFaLine}\n・MLBポスティング：${remKboPost === 0 ? "資格あり" : `あと${remKboPost}年`}`;
   }
   if (player.leagueMode === "CPBL") {
     if (typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, "CPBL")) {
       return "・CPBL外国人枠（単年・複数年契約／FA権対象外）";
     }
-    const is4YrColCpbl = typeof isFourYearCollegeGradPlayer === "function"
-      ? isFourYearCollegeGradPlayer(player, typeof amateur !== "undefined" ? amateur : null)
-      : Boolean(player.isFourYearCollegeGrad);
-    const reqCpblFa = is4YrColCpbl ? 8 : 9;
     const curCpblYrs = player.cpblServiceYears || 0;
-    const remCpblFa = Math.max(0, reqCpblFa - curCpblYrs);
+    const cpblFaSt = typeof getAsianFaStatus === "function"
+      ? getAsianFaStatus(player, typeof amateur !== "undefined" ? amateur : null, "CPBL")
+      : { isReacquireMode: false, remainYears: Math.max(0, (Boolean(player.isFourYearCollegeGrad) ? 8 : 9) - curCpblYrs), isEligible: false };
     const remCpblPost = Math.max(0, 3 - curCpblYrs);
-    return `・CPBL FA資格：${remCpblFa === 0 ? "取得済" : `あと${remCpblFa}年`}\n・旅外球員資格：${remCpblPost === 0 ? "取得済" : `あと${remCpblPost}年`}`;
+    const cpblFaLine = cpblFaSt.isEligible
+      ? "取得済"
+      : (cpblFaSt.isReacquireMode ? `再取得まであと${cpblFaSt.remainYears}年` : `あと${cpblFaSt.remainYears}年`);
+    return `・CPBL FA資格：${cpblFaLine}\n・旅外球員資格：${remCpblPost === 0 ? "取得済" : `あと${remCpblPost}年`}`;
   }
 
   const reqDom = player.faRequirementDays || 1160;
@@ -2094,10 +2100,14 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       // 35歳以上のローカル選手は新規複数年契約を原則最大2年まで（38歳以上は単年のみ）
       offerYears = Math.min(2, offerYears);
     }
-    const multiSalary = Math.round((finalSalary * 1.12) / 100) * 100;
+    const rawMultiSal = Math.round((finalSalary * 1.12) / 100) * 100;
+    const kboMultiPrevCap = (isKBO && !isKboForeign && prevSalary > 0)
+      ? Math.round((prevSalary * 4.5) / 100) * 100
+      : leagueMaxCap;
+    const cappedMultiSal = Math.min(finance.maxCap, leagueMaxCap, kboMultiPrevCap, rawMultiSal);
     multiYearOffer = {
       years: offerYears,
-      annualSalary: Math.min(finance.maxCap, multiSalary),
+      annualSalary: Math.max(finalSalary, cappedMultiSal),
       note: `※${offerYears}年契約中は年俸が保証されますが、ポスティング移籍は不可になります`
     };
   }
@@ -4323,6 +4333,10 @@ function getOfferWordingContext(p = player, targetLeague = "NPB") {
       offerTitle = `${meta.flag} 【${meta.short} 帰国・入団オファー】`;
       offerArriveText = `母国・${meta.name}への入団ルート・獲得打診が届きました！`;
     }
+  } else if (targetLeague === "MLB" && p && p.leagueMode === "MLB") {
+    searchBtnLabel = "🗽 MLB他球団からの獲得オファーを探す";
+    offerTitle = "🗽 【MLB 獲得オファー】";
+    offerArriveText = "MLBでの実績が評価され、MLB球団から獲得オファーが届きました！";
   } else if (isOriginTarget || hasPlayedTarget) {
     const slotTag = isForeignSlot ? "（外国人枠）" : "";
     searchBtnLabel = `${meta.flag} 元所属リーグ・${meta.short}${slotTag}への復帰オファーを探す`;
@@ -5614,6 +5628,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
     });
     return {
       league: "NPB",
+      leagueMode: "NPB",
       teamKey: k,
       name: teamsData[k].name,
       salary: teamCalc.salary,
@@ -5631,6 +5646,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
       : (age <= 23 ? Math.max(1500, Math.min(2500, Math.round((1500 + Math.max(0, avgStat - 42) * 80) / 100) * 100)) : Math.round((400 + Math.max(0, avgStat - 42) * 12 + Math.random() * 60) / 10) * 10);
     npbOffers = pickKeys(teamsData, ikCount3A).map(k => ({
       league: "NPB",
+      leagueMode: "NPB",
       teamKey: k,
       name: teamsData[k].name,
       salary: ikBaseSal,
@@ -5641,6 +5657,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
   const kboCalcImp = calculateKboReturnOffer(p);
   const kboOffers = (kboCalcImp.requiresDraft ? [] : pickKeys(kboTeamsData, kboCount)).map(k => ({
     league: "KBO",
+    leagueMode: "KBO",
     teamKey: k,
     name: kboTeamsData[k].name,
     salary: kboCalcImp.salary,
@@ -5652,6 +5669,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
   const cpblCalcImp = calculateCpblReturnOffer(p);
   const cpblOffers = (cpblCalcImp.requiresDraft ? [] : pickKeys(cpblTeamsData, cpblCount)).map(k => ({
     league: "CPBL",
+    leagueMode: "CPBL",
     teamKey: k,
     name: cpblTeamsData[k].name,
     salary: cpblCalcImp.salary,

@@ -55,6 +55,153 @@ function getTeamInfo(teamKey) {
     || { name: "不明", bg: "#4a5568", pfHR: 1.0, league: "C" };
 }
 
+const DISTINGUISHED_TEAM_DISPLAY_MAP = {
+  "NPB:YG": "【NPB】巨人",
+  "NPB:T": "【NPB】阪神",
+  "NPB:M": "【NPB】ロッテ",
+  "NPB:H": "【NPB】ソフトバンク",
+  "NPB:E": "【NPB】楽天",
+  "NPB:L": "【NPB】西武",
+  "MLB:SF": "【MLB】SFジャイアンツ",
+  "MLB:ATL": "【MLB】ATLブレーブス",
+  "MLB:DET": "【MLB】DETタイガース",
+  "MLB:CLE": "【MLB】CLEガーディアンズ",
+  "KBO:LT": "【KBO】ロッテ・ジャイアンツ",
+  "KBO:KIA": "【KBO】起亜タイガース",
+  "KBO:HH": "【KBO】ハンファ・イーグルス",
+  "KBO:SS": "【KBO】サムスン・ライオンズ",
+  "CPBL:RM": "【CPBL】楽天モンキーズ",
+  "CPBL:UL": "【CPBL】統一ライオンズ",
+  "CPBL:FG": "【CPBL】富邦ガーディアンズ",
+  "CPBL:TSG": "【CPBL】台鋼ホークス",
+  "独立L:TOCHIGI": "【独立L】栃木GB"
+};
+
+function normalizeStrictLeagueCode(rawLeague) {
+  const s = String(rawLeague || "").trim();
+  if (!s) return "";
+  if (s === "NPB" || s === "C" || s === "P" || s === "セ" || s === "パ" || /NPB|セ・リーグ|パ・リーグ/i.test(s)) {
+    if (/2軍|NPB_FARM_EXP|オイシックス|ハヤテ/i.test(s)) return "NPB2軍";
+    return "NPB";
+  }
+  if (s === "MLB" || s === "AL" || s === "NL" || /MLB|メジャー|マイナー|3A|2A|1A/i.test(s)) return "MLB";
+  if (s === "KBO" || /KBO/i.test(s)) return "KBO";
+  if (s === "CPBL" || /CPBL/i.test(s)) return "CPBL";
+  if (s === "JP_INDIE" || s === "独立L" || /独立|BCリーグ|四国IL|日本海L|九州アジアL|関西独立L|北海道FL/i.test(s)) return "独立L";
+  if (s === "NPB_FARM_EXP" || s === "NPB2軍") return "NPB2軍";
+  return "";
+}
+
+/**
+ * オファー・移籍選択肢表示向けに、他リーグと同名衝突しうる球団名を明確な識別名へ整形する。
+ * @param {string} teamKey
+ * @param {string} [leagueMode]
+ * @param {string} [fallbackName]
+ * @returns {string}
+ */
+function formatOfferTeamName(teamKey, leagueMode = "", fallbackName = "") {
+  const normLg = normalizeStrictLeagueCode(leagueMode);
+  if (normLg && teamKey) {
+    const key = `${normLg}:${teamKey}`;
+    if (DISTINGUISHED_TEAM_DISPLAY_MAP[key]) return DISTINGUISHED_TEAM_DISPLAY_MAP[key];
+  }
+  if (fallbackName) return fallbackName;
+  if (teamKey) {
+    const info = getTeamInfo(teamKey);
+    if (info && info.name && info.name !== "不明") return info.name;
+  }
+  return "";
+}
+
+/**
+ * リーグ識別子 + 球団キーを最優先とし、名前フォールバック時も最長一致で同名球団の混同を防ぐ。
+ * @param {string} [teamKey]
+ * @param {string} [teamName]
+ * @param {string} [leagueHint]
+ * @param {string} [rawLabel]
+ * @returns {{teamKey: string, name: string, bg: string, league: string}|null}
+ */
+function resolveTeamMetaStrict(teamKey = "", teamName = "", leagueHint = "", rawLabel = "") {
+  const dicts = [
+    { league: "NPB", map: typeof teamsData !== "undefined" ? teamsData : null },
+    { league: "MLB", map: typeof mlbTeamsData !== "undefined" ? mlbTeamsData : null },
+    { league: "KBO", map: typeof kboTeamsData !== "undefined" ? kboTeamsData : null },
+    { league: "CPBL", map: typeof cpblTeamsData !== "undefined" ? cpblTeamsData : null },
+    { league: "独立L", map: typeof indieTeamsData !== "undefined" ? indieTeamsData : null },
+    { league: "NPB2軍", map: typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : null }
+  ];
+  const normHint = normalizeStrictLeagueCode(leagueHint);
+  const orderedDicts = normHint
+    ? [...dicts.filter(d => d.league === normHint), ...dicts.filter(d => d.league !== normHint)]
+    : dicts;
+
+  // 1. leagueHint + teamKey 最優先一致
+  if (teamKey) {
+    if (normHint) {
+      const hinted = dicts.find(d => d.league === normHint);
+      if (hinted && hinted.map && hinted.map[teamKey]) {
+        const info = hinted.map[teamKey];
+        return { teamKey, name: info.name, bg: info.bg || "", league: hinted.league };
+      }
+    }
+    for (let i = 0; i < orderedDicts.length; i++) {
+      const d = orderedDicts[i];
+      if (d.map && d.map[teamKey]) {
+        const info = d.map[teamKey];
+        return { teamKey, name: info.name, bg: info.bg || "", league: d.league };
+      }
+    }
+  }
+
+  // 2. 名称マッチング（完全一致 → 識別名一致 → 長い名称優先の部分一致）
+  const cleanTargetName = String(teamName || "").replace(/^【[^】]+】/, "").split("(")[0].trim();
+  const cleanLabel = String(rawLabel || "");
+  const searchPool = normHint ? dicts.filter(d => d.league === normHint) : dicts;
+  const searchList = searchPool.length > 0 ? searchPool : dicts;
+
+  const candidates = [];
+  searchList.forEach(d => {
+    if (!d.map) return;
+    Object.entries(d.map).forEach(([k, info]) => {
+      if (!info || !info.name) return;
+      const distName = DISTINGUISHED_TEAM_DISPLAY_MAP[`${d.league}:${k}`] || "";
+      const distCore = distName.replace(/^【[^】]+】/, "").trim();
+      const tokens = [info.name, info.shortName, info.short, distName, distCore].filter(Boolean);
+      candidates.push({ league: d.league, teamKey: k, info, tokens });
+    });
+  });
+
+  if (cleanTargetName) {
+    for (const c of candidates) {
+      if (c.tokens.some(tk => tk === cleanTargetName || tk === teamName)) {
+        return { teamKey: c.teamKey, name: c.info.name, bg: c.info.bg || "", league: c.league };
+      }
+    }
+  }
+
+  // 識別名（【MLB】SFジャイアンツ 等）や長い名前を先に当てるためトークン長降順
+  const tokenMatches = [];
+  candidates.forEach(c => {
+    c.tokens.forEach(tk => {
+      if (!tk || tk.length < 2) return;
+      if ((cleanTargetName && cleanTargetName.includes(tk)) || (cleanLabel && cleanLabel.includes(tk))) {
+        tokenMatches.push({ c, len: tk.length });
+      }
+    });
+  });
+  if (tokenMatches.length > 0) {
+    tokenMatches.sort((a, b) => b.len - a.len);
+    const best = tokenMatches[0].c;
+    return { teamKey: best.teamKey, name: best.info.name, bg: best.info.bg || "", league: best.league };
+  }
+
+  // normHint を外した全リーグフォールバック（同じく長い名前優先）
+  if (normHint) {
+    return resolveTeamMetaStrict("", teamName, "", rawLabel);
+  }
+  return null;
+}
+
 /**
  * 現在の所属リーグがKBOまたはCPBLか判定する。
  * @param {string} [mode]
@@ -164,7 +311,7 @@ function hasPlayedHomeLeague(p = player, targetLeague = null) {
     if (p.leagueMode === "NPB" && !p.npbJoinedAsForeign) return true;
     if (Array.isArray(p.history) && typeof teamsData !== "undefined") {
       const npbNames = new Set(Object.values(teamsData).map(t => t.name));
-      if (p.history.some(h => h && (h.leagueMode === "NPB" || npbNames.has(h.teamName)) && !p.npbJoinedAsForeign)) {
+      if (p.history.some(h => h && (!h.leagueMode || h.leagueMode === "NPB") && (h.leagueMode === "NPB" || npbNames.has(h.teamName)) && !p.npbJoinedAsForeign)) {
         return true;
       }
     }
@@ -177,7 +324,7 @@ function hasPlayedHomeLeague(p = player, targetLeague = null) {
     if ((p.kboYearsCount || 0) > 0 && !isForeignPlayerInLeague(p, "KBO")) return true;
     if (Array.isArray(p.history) && typeof kboTeamsData !== "undefined") {
       const kboNames = new Set(Object.values(kboTeamsData).map(t => t.name));
-      if (p.history.some(h => h && (h.leagueMode === "KBO" || kboNames.has(h.teamName)) && !isForeignPlayerInLeague(p, "KBO"))) {
+      if (p.history.some(h => h && (!h.leagueMode || h.leagueMode === "KBO") && (h.leagueMode === "KBO" || kboNames.has(h.teamName)) && !isForeignPlayerInLeague(p, "KBO"))) {
         return true;
       }
     }
@@ -190,7 +337,7 @@ function hasPlayedHomeLeague(p = player, targetLeague = null) {
     if ((p.cpblServiceYears || 0) > 0 && !isForeignPlayerInLeague(p, "CPBL")) return true;
     if (Array.isArray(p.history) && typeof cpblTeamsData !== "undefined") {
       const cpblNames = new Set(Object.values(cpblTeamsData).map(t => t.name));
-      if (p.history.some(h => h && (h.leagueMode === "CPBL" || cpblNames.has(h.teamName)) && !isForeignPlayerInLeague(p, "CPBL"))) {
+      if (p.history.some(h => h && (!h.leagueMode || h.leagueMode === "CPBL") && (h.leagueMode === "CPBL" || cpblNames.has(h.teamName)) && !isForeignPlayerInLeague(p, "CPBL"))) {
         return true;
       }
     }
@@ -274,6 +421,86 @@ function isFourYearCollegeGradPlayer(p = null, a = null) {
 }
 
 /**
+ * KBO / CPBL ローカル選手の国内FA取得・行使後4年再取得ステータスを一元算出する。
+ * @param {object} [p]
+ * @param {object} [a]
+ * @param {string} [leagueOverride]
+ * @returns {{isReacquireMode: boolean, curYears: number, reqYears: number, remainYears: number, isEligible: boolean, pct: number}}
+ */
+function getAsianFaStatus(p = player, a = (typeof amateur !== "undefined" ? amateur : null), leagueOverride = null) {
+  const safeP = p || {};
+  const lg = leagueOverride || safeP.leagueMode;
+  const is4YrCol = isFourYearCollegeGradPlayer(safeP, a);
+  const curYr = safeP.calendarYear || 2026;
+
+  if (lg === "KBO") {
+    const hasCounter = typeof safeP.kboFaReacquireYears === "number";
+    const hasNextYear = (safeP.kboFaNextEligibleYear || 0) > 0;
+    const isReacquireMode = hasCounter || hasNextYear;
+    if (isReacquireMode) {
+      let curYears = hasCounter
+        ? Math.max(0, safeP.kboFaReacquireYears)
+        : Math.max(0, 4 - Math.max(0, safeP.kboFaNextEligibleYear - curYr));
+      const isEligible = Boolean(safeP.hasDomesticFA) || (curYears >= 4 && (!hasNextYear || safeP.kboFaNextEligibleYear <= curYr));
+      if (isEligible) curYears = Math.max(4, curYears);
+      const remainYears = isEligible ? 0 : Math.max(1, 4 - curYears);
+      return {
+        isReacquireMode: true,
+        curYears: Math.min(4, curYears),
+        reqYears: 4,
+        remainYears,
+        isEligible,
+        pct: Math.min(100, Math.round((Math.min(4, curYears) / 4) * 100))
+      };
+    }
+    const reqYears = is4YrCol ? 7 : 8;
+    const curYears = safeP.kboYearsCount || 1;
+    const isEligible = Boolean(safeP.hasDomesticFA) || curYears >= reqYears;
+    const remainYears = isEligible ? 0 : Math.max(1, reqYears - curYears);
+    return {
+      isReacquireMode: false,
+      curYears,
+      reqYears,
+      remainYears,
+      isEligible,
+      pct: Math.min(100, Math.round((curYears / reqYears) * 100))
+    };
+  }
+
+  const hasCounterC = typeof safeP.cpblFaReacquireYears === "number";
+  const hasNextYearC = (safeP.cpblFaNextEligibleYear || 0) > 0;
+  const isReacquireModeC = hasCounterC || hasNextYearC;
+  if (isReacquireModeC) {
+    let curYears = hasCounterC
+      ? Math.max(0, safeP.cpblFaReacquireYears)
+      : Math.max(0, 4 - Math.max(0, safeP.cpblFaNextEligibleYear - curYr));
+    const isEligible = Boolean(safeP.hasDomesticFA) || (curYears >= 4 && (!hasNextYearC || safeP.cpblFaNextEligibleYear <= curYr));
+    if (isEligible) curYears = Math.max(4, curYears);
+    const remainYears = isEligible ? 0 : Math.max(1, 4 - curYears);
+    return {
+      isReacquireMode: true,
+      curYears: Math.min(4, curYears),
+      reqYears: 4,
+      remainYears,
+      isEligible,
+      pct: Math.min(100, Math.round((Math.min(4, curYears) / 4) * 100))
+    };
+  }
+  const reqYearsC = is4YrCol ? 8 : 9;
+  const curYearsC = safeP.cpblServiceYears || 0;
+  const isEligibleC = Boolean(safeP.hasDomesticFA) || curYearsC >= reqYearsC;
+  const remainYearsC = isEligibleC ? 0 : Math.max(1, reqYearsC - curYearsC);
+  return {
+    isReacquireMode: false,
+    curYears: curYearsC,
+    reqYears: reqYearsC,
+    remainYears: remainYearsC,
+    isEligible: isEligibleC,
+    pct: Math.min(100, Math.round((curYearsC / reqYearsC) * 100))
+  };
+}
+
+/**
  * 選手の出身国・在学国・現在リーグ・契約枠・移籍資格を一括判定する単一モジュール。
  * @param {object} [p]
  * @param {object} [a]
@@ -333,22 +560,20 @@ function getPlayerEligibility(p = player, a = amateur) {
     if (isForeign) {
       availableTransfers.push("FREE_AGENT_IMPORT");
     } else {
-      const isCollegeGradKbo = isFourYearCollegeGradPlayer(safeP, safeA);
-      const kboFaReqYrs = isCollegeGradKbo ? 7 : 8;
       const isKboMilPending = safeP.militaryStatus === "PENDING";
       const kboYrs = safeP.kboYearsCount || 1;
+      const kboFaSt = getAsianFaStatus(safeP, safeA, "KBO");
       if (kboYrs >= 7 && !isKboMilPending) availableTransfers.push("POSTING");
-      if (kboYrs >= kboFaReqYrs) availableTransfers.push("DOMESTIC_FA");
+      if (kboFaSt.isEligible) availableTransfers.push("DOMESTIC_FA");
     }
   } else if (currentLeague === "CPBL") {
     if (isForeign) {
       availableTransfers.push("FREE_AGENT_IMPORT");
     } else {
-      const isCollegeGradCpbl = isFourYearCollegeGradPlayer(safeP, safeA);
-      const cpblFaReqYrs = isCollegeGradCpbl ? 8 : 9;
       const cpblYrs = safeP.cpblServiceYears || 0;
+      const cpblFaSt = getAsianFaStatus(safeP, safeA, "CPBL");
       if (cpblYrs >= 3) availableTransfers.push("CPBL_OVERSEAS");
-      if (cpblYrs >= cpblFaReqYrs) availableTransfers.push("DOMESTIC_FA");
+      if (cpblFaSt.isEligible) availableTransfers.push("DOMESTIC_FA");
     }
   } else if (currentLeague === "MLB") {
     if (safeP.mlbRosterStatus === "MINORS") {
@@ -634,6 +859,22 @@ function loadGameState() {
         p.mlbYearsCount = p.mlbYearCount;
       }
       delete p.mlbYearCount;
+      if (typeof p.hasDomesticFA !== "boolean") p.hasDomesticFA = false;
+      if (typeof p.kboFaNextEligibleYear !== "number") p.kboFaNextEligibleYear = 0;
+      if (typeof p.cpblFaNextEligibleYear !== "number") p.cpblFaNextEligibleYear = 0;
+      const curLoadYr = p.calendarYear || 2026;
+      if (p.kboFaNextEligibleYear > 0 && typeof p.kboFaReacquireYears !== "number") {
+        p.kboFaReacquireYears = Math.max(0, Math.min(4, 4 - Math.max(0, p.kboFaNextEligibleYear - curLoadYr)));
+      }
+      if (p.cpblFaNextEligibleYear > 0 && typeof p.cpblFaReacquireYears !== "number") {
+        p.cpblFaReacquireYears = Math.max(0, Math.min(4, 4 - Math.max(0, p.cpblFaNextEligibleYear - curLoadYr)));
+      }
+      if (p.leagueMode === "KBO" && typeof p.kboFaReacquireYears === "number" && p.kboFaReacquireYears < 4) {
+        p.hasDomesticFA = false;
+      }
+      if (p.leagueMode === "CPBL" && typeof p.cpblFaReacquireYears === "number" && p.cpblFaReacquireYears < 4) {
+        p.hasDomesticFA = false;
+      }
     }
     if (p && p.leagueMode === "MLB") {
       if (p.mlbRosterStatus === "MAJORS") p.mlbRosterStatus = "MAJOR";
@@ -698,6 +939,10 @@ function loadGameState() {
       if (typeof p.wasKboSangmu !== "boolean") p.wasKboSangmu = false;
       if (typeof p.wasKboPostedToMlb !== "boolean") p.wasKboPostedToMlb = false;
       if (typeof p.hasNagataRuleOrigin !== "boolean") p.hasNagataRuleOrigin = false;
+      if (typeof p.freshAllStarCount !== "number" || !Number.isFinite(p.freshAllStarCount)) p.freshAllStarCount = 0;
+      if (typeof p.farmStep !== "string" || !["SAN_GUN", "NI_GUN"].includes(p.farmStep)) p.farmStep = "NI_GUN";
+      if (typeof p._farmKingWallDone !== "boolean") p._farmKingWallDone = false;
+      if (typeof p._nextSpringCampBoost !== "boolean") p._nextSpringCampBoost = false;
       if (p.initialDraftRank === undefined) {
         p.initialDraftRank = (p.draftRank !== undefined && p.draftRank !== null)
           ? p.draftRank
@@ -2115,10 +2360,18 @@ function resolveTeamKeyForReplayDex(teamKey, teamName, leagueMode) {
       return { teamKey, teamName: (t && (t.name || t.shortName)) || rawName || teamKey, leagueMode: mode };
     }
     if (rawName) {
-      const baseName = rawName.split("(")[0].trim();
+      const baseName = rawName.replace(/^【[^】]+】/, "").split("(")[0].trim();
       for (const [k, t] of Object.entries(mapObj)) {
         if (!t) continue;
-        if (t.name === rawName || t.name === baseName || t.shortName === baseName || (t.name && rawName.includes(t.name))) {
+        if (t.name === rawName || t.name === baseName || t.shortName === baseName) {
+          return { teamKey: k, teamName: t.name || t.shortName || k, leagueMode: mode };
+        }
+      }
+      const entriesSorted = Object.entries(mapObj)
+        .filter(([, t]) => t && t.name)
+        .sort((a, b) => (b[1].name.length || 0) - (a[1].name.length || 0));
+      for (const [k, t] of entriesSorted) {
+        if (rawName.includes(t.name)) {
           return { teamKey: k, teamName: t.name || t.shortName || k, leagueMode: mode };
         }
       }
@@ -2143,15 +2396,16 @@ function resolveTeamKeyForReplayDex(teamKey, teamName, leagueMode) {
     if (res) return res;
   }
 
-  return (
-    findInMap(typeof teamsData !== "undefined" ? teamsData : null, "NPB") ||
-    findInMap(typeof mlbTeamsData !== "undefined" ? mlbTeamsData : null, "MLB") ||
-    findInMap(typeof kboTeamsData !== "undefined" ? kboTeamsData : null, "KBO") ||
-    findInMap(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : null, "CPBL") ||
-    findInMap(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : null, "NPB_FARM_EXP") ||
-    findInMap(typeof indieTeamsData !== "undefined" ? indieTeamsData : null, "JP_INDIE") ||
-    null
-  );
+  // leagueMode 未指定時は最長一致で他リーグの長い球団名を優先解決
+  const fallbackStrict = resolveTeamMetaStrict(teamKey, rawName, leagueMode, rawName);
+  if (fallbackStrict) {
+    return {
+      teamKey: fallbackStrict.teamKey,
+      teamName: fallbackStrict.name,
+      leagueMode: fallbackStrict.league === "独立L" ? "JP_INDIE" : (fallbackStrict.league === "NPB2軍" ? "NPB_FARM_EXP" : fallbackStrict.league)
+    };
+  }
+  return null;
 }
 
 function detectPlayerReplayPathIds(playerObj, amatObj) {
@@ -2803,16 +3057,18 @@ function resolveNpb12TeamKey(teamKey, teamName, leagueMode) {
     return teamKey;
   }
   if (rawName) {
-    const baseName = rawName.split("(")[0].trim();
-    const matched = masterList.find(t =>
+    const baseName = rawName.replace(/^【[^】]+】/, "").split("(")[0].trim();
+    const matchedExact = masterList.find(t =>
       t.name === rawName ||
       t.name === baseName ||
       t.shortName === rawName ||
-      t.shortName === baseName ||
-      rawName.includes(t.shortName) ||
-      rawName.includes(t.name)
+      t.shortName === baseName
     );
-    if (matched) return matched.teamKey;
+    if (matchedExact) return matchedExact.teamKey;
+    if (!/モンキーズ|ジャイアンツ|イーグルス|タイガース|ライオンズ|ガーディアンズ|ホークス|ブレーブス/.test(rawName)) {
+      const matchedSub = masterList.find(t => rawName.includes(t.shortName) || rawName.includes(t.name));
+      if (matchedSub) return matchedSub.teamKey;
+    }
   }
   return null;
 }
