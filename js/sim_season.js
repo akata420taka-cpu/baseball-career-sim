@@ -323,13 +323,16 @@ function getAgePhase(age, curveType) {
   const c = curveData[curveType] || curveData.normal;
   const pStart = c.peakStart || c.peak || 27;
   const pEnd = c.peakEnd || c.peak || 29;
+  const effDeclineStart = typeof getEffectiveDeclineStartAge === "function"
+    ? getEffectiveDeclineStartAge(typeof player !== "undefined" ? player : null, c)
+    : c.declineStart;
   
   if (age <= pStart - 4) return { label: "若手 (体づくり)", growthMulti: c.earlyMult ?? 0.55 }; 
   if (age <= pStart - 1) return { label: "急成長期", growthMulti: c.burstMult ?? 1.3 };       
   if (age <= pEnd)       return { label: "★ 全盛期 ★", growthMulti: 0.55 };  
-  if (age < c.declineStart) return { label: age < 30 ? "中堅 (脂が乗る)" : "ベテラン (脂が乗る)", growthMulti: 0.2 };
-  if (age <= c.declineStart + 3) return { label: "ベテラン (陰り)", growthMulti: 0.05 }; 
-  if (age <= c.declineStart + 6) return { label: "大ベテラン (衰退期)", growthMulti: 0.0 };
+  if (age < effDeclineStart) return { label: age < 30 ? "中堅 (脂が乗る)" : "ベテラン (脂が乗る)", growthMulti: 0.2 };
+  if (age <= effDeclineStart + 3) return { label: "ベテラン (陰り)", growthMulti: 0.05 }; 
+  if (age <= effDeclineStart + 6) return { label: "大ベテラン (衰退期)", growthMulti: 0.0 };
   return { label: "引退間際 (限界)", growthMulti: 0.0 };
 }
 
@@ -354,7 +357,20 @@ function improveInjuryResilience() {
   return null;
 }
 
-function checkInjury(participationWeight = 1.0) {
+function isSandboxNoInjuryEnabled() {
+  if (typeof player !== "undefined" && player && (player.noInjury || player.sandboxNoInjury || (player.sandbox && player.sandbox.noInjury))) {
+    return true;
+  }
+  if (typeof sandboxOptions !== "undefined" && sandboxOptions && sandboxOptions.noInjury) {
+    return true;
+  }
+  if (typeof noInjury !== "undefined" && Boolean(noInjury)) {
+    return true;
+  }
+  return false;
+}
+
+function checkInjury(participationWeight = 1.0, options = {}) {
   const ageFactor = player.age > 30 ? 1 + (player.age - 30) * 0.1 : 1;
   let injuryRate = 0.32 * ageFactor * participationWeight;
   const resKey = player.injuryResilience || "C";
@@ -364,6 +380,10 @@ function checkInjury(participationWeight = 1.0) {
   if (player.isPitcher) {
     const rec = player.stats.recovery ?? 40;
     injuryRate *= Math.max(0.45, 1.25 - rec * 0.006);
+    if (options && options.overworkBoost && rec < 45 && !isSandboxNoInjuryEnabled()) {
+      const overworkMult = Math.min(1.20, 1.10 + Math.max(0, 45 - rec) * 0.004);
+      injuryRate *= overworkMult;
+    }
     const pfInj = player.pitchForm || "THREE_QUARTER";
     if (pfInj === "OVER") injuryRate *= 1.10;
     else if (pfInj === "SIDE") injuryRate *= 0.95;
@@ -975,12 +995,15 @@ function checkGrowth(isFarmDay = false, options = {}) {
   const phase = getAgePhase(player.age, player.growthCurve);
   
   const curveInfo = curveData[player.growthCurve] || curveData.normal;
+  const effDeclineStart = typeof getEffectiveDeclineStartAge === "function"
+    ? getEffectiveDeclineStartAge(player, curveInfo)
+    : curveInfo.declineStart;
   let baseDeclineProb = 0;
   let maxDropVal = 1;
   let declineYears = 0;
 
-  if (player.age >= curveInfo.declineStart) {
-    declineYears = player.age - curveInfo.declineStart;
+  if (player.age >= effDeclineStart) {
+    declineYears = player.age - effDeclineStart;
 
     if (declineYears <= 2) {
       baseDeclineProb = 1.575;
@@ -1023,6 +1046,9 @@ function checkGrowth(isFarmDay = false, options = {}) {
         actualGrowthProb *= 0.95; // 両打（スイッチ）プロ1〜3年目の習得負荷
       } else if (isP && (player.pitchForm || "THREE_QUARTER") === "THREE_QUARTER") {
         actualGrowthProb *= 1.01; // スリークォーターの成長バランス補正（微増）
+      }
+      if (typeof getProHiddenGrowthMultiplier === "function") {
+        actualGrowthProb *= getProHiddenGrowthMultiplier(player);
       }
       if (Math.random() * 100 < actualGrowthProb) {
         player.stats[key] += 1;
@@ -1436,6 +1462,109 @@ function determineFarmBatterUsage() {
 }
 
 /**
+ * 投手の今季1軍成績（防御率・WHIP・サンプル数）と監督信頼度から、
+ * 首脳陣の起用意欲ブースト（0.0〜1.0）を算出する。
+ * @param {object} p
+ * @returns {number}
+ */
+function getPitcherPerformanceUsageBoost(p = player) {
+  if (!p || !p.isPitcher) return 0;
+  const role = p.pitcherRole || "SP";
+  const isSP = role === "SP";
+  const c1 = p.current1 || {};
+  const g1 = c1.g || 0;
+  const ipOuts1 = c1.ipOuts || 0;
+  const trust = typeof p.managerTrust === "number" ? p.managerTrust : 50;
+  const ovr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : 50;
+
+  const evalPerfRates = (era, whip) => {
+    if (isNaN(era)) return 0;
+    const hasWhip = !isNaN(whip);
+    if (isSP) {
+      if (era <= 1.85 || (era <= 2.20 && hasWhip && whip <= 0.98)) return 1.0;
+      if (era <= 2.20 || (hasWhip && whip <= 1.00 && era <= 3.20)) {
+        return Math.min(1.0, Math.max(0.85, 0.85 + Math.max(0, 2.20 - era) * 0.25));
+      }
+      if (era <= 2.80) {
+        return 0.55 + ((2.80 - era) / 0.60) * 0.25;
+      }
+      if (era <= 3.40) {
+        return 0.25 + ((3.40 - era) / 0.60) * 0.20;
+      }
+      return 0;
+    }
+    if (era <= 1.45 || (era <= 1.80 && hasWhip && whip <= 0.90)) return 1.0;
+    if (era <= 1.80 || (hasWhip && whip <= 0.95 && era <= 2.80)) {
+      return Math.min(1.0, Math.max(0.85, 0.85 + Math.max(0, 1.80 - era) * 0.25));
+    }
+    if (era <= 2.50) {
+      return 0.55 + ((2.50 - era) / 0.70) * 0.25;
+    }
+    if (era <= 3.20) {
+      return 0.25 + ((3.20 - era) / 0.70) * 0.20;
+    }
+    return 0;
+  };
+
+  let seasonBoost = 0;
+  if (ipOuts1 >= 3 && g1 >= 1 && typeof calcPitcherRates === "function") {
+    const r1 = calcPitcherRates(c1);
+    seasonBoost = evalPerfRates(parseFloat(r1.era), parseFloat(r1.whip));
+  }
+
+  const sampleWeight = (g1 === 0 || ipOuts1 < 3)
+    ? 0
+    : (isSP ? Math.min(1.0, Math.min(g1 / 3, ipOuts1 / 45)) : Math.min(1.0, Math.max(g1 / 6, ipOuts1 / 18)));
+
+  // 十分なサンプル数で成績が平凡〜不振（SP防御率3.41以上 / RP防御率3.21以上）なら恩恵なし
+  if (sampleWeight >= 0.7 && seasonBoost <= 0) {
+    return 0;
+  }
+
+  let fallbackBoost = 0;
+  if (sampleWeight < 1.0) {
+    const hist = Array.isArray(p.history) ? p.history : [];
+    let prevIpOuts = 0;
+    let prevEr = 0;
+    let prevH = 0;
+    let prevBb = 0;
+    let prevHbp = 0;
+    let targetYear = null;
+    for (let i = hist.length - 1; i >= 0; i--) {
+      const h = hist[i];
+      if (!h || !h.stats1 || (h.stats1.ipOuts || 0) <= 0) continue;
+      if (targetYear === null) targetYear = h.year;
+      if (h.year !== targetYear) break;
+      prevIpOuts += h.stats1.ipOuts || 0;
+      prevEr += h.stats1.er || 0;
+      prevH += h.stats1.h || 0;
+      prevBb += h.stats1.bb || 0;
+      prevHbp += h.stats1.hbp || 0;
+    }
+    const minPrevOuts = isSP ? 45 : 30;
+    if (prevIpOuts >= minPrevOuts && typeof calcPitcherRates === "function") {
+      const pr = calcPitcherRates({ ipOuts: prevIpOuts, er: prevEr, h: prevH, bb: prevBb, hbp: prevHbp });
+      const prevPerf = evalPerfRates(parseFloat(pr.era), parseFloat(pr.whip));
+      fallbackBoost = prevPerf > 0 ? Math.min(0.75, prevPerf * 0.78) : 0;
+    } else if (ovr >= 62 && trust >= 65) {
+      fallbackBoost = 0.35;
+    } else if (ovr >= 56 && trust >= 58) {
+      fallbackBoost = 0.20;
+    }
+  }
+
+  let combined = seasonBoost * sampleWeight + fallbackBoost * (1 - sampleWeight);
+  if (combined <= 0) return 0;
+
+  if (trust >= 65) {
+    combined += Math.min(0.08, (trust - 65) * 0.0025);
+  } else if (trust < 42 && seasonBoost < 0.55) {
+    combined -= (42 - trust) * 0.006;
+  }
+  return Math.max(0, Math.min(1.0, combined));
+}
+
+/**
  * 投手の1試合単位での登板判定（1軍登板 / 2軍登板 / 休養・調整）を返す。
  * @returns {"PITCH_1" | "PITCH_2" | "REST_1" | "REST_2"}
  */
@@ -1548,6 +1677,11 @@ function determinePitcherAppearance() {
     }
   }
 
+  const perfUsageBoost = getPitcherPerformanceUsageBoost(player);
+  if (perfUsageBoost > 0) {
+    evalScore += perfUsageBoost * 8;
+  }
+
   // 1軍帯同率（先発なら1軍ローテ入り確率、リリーフなら1軍ブルペン入り確率）
   evalScore += getLateSeasonEvalAdjustment(player, avgStat, true);
   player._lastPitcherEvalScore = evalScore;
@@ -1587,8 +1721,9 @@ function determinePitcherAppearance() {
   const gameIdx = (player.current1.teamG || 1);
 
   if (isFirstTeam) {
+    const effRecovery = Math.min(95, rec + Math.round(perfUsageBoost * 24));
     if (role === "SP") {
-      // 回復(rec)のみで登板間隔（中10日〜中4/5日）と追加先発を決定
+      // 有効回復値(effRecovery)と好成績ブーストにより登板間隔と追加先発を決定
       const isMLB = player.leagueMode === "MLB";
       const maxStarts = isMLB ? 34 : 28;
       if ((player.current1.gs || 0) >= maxStarts) return "REST_1";
@@ -1609,20 +1744,34 @@ function determinePitcherAppearance() {
             ...baseTiers,
             { maxRec: Infinity, interval: 6, baseKeep: 0.92, keepSlope: 0.020, minRec: 54 }
           ];
-      const tier = tiers.find(t => rec < t.maxRec) || tiers[tiers.length - 1];
-      const rotKeepProb = Math.min(1.0, tier.baseKeep + Math.max(0, rec - tier.minRec) * tier.keepSlope);
-      const extraStartChance = isMLB
-        ? Math.max(0, (rec - 70) * 0.0010)
-        : Math.max(0, (rec - 58) * 0.0020);
-      const isRotDay = (gameIdx % tier.interval === 1) && (Math.random() < rotKeepProb);
+      const tier = tiers.find(t => effRecovery < t.maxRec) || tiers[tiers.length - 1];
+      let rotKeepProb = Math.min(1.0, tier.baseKeep + Math.max(0, effRecovery - tier.minRec) * tier.keepSlope);
+      let rotInterval = tier.interval;
+      let extraStartChance = isMLB
+        ? Math.max(0, (effRecovery - 70) * 0.0010)
+        : Math.max(0, (effRecovery - 58) * 0.0020);
+      if (perfUsageBoost >= 0.55) {
+        const pillarInterval = isMLB ? (perfUsageBoost >= 0.85 ? 5 : 6) : 6;
+        rotInterval = Math.min(rotInterval, pillarInterval);
+        if (isMLB && rotInterval === 5 && tier.interval > 5) {
+          rotKeepProb = Math.min(0.92, Math.max(0.86, 0.84 + perfUsageBoost * 0.07));
+        } else {
+          const pillarKeepFloor = isMLB ? 0.94 : 0.96;
+          rotKeepProb = Math.min(1.0, Math.max(rotKeepProb + 0.04, pillarKeepFloor));
+          extraStartChance += isMLB ? 0.002 : 0.004;
+        }
+      }
+      const isRotDay = (gameIdx % rotInterval === 1) && (Math.random() < rotKeepProb);
       return (isRotDay || Math.random() < extraStartChance) ? "PITCH_1" : "REST_1";
     } else if (role === "RP") {
       const mlbScale = player.leagueMode === "MLB" ? 0.90 : 1.0;
-      const rpChance = Math.max(0.28, Math.min(0.43, 0.32 + (rec - 45) * 0.0018)) * mlbScale;
+      const perfReliefBoost = perfUsageBoost >= 0.55 ? (0.035 + (perfUsageBoost - 0.55) * 0.09) : 0;
+      const rpChance = Math.max(0.28, Math.min(0.43, 0.32 + (effRecovery - 45) * 0.0018 + perfReliefBoost)) * mlbScale;
       return Math.random() < rpChance ? "PITCH_1" : "REST_1";
     } else {
       const mlbScale = player.leagueMode === "MLB" ? 0.90 : 1.0;
-      const cpChance = Math.max(0.31, Math.min(0.44, 0.34 + (rec - 45) * 0.0018)) * mlbScale;
+      const perfCloserBoost = perfUsageBoost >= 0.55 ? (0.035 + (perfUsageBoost - 0.55) * 0.08) : 0;
+      const cpChance = Math.max(0.31, Math.min(0.44, 0.34 + (effRecovery - 45) * 0.0018 + perfCloserBoost)) * mlbScale;
       return Math.random() < cpChance ? "PITCH_1" : "REST_1";
     }
   } else {
@@ -3043,6 +3192,7 @@ async function processMonthChunk(skipEvent = false) {
     player.nageMasshoCountThisYear = 0;
     player._nageMasshoLockGames = 0;
     player._nageMasshoLoggedThisYear = false;
+    player._overworkFlavorLoggedThisYear = false;
     player._mlbOptionUsedThisSeason = false;
     player.mlbOptionUsedThisYear = false;
     player._mlbOptionDemotionsThisSeason = 0;
@@ -3096,6 +3246,12 @@ async function processMonthChunk(skipEvent = false) {
     const mlbSpringLog = await checkMlbSpringTraining(skipEvent);
     if (mlbSpringLog) springIkuseiLog += mlbSpringLog;
   }
+  if (isOpeningMonth && typeof maybeTriggerUnderdogAwakening === "function") {
+    const springAwakeRes = await maybeTriggerUnderdogAwakening("SPRING_CAMP");
+    if (springAwakeRes && springAwakeRes.triggered && springAwakeRes.logHtml) {
+      springIkuseiLog += springAwakeRes.logHtml;
+    }
+  }
   let wbcSpringLog = "";
   if (isOpeningMonth && typeof checkAndRunWBCTournament === "function") {
     wbcSpringLog = await checkAndRunWBCTournament();
@@ -3124,6 +3280,7 @@ async function processMonthChunk(skipEvent = false) {
   let startCount = 0; let subCount = 0; let dnpCount = 0;
   let injuryLogArr = [];
   let nageMasshoNoticeThisMonth = false;
+  let overworkBoostAppsThisMonth = 0;
 
   for (let m = 0; m < gamesToPlay; m++) {
     player.current1.teamG++;
@@ -3174,20 +3331,31 @@ async function processMonthChunk(skipEvent = false) {
 
     let isFarmDay = false;
     let injParticipationWeight = 1.0;
+    let pitchedWithOverworkBoost = false;
     if (isP) {
       const pApp = determinePitcherAppearance();
       if (pApp === "PITCH_1") {
         addFirstTeamRegDay();
         startCount++;
         const gsBeforePitch = player.current1.gs || 0;
+        const recStatToday = player.stats?.recovery ?? 40;
+        const perfBoostToday = typeof getPitcherPerformanceUsageBoost === "function" ? getPitcherPerformanceUsageBoost(player) : 0;
+        if (recStatToday < 45 && perfBoostToday >= 0.55) {
+          pitchedWithOverworkBoost = true;
+          overworkBoostAppsThisMonth++;
+        }
         processPitcherGame(player.current1, player.pitcherRole || "SP", false);
         const didStartGame = (player.current1.gs || 0) > gsBeforePitch;
         if (didStartGame && player.leagueMode === "NPB" && (player.pitcherRole || "SP") === "SP" && !player.isIkusei && !(player._nageMasshoLockGames > 0)) {
           const pEvalScore = typeof player._lastPitcherEvalScore === "number" ? player._lastPitcherEvalScore : 60;
           const recStat = player.stats?.recovery ?? 40;
-          const isUnderAce = pEvalScore < 66 || recStat < 52 || ((player.proYear || 1) <= 3 && (player.managerTrust || 50) < 72);
+          const effRecNm = Math.min(95, recStat + Math.round(perfBoostToday * 24));
+          const isUnderAce = pEvalScore < 66 || effRecNm < 52 || ((player.proYear || 1) <= 3 && (player.managerTrust || 50) < 72);
           if (isUnderAce) {
-            const nmProb = recStat < 46 ? 0.52 : ((player.proYear || 1) <= 3 ? 0.45 : 0.38);
+            let nmProb = effRecNm < 46 ? 0.52 : ((player.proYear || 1) <= 3 ? 0.45 : 0.38);
+            if (perfBoostToday >= 0.85) nmProb *= 0.12;
+            else if (perfBoostToday >= 0.55) nmProb *= 0.28;
+            else if (perfBoostToday > 0) nmProb *= (1 - perfBoostToday * 0.50);
             if (Math.random() < nmProb) {
               player._nageMasshoLockGames = 7;
               player.nageMasshoCountThisYear = (player.nageMasshoCountThisYear || 0) + 1;
@@ -3315,7 +3483,7 @@ async function processMonthChunk(skipEvent = false) {
         }
       }
     }
-    const injMsg = checkInjury(isRehabDay ? injParticipationWeight * 0.4 : injParticipationWeight);
+    const injMsg = checkInjury(isRehabDay ? injParticipationWeight * 0.4 : injParticipationWeight, { overworkBoost: pitchedWithOverworkBoost });
     if (injMsg) injuryLogArr.push(injMsg);
     if (isRehabDay && player.injuryGamesLeft === 0) {
       const rehabDoneMsg = stepRehabAssignmentDay();
@@ -3369,6 +3537,16 @@ async function processMonthChunk(skipEvent = false) {
       monthLog += `【月間成績】 ${mG}登板 ${mW}勝${mL}敗 ${mHLD}H ${mSV}S / ${formatInnings(mIP)}回 ${mSO}奪三振 (月間防御率 ${mERA})<br>`;
       if (nageMasshoNoticeThisMonth) {
         monthLog += `<span style="color: #475569; font-size: 12.5px;">📋 【投げ抹消運用】先発翌日に一時登録抹消→10日後再登録のローテ運用（FA登録日数の進行がやや鈍化）</span><br>`;
+      }
+      const overworkThreshold = (player.pitcherRole || "SP") === "SP" ? 3 : 6;
+      if (overworkBoostAppsThisMonth >= overworkThreshold) {
+        if (typeof conditionData !== "undefined" && player.conditionIdx < conditionData.length - 1 && Math.random() < 0.15) {
+          player.conditionIdx++;
+        }
+        if (!player._overworkFlavorLoggedThisYear && Math.random() < 0.35) {
+          player._overworkFlavorLoggedThisYear = true;
+          monthLog += `<span style="color: #475569; font-size: 12.5px;">🔥 回復面に不安を抱えながらも圧巻の投球で首脳陣の信頼を掴み、マウンドに上がり続けている。</span><br>`;
+        }
       }
       const eraNum = mIP > 0 ? (mER * 27) / mIP : 9.99;
       const isRelieverMonth = (player.pitcherRole || "SP") !== "SP";
@@ -4152,6 +4330,35 @@ async function processMonthChunk(skipEvent = false) {
         await showEventResultModal("👑 【2軍の帝王の壁】", wallResultText, wallOutcome);
       }
       monthLog = `<div style="background:#fefce8; color:#854d0e; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #ca8a04;"><b>👑 【2軍の帝王の壁】</b><br>${wallResultText}</div>` + monthLog;
+    }
+  }
+
+  if (currentMonth >= 5 && currentMonth <= 8 && typeof maybeTriggerUnderdogAwakening === "function") {
+    const midAwakeRes = await maybeTriggerUnderdogAwakening("MID_SEASON");
+    if (midAwakeRes && midAwakeRes.triggered && midAwakeRes.logHtml) {
+      monthLog = midAwakeRes.logHtml + monthLog;
+    }
+  }
+
+  if (!player._hiddenPotentialRevealed && (player.hiddenPotential === "GEM" || player.hiddenPotential === "SUPER_GEM") && typeof revealHiddenPotentialIfEligible === "function") {
+    const c1Rev = player.current1 || {};
+    let isStarBreakoutRev = Boolean(player.selectedAllStarThisYear);
+    if (!isStarBreakoutRev) {
+      if (isP) {
+        const eraRev = parseFloat(calcPitcherRates(c1Rev).era);
+        isStarBreakoutRev = !isNaN(eraRev) && (((c1Rev.ipOuts || 0) >= 120 && eraRev <= 2.95) || ((c1Rev.g || 0) >= 24 && eraRev <= 2.40));
+      } else {
+        const rRev = calcRates(c1Rev);
+        const avgRev = parseFloat(rRev.avg) || 0;
+        const opsRev = parseFloat(rRev.ops) || 0;
+        isStarBreakoutRev = (c1Rev.ab || 0) >= 120 && (avgRev >= 0.285 || opsRev >= 0.800 || (c1Rev.hr || 0) >= 12);
+      }
+    }
+    if (isStarBreakoutRev) {
+      const revInfo = revealHiddenPotentialIfEligible(player, "PERFORMANCE");
+      if (revInfo && revInfo.logHtml) {
+        monthLog = revInfo.logHtml + monthLog;
+      }
     }
   }
 
@@ -5034,7 +5241,8 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
     // ルーキー(R)・1A・2A滞在中の若手実戦成長ボーナス（環境適応を考慮し控えめに設定）
     const keysM = getStatKeys(player.isPitcher);
     if ((curLevel === "R" || curLevel === "1A" || curLevel === "2A") && (player.age || 20) <= 24) {
-      const growChance = curLevel === "R" ? 0.24 : (curLevel === "1A" ? 0.20 : 0.14);
+      const hiddenMultM = typeof getProHiddenGrowthMultiplier === "function" ? getProHiddenGrowthMultiplier(player) : 1.0;
+      const growChance = (curLevel === "R" ? 0.24 : (curLevel === "1A" ? 0.20 : 0.14)) * hiddenMultM;
       if (Math.random() < growChance) {
         const mainKeysM = player.isPitcher ? ["velocity", "breaking", "control"] : ["contact", "power", "eye", "speed"];
         const pickPool = Math.random() < 0.70 ? mainKeysM : keysM;

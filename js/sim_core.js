@@ -2982,4 +2982,313 @@ function getRankInfo(val) {
   if (val >= 20) return { rank: "F", color: "#00a0e9", textColor: "#ffffff" };
   return { rank: "G", color: "#888888", textColor: "#ffffff" };
 }
-// �
+
+/**
+ * 初期出自がドラフト下位（5位以下）または育成ドラフト出身かを判定する。
+ */
+function isUnderdogDraftOrigin(p = player) {
+  if (!p) return false;
+  if (p.wasDraftedIkusei === true || p.initialDraftRank === "IKUSEI") return true;
+  const initRank = Number(p.initialDraftRank);
+  if (Number.isFinite(initRank) && initRank >= 5) return true;
+  return false;
+}
+
+/**
+ * ドラフト指名確定時に隠れポテンシャル（スカウトの目こぼし）を裏抽選する。
+ */
+function rollHiddenPotentialOnDraft(p = player, opts = {}) {
+  if (!p) return "NONE";
+  const isLowOrIkusei = Boolean(opts && opts.isLowOrIkusei);
+  const isGeniusDraft = Boolean(opts && opts.isGeniusDraft);
+  const hasStealReason = ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason);
+
+  if (hasStealReason) {
+    // 訳あり大物は最低 GEM、高確率（60%）で SUPER_GEM を保証
+    const tier = (p.hiddenPotential === "SUPER_GEM" || Math.random() < 0.60) ? "SUPER_GEM" : "GEM";
+    p.hiddenPotential = tier;
+    return tier;
+  }
+
+  if (p.hiddenPotential === "GEM" || p.hiddenPotential === "SUPER_GEM") {
+    return p.hiddenPotential;
+  }
+
+  if (isLowOrIkusei && !p.isGenius && !isGeniusDraft) {
+    const r = Math.random();
+    if (r < 0.04) {
+      p.hiddenPotential = "SUPER_GEM";
+    } else if (r < 0.16) {
+      p.hiddenPotential = "GEM";
+    } else {
+      p.hiddenPotential = "NONE";
+    }
+  } else {
+    p.hiddenPotential = "NONE";
+  }
+  return p.hiddenPotential;
+}
+
+/**
+ * 隠れポテンシャルに応じてプロ入り時の能力ソフトキャップ（potentials）を緩和する。
+ */
+function applyHiddenPotentialCapRelief(p = player) {
+  if (!p || !p.potentials) return;
+  const hp = p.hiddenPotential || "NONE";
+  const hasSteal = ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason);
+  if (hp === "NONE" && !hasSteal) return;
+
+  const isP = Boolean(p.isPitcher);
+  const mainKeys = isP ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
+  const allKeys = typeof getStatKeys === "function" ? getStatKeys(isP) : Object.keys(p.potentials);
+
+  if (hp === "SUPER_GEM") {
+    allKeys.forEach(k => {
+      const isMain = mainKeys.includes(k);
+      const curPot = p.potentials[k] || 55;
+      const boost = isMain ? 9 : 5;
+      const floor = isMain ? 76 : 62;
+      p.potentials[k] = Math.min(100, Math.max(curPot + boost, floor));
+      if (p.growthRates && typeof p.growthRates[k] === "number" && isMain) {
+        p.growthRates[k] = Number((p.growthRates[k] + 0.35).toFixed(2));
+      }
+    });
+    if (typeof p.growthSpeedMult === "number") {
+      p.growthSpeedMult = Math.max(p.growthSpeedMult, 1.12);
+    }
+  } else if (hp === "GEM" || hasSteal) {
+    allKeys.forEach(k => {
+      const isMain = mainKeys.includes(k);
+      const curPot = p.potentials[k] || 55;
+      const boost = isMain ? 5 : 3;
+      const floor = isMain ? 66 : 56;
+      p.potentials[k] = Math.min(98, Math.max(curPot + boost, floor));
+    });
+  }
+}
+
+/**
+ * プロ入り後の正の成長量に掛ける裏補正倍率（隠れポテンシャル＋訳あり急回復ブースト）を返す。
+ */
+function getProHiddenGrowthMultiplier(p = player) {
+  if (!p || (p.proYear || 0) < 1) return 1.0;
+  const proYr = p.proYear || 1;
+  let mult = 1.0;
+  if (p.hiddenPotential === "SUPER_GEM") {
+    mult *= proYr <= 6 ? 1.50 : 1.20;
+  } else if (p.hiddenPotential === "GEM") {
+    mult *= proYr <= 6 ? 1.25 : 1.10;
+  }
+  if (proYr <= 3 && ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason)) {
+    mult *= (p.stealReason === "INJURY_DROP") ? 1.25 : 1.18;
+  }
+  return mult;
+}
+
+/**
+ * SUPER_GEM の衰え開始遅延（+2年）を加味した衰え開始年齢を返す。
+ */
+function getEffectiveDeclineStartAge(p = player, curveInfo = null) {
+  const c = curveInfo || (typeof curveData !== "undefined" ? (curveData[p?.growthCurve] || curveData.normal) : { declineStart: 31 });
+  const baseDecline = typeof c.declineStart === "number" ? c.declineStart : 31;
+  const delay = (p && p.hiddenPotential === "SUPER_GEM") ? 2 : 0;
+  return baseDecline + delay;
+}
+
+/**
+ * スカウトの目こぼしだった逸材であることが球界に判明する演出を1回だけ生成する。
+ */
+function revealHiddenPotentialIfEligible(p = player, context = "PERFORMANCE") {
+  if (!p || p._hiddenPotentialRevealed) return null;
+  if (p.hiddenPotential !== "GEM" && p.hiddenPotential !== "SUPER_GEM") return null;
+  if (!isUnderdogDraftOrigin(p)) return null;
+
+  p._hiddenPotentialRevealed = true;
+  const isSuper = p.hiddenPotential === "SUPER_GEM";
+  const originTxt = p.wasDraftedIkusei ? "育成指名" : `ドラフト${p.initialDraftRank}位`;
+  const stealSuffix = p.stealReason === "INJURY_DROP"
+    ? "（故障による評価落ちからの大逆転）"
+    : (p.stealReason === "HIDDEN_SCHOOL"
+      ? "（無名校・地方の隠し玉がついに全国区へ）"
+      : (p.stealReason === "LATE_BLOOM" ? "（最終盤急成長の未完の大器が開花）" : ""));
+
+  const badgeTitle = isSuper
+    ? "💎 【スカウト陣の目こぼしだった逸材！】"
+    : "✨ 【下位指名の掘り出し物！】";
+  const bodyMsg = isSuper
+    ? `${originTxt}から駆け上がったその才能は、まさにスカウト陣の目こぼしだったドラ1級の逸材！${stealSuffix}他球団の編成担当も「なぜ下位まで残っていたのか」と脱帽する衝撃の飛躍を遂げています！`
+    : `${originTxt}での入団評価を完全に覆す急成長！${stealSuffix}「スカウトの目こぼしだった下位指名の掘り出し物」として球界・メディアから熱い視線が注がれています！`;
+  const hlMsg = isSuper
+    ? `💎 ${originTxt}から球界を驚かせ、スカウト陣の目こぼしだったドラ1級の逸材と評される！`
+    : `✨ ${originTxt}の掘り出し物として、スカウトの目こぼしだった原石が開花する！`;
+
+  if (typeof recordCareerHighlight === "function") {
+    recordCareerHighlight(hlMsg);
+  }
+  return {
+    title: badgeTitle,
+    message: bodyMsg,
+    logHtml: `<div style="background:${isSuper ? "#fdf2f8" : "#eff6ff"}; color:${isSuper ? "#9d174d" : "#1e40af"}; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid ${isSuper ? "#db2777" : "#2563eb"}; font-size:12.5px;"><b>${badgeTitle}</b><br>${bodyMsg}</div>`
+  };
+}
+
+/**
+ * 下位・育成限定の「覚醒ブレイクスルー」イベント（プロ2〜6年目・1キャリア1回限り）を判定・実行する。
+ */
+async function maybeTriggerUnderdogAwakening(phaseType = "MID_SEASON", options = {}) {
+  const p = typeof player !== "undefined" ? player : null;
+  if (!p || p.isRetired || p._underdogAwakeningDone) return { triggered: false, logHtml: "" };
+  const proYr = p.proYear || 1;
+  if (proYr < 2 || proYr > 6) return { triggered: false, logHtml: "" };
+  if (!isUnderdogDraftOrigin(p)) return { triggered: false, logHtml: "" };
+  if ((p.injuryGamesLeft || 0) >= 20) return { triggered: false, logHtml: "" };
+
+  const hp = p.hiddenPotential || "NONE";
+  let prob = 0;
+  if (phaseType === "SPRING_CAMP" || phaseType === "AUTUMN_CAMP") {
+    prob = hp === "SUPER_GEM" ? 0.35 : (hp === "GEM" ? 0.16 : 0.035);
+  } else {
+    // MID_SEASON (5〜8月の月次判定)
+    prob = hp === "SUPER_GEM" ? 0.18 : (hp === "GEM" ? 0.08 : 0.015);
+  }
+  if (Math.random() >= prob) return { triggered: false, logHtml: "" };
+
+  const isP = Boolean(p.isPitcher);
+  const jpNames = typeof getStatNamesJP === "function" ? getStatNamesJP(isP) : {};
+  const originLabel = p.wasDraftedIkusei ? "育成ドラフト" : `ドラフト${p.initialDraftRank}位`;
+  const phaseLabel = phaseType === "SPRING_CAMP"
+    ? "春季キャンプ"
+    : (phaseType === "AUTUMN_CAMP" ? "秋季キャンプ" : "シーズン中");
+  const isSuper = hp === "SUPER_GEM";
+
+  let leadFlavor = `${originLabel}という低い前評判を跳ね返し、プロ${proYr}年目の${phaseLabel}で何かが劇的に噛み合おうとしている！\n`;
+  if (p.stealReason === "INJURY_DROP") {
+    leadFlavor += "最終学年の故障も完全に癒え、本来秘めていたドラフト上位級のポテンシャルが一気に解き放たれる時が来た！\n";
+  } else if (p.stealReason === "HIDDEN_SCHOOL") {
+    leadFlavor += "無名校出身の雑草魂と地道な努力がプロの舞台で結実し、誰もが驚くブレイクスルーの瞬間を迎える！\n";
+  } else if (p.stealReason === "LATE_BLOOM") {
+    leadFlavor += "アマ最終盤から始まった急成長曲線はプロでも止まらず、いま完全開花の時を迎えようとしている！\n";
+  }
+  if (hp === "SUPER_GEM") {
+    leadFlavor += "\n💎 首脳陣や担当スカウトの間で「なぜこの逸材が下位（育成）まで残っていたのか…」と囁かれ始めた才能を、どの方向へ爆発させる？";
+  } else if (hp === "GEM") {
+    leadFlavor += "\n✨ コーチ陣も「下位指名の掘り出し物になるぞ」と目を細める成長株。どの長所を一気に引き上げる？";
+  } else {
+    leadFlavor += "\n🔥 下剋上のチャンスは一度きり！掴みかけた開眼の方向性を選択しよう！";
+  }
+
+  const choices = isP
+    ? [
+        { label: "🔥 お化け変化球・決め球の習得（変化球/球威大幅UP）", value: "PITCH_BREAK" },
+        { label: "⚡ フォーム開眼で球速激増（球速+4〜6km/球威UP）", value: "PITCH_VELO" },
+        { label: "🎯 制球・投球術の開眼（制球/スタミナ/回復UP）", value: "PITCH_CTRL" }
+      ]
+    : [
+        { label: "🔥 名コーチと掴んだ打撃開眼（ミート/パワー大幅UP）", value: "BAT_HIT_PWR" },
+        { label: "⚡ 肉体改造が大ハマり（パワー/走力大幅UP）", value: "BAT_BODY" },
+        { label: "🎯 選球眼・対応力の覚醒（ミート/選球眼/守備UP）", value: "BAT_TECH" }
+      ];
+
+  const picked = typeof triggerEvent === "function"
+    ? await triggerEvent({
+        title: "⚡ 下位・育成からの覚醒ブレイクスルー！",
+        text: leadFlavor,
+        forceShow: true,
+        choices
+      })
+    : choices[0].value;
+
+  const bonusExtra = isSuper ? 3 : (hp === "GEM" ? 1 : 0);
+  const deltaMap = {};
+  let pickedSummary = "";
+
+  if (picked === "PITCH_BREAK") {
+    deltaMap.breaking = 9 + Math.floor(Math.random() * 4) + bonusExtra;
+    deltaMap.velocity = 4 + (isSuper ? 2 : 0);
+    deltaMap.control = 4 + (isSuper ? 2 : 0);
+    pickedSummary = "お化け変化球・決め球の習得";
+  } else if (picked === "PITCH_VELO") {
+    deltaMap.velocity = 10 + Math.floor(Math.random() * 3) + bonusExtra; // 約+4〜6km/h相当
+    deltaMap.stamina = 5 + (isSuper ? 2 : 0);
+    deltaMap.breaking = 4 + (isSuper ? 1 : 0);
+    pickedSummary = "フォーム開眼による球速激増";
+  } else if (picked === "PITCH_CTRL") {
+    deltaMap.control = 8 + Math.floor(Math.random() * 4) + bonusExtra;
+    deltaMap.stamina = 7 + Math.floor(Math.random() * 3) + (isSuper ? 2 : 0);
+    deltaMap.recovery = 6 + (isSuper ? 2 : 0);
+    pickedSummary = "制球・投球術の開眼";
+  } else if (picked === "BAT_HIT_PWR") {
+    deltaMap.contact = 8 + Math.floor(Math.random() * 4) + bonusExtra;
+    deltaMap.power = 8 + Math.floor(Math.random() * 4) + bonusExtra;
+    pickedSummary = "名コーチと掴んだ打撃開眼";
+  } else if (picked === "BAT_BODY") {
+    deltaMap.power = 9 + Math.floor(Math.random() * 4) + bonusExtra;
+    deltaMap.speed = 7 + Math.floor(Math.random() * 4) + bonusExtra;
+    pickedSummary = "肉体改造によるパワー・走力覚醒";
+  } else {
+    deltaMap.contact = 7 + Math.floor(Math.random() * 3) + bonusExtra;
+    deltaMap.eye = 7 + Math.floor(Math.random() * 4) + bonusExtra;
+    deltaMap.defense = 6 + (isSuper ? 2 : 0);
+    pickedSummary = "選球眼・対応力の覚醒";
+  }
+
+  const statLogs = [];
+  Object.keys(deltaMap).forEach(k => {
+    if (!p.stats || typeof p.stats[k] !== "number") return;
+    const before = p.stats[k];
+    const addVal = deltaMap[k];
+    const after = Math.min(100, before + addVal);
+    p.stats[k] = after;
+    if (p.potentials && typeof p.potentials[k] === "number") {
+      p.potentials[k] = Math.min(100, Math.max(p.potentials[k], after + 4));
+    }
+    const diff = after - before;
+    if (diff > 0) {
+      if (isP && k === "velocity" && typeof calcPitchSpeedKmh === "function") {
+        const beforeKmh = calcPitchSpeedKmh(before, p);
+        const afterKmh = calcPitchSpeedKmh(after, p);
+        statLogs.push(`${jpNames[k] || k}+${diff}(${beforeKmh}→${afterKmh}km/h)`);
+      } else {
+        statLogs.push(`${jpNames[k] || k}+${diff}`);
+      }
+    }
+  });
+
+  p.managerTrust = Math.min(100, (p.managerTrust || 50) + 10);
+  p._underdogAwakeningDone = true;
+
+  if (typeof recordCareerHighlight === "function") {
+    recordCareerHighlight(`⚡ 【覚醒ブレイクスルー】${originLabel}からプロ${proYr}年目${phaseLabel}に「${pickedSummary}」で急成長！`);
+  }
+  const revealInfo = revealHiddenPotentialIfEligible(p, "AWAKENING");
+  if (typeof triggerCelebrationEffect === "function") {
+    triggerCelebrationEffect("⚡ 覚醒ブレイクスルー！");
+  }
+
+  const resultMsg = `${phaseLabel}での【${pickedSummary}】が劇的にハマり、能力が大きく跳ね上がった！\n\n・成長: ${statLogs.join(" / ")}\n・監督信頼度 +10${revealInfo ? `\n\n${revealInfo.title}\n${revealInfo.message}` : ""}`;
+  if (typeof showEventResultModal === "function" && !options.suppressResultModal) {
+    await showEventResultModal("⚡ 下位・育成からの覚醒ブレイクスルー！", resultMsg, "GREAT");
+  }
+
+  const logHtml = `<div style="background:linear-gradient(135deg,#fffbeb,#fef3c7); color:#78350f; padding:10px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #d97706;"><b>⚡ 【覚醒ブレイクスルー（${phaseLabel}）】</b> ${pickedSummary}（${statLogs.join(" / ")} / 監督信頼+10）</div>${revealInfo ? revealInfo.logHtml : ""}`;
+  return { triggered: true, logHtml };
+}
+
+// data.js で定義された addStat をプロ入り後の隠れポテンシャル倍率でラップ（正の成長のみ補正）
+if (typeof addStat === "function" && !addStat._hiddenWrapped) {
+  const _origAddStat = addStat;
+  addStat = function (key, delta) {
+    let effDelta = delta;
+    if (delta > 0 && typeof player !== "undefined" && player && (player.proYear || 0) >= 1 && !player._suppressHiddenStatMult) {
+      const mult = getProHiddenGrowthMultiplier(player);
+      if (mult > 1.0) {
+        const scaled = delta * mult;
+        const baseInt = Math.floor(scaled);
+        const frac = scaled - baseInt;
+        effDelta = baseInt + (Math.random() < frac ? 1 : 0);
+      }
+    }
+    return _origAddStat(key, effDelta);
+  };
+  addStat._hiddenWrapped = true;
+}
