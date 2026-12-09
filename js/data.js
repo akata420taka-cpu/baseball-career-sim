@@ -705,6 +705,36 @@ const cpblTeamsData = {
   "TSG":  { name: "台鋼ホークス",     bg: "#006a4e", pfHR: 1.02, league: "CPBL", parkId: "CHENGQING",   parkNote: "南部の広大な球場・比較的標準的",     identity: "新規参入・超若手育成型",     stylePool: ["YOUTH", "DEFENSE"],    teamStrength: 2, pitchWeight: 0.88, batWeight: 0.90, needNote: "一軍経験値を積む発展途上の若手中心" }
 };
 
+// 各球団の永久欠番（および事実上の永久欠番）
+const RETIRED_UNIFORM_NUMBERS = {
+  // NPB
+  YG: [1, 3, 4, 14, 16, 34],
+  T: [10, 11, 23],
+  D: [10, 15],
+  C: [3, 8, 15],
+  L: [24],
+  E: [10, 77],
+  F: [11, 100],
+  M: [26],
+  B: [51],
+  H: [15, 89],
+  // MLB（全球団共通）
+  MLB_GLOBAL: [42],
+  // CPBL
+  CTBC: [23, 67],
+  UL: [1, 56],
+  FG: [39],
+  RM: [10]
+};
+
+function getRetiredUniformNumbers(teamKey, leagueMode) {
+  if (leagueMode === "MLB" || (typeof mlbTeamsData !== "undefined" && teamKey && mlbTeamsData[teamKey])) {
+    return [...RETIRED_UNIFORM_NUMBERS.MLB_GLOBAL];
+  }
+  const list = teamKey && RETIRED_UNIFORM_NUMBERS[teamKey];
+  return Array.isArray(list) ? [...list] : [];
+}
+
 const typeData = {
   slugger:    { name: "スラッガー",         init: { contact: 26, power: 50, eye: 28, speed: 30, defense: 24, arm: 48 }, growth: { contact: 1.5, power: 4.5, eye: 1.5, speed: 0.5, defense: 1.0, arm: 0.5 }, guarantee: ["power"], guaranteeMin: 62 },
   contact:    { name: "アベレージヒッター", init: { contact: 45, power: 20, eye: 35, speed: 43, defense: 25, arm: 38 }, growth: { contact: 4.5, power: 1.0, eye: 3.5, speed: 1.0, defense: 1.5, arm: 0.5 }, guarantee: ["contact", "eye"], guaranteeMin: 62 },
@@ -1676,8 +1706,8 @@ const seasonEvents = [
     pText: "消灯後の選手寮や室内練習場が静まり返っています。シャドーピッチングや体幹トレでもう一踏ん張りしますか？",
     choices: [
       {
-        label: "限界まで居残り追い込み（20% 大成功: ミート+2・上限+2 / 55% 成功: ミート+2・調子↓ / 25% 失敗: 調子↓↓・信頼-3）",
-        pLabel: "限界まで居残り追い込み（20% 大成功: 制球+2・上限+2 / 55% 成功: 制球+2・調子↓ / 25% 失敗: 調子↓↓・信頼-3）",
+        label: "限界まで居残り追い込み（ミート＆上限UP / 疲労・信頼低下リスク）",
+        pLabel: "限界まで居残り追い込み（制球＆上限UP / 疲労・信頼低下リスク）",
         action: () => {
           const r = Math.random();
           const mainKey = isPitcherNow() ? "control" : "contact";
@@ -1714,8 +1744,8 @@ const seasonEvents = [
     pText: "2軍の名物鬼コーチが「覚悟があるなら徹底的に鍛えてやるぞ！」とブルペンでの投げ込みメニューに誘ってきました。",
     choices: [
       {
-        label: "鬼メニューに食らいつく（20% 大成功: 守備+3・上限+2・信頼+10 / 55% 成功: 守備+2・信頼+6・調子↓ / 25% 失敗: 軽傷離脱・調子↓）",
-        pLabel: "鬼メニューに食らいつく（20% 大成功: スタミナ+3・上限+2・信頼+10 / 55% 成功: スタミナ+2・信頼+6・調子↓ / 25% 失敗: 軽傷離脱・調子↓）",
+        label: "鬼メニューに食らいつく（守備＆上限大幅UP・信頼UP / 軽傷リスク）",
+        pLabel: "鬼メニューに食らいつく（スタミナ＆上限大幅UP・信頼UP / 軽傷リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "stamina" : "defense";
@@ -1753,8 +1783,8 @@ const seasonEvents = [
     text: "首脳陣が若手のテスト起用を検討しています。限られたチャンスでどうアピールしますか？",
     choices: [
       {
-        label: "一発や全力プレーで強烈に魅せる（20% 大成功: 信頼+14・支持+10・パワー+1 / 50% 成功: 信頼+8・支持+4 / 30% 失敗: 信頼-6・調子↓）",
-        pLabel: "剛球や全力投球で強烈に魅せる（20% 大成功: 信頼+14・支持+10・球速+1 / 50% 成功: 信頼+8・支持+4 / 30% 失敗: 信頼-6・調子↓）",
+        label: "一発や全力プレーで魅せる（信頼・支持＆パワーUP / 信頼・調子低下リスク）",
+        pLabel: "剛球や全力投球で魅せる（信頼・支持＆球速UP / 信頼・調子低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -1790,7 +1820,7 @@ const seasonEvents = [
     text: "正捕手の座を盤石にするため、バッテリーコーチから「スローイングの抜本見直し」か「配球ノートの徹底研究」を提案されました。",
     choices: [
       {
-        label: "盗塁阻止へスローイングを改造する（20% 大成功: 肩力+3・守備+2・肩力上限+2 / 55% 成功: 肩力+2・守備+1 / 25% 失敗: 肩力-1・調子↓）",
+        label: "盗塁阻止へスローイング改造（肩力＆上限・守備UP / 肩力・調子低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -1825,7 +1855,7 @@ const seasonEvents = [
     text: "ボール1個分の見極めをさらに極めるため、高速マシンを使った視認・選球眼の特殊トレーニングの機会を得ました。",
     choices: [
       {
-        label: "極限の見極めゾーン特訓に挑む（20% 大成功: 選球眼+3・ミート+2・選球眼上限+2 / 55% 成功: 選球眼+2・ミート+1 / 25% 失敗: ミート-1・調子↓）",
+        label: "極限のゾーン見極め特訓（選球眼＆上限・ミートUP / ミート・調子低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -1860,7 +1890,7 @@ const seasonEvents = [
     text: "長打力と機動力を高い次元で両立させるため、スプリントとフルスイングを融合させる高負荷メニューが組まれました。",
     choices: [
       {
-        label: "走攻のギアを一段階引き上げる（20% 大成功: パワー+2・走力+2・両上限+1 / 55% 成功: パワー+2・走力+1・調子↓ / 25% 失敗: 走力-1・調子↓↓）",
+        label: "走攻のギアを一段引き上げる（パワー・走力＆上限UP / 疲労・走力低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -1898,8 +1928,8 @@ const seasonEvents = [
     choices: [
       {
         cost: 300,
-        label: "自費 300万で最新ケアを導入する（25% 大成功: ケガ耐性↑・走力+2・調子+1 / 55% 成功: 走力+2・調子+1 / 20% 失敗: 張り・調子↓）",
-        pLabel: "自費 300万で最新ケアを導入する（25% 大成功: ケガ耐性↑・回復+2・調子+1 / 55% 成功: 回復+2・調子+1 / 20% 失敗: 張り・調子↓）",
+        label: "最新ケアを導入する（300万｜ケガ耐性・走力・調子UP / 不発リスク）",
+        pLabel: "最新ケアを導入する（300万｜ケガ耐性・回復・調子UP / 不発リスク）",
         action: withPaidCost(300, () => {
           const r = Math.random();
           const statKey = isPitcherNow() ? "recovery" : "speed";
@@ -1939,8 +1969,8 @@ const seasonEvents = [
     pText: "ベテランの経験値が光る勝負どころ。ピンチやワンポイントでも一球で仕留める集中力をどう磨きますか？",
     choices: [
       {
-        label: "一発勝負の集中特訓に挑む（20% 大成功: ミート+3・選球眼+2 / 55% 成功: ミート+2・選球眼+1 / 25% 失敗: 調子↓↓）",
-        pLabel: "一発勝負の集中特訓に挑む（20% 大成功: 変化球+3・制球+2 / 55% 成功: 変化球+2・制球+1 / 25% 失敗: 調子↓↓）",
+        label: "一発勝負の集中特訓に挑む（ミート・選球眼大幅UP / 調子低下リスク）",
+        pLabel: "一発勝負の集中特訓に挑む（変化球・制球大幅UP / 調子低下リスク）",
         action: () => {
           const r = Math.random();
           const k1 = isPitcherNow() ? "breaking" : "contact";
@@ -1975,8 +2005,8 @@ const seasonEvents = [
     text: "大きな節目や実績にメディアとファンの視線が集中しています。高まる注目とプレッシャーにどう向き合いますか？",
     choices: [
       {
-        label: "注目を力に変えて堂々と宣言する（20% 大成功: 支持+25・パワー+2・調子+1 / 50% 成功: 支持+14・パワー+1 / 30% 失敗: 調子↓↓・支持-6）",
-        pLabel: "注目を力に変えて堂々と宣言する（20% 大成功: 支持+25・球速+2・調子+1 / 50% 成功: 支持+14・球速+1 / 30% 失敗: 調子↓↓・支持-6）",
+        label: "注目を力に堂々と宣言する（支持率・パワー大幅UP / 重圧で調子・支持低下リスク）",
+        pLabel: "注目を力に堂々と宣言する（支持率・球速大幅UP / 重圧で調子・支持低下リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "power";
@@ -2014,7 +2044,7 @@ const seasonEvents = [
     choices: [
       {
         cost: 300,
-        label: "自費 300万で差し入れ＆食事会を主催（25% 大成功: 信頼+14・支持+12・調子+1 / 55% 成功: 信頼+8・支持+6 / 20% 失敗: 調子↓・信頼+3）",
+        label: "差し入れ＆食事会を主催（300万｜信頼・支持率大幅UP / 気疲れリスク）",
         action: withPaidCost(300, () => {
           const r = Math.random();
           if (r < 0.25) {
@@ -2050,8 +2080,8 @@ const seasonEvents = [
     text: "長いMLBシーズンの折り返しとなるオールスターブレイクに入りました。この数日間をどう過ごしますか？",
     choices: [
       {
-        label: "メディア出演やイベントに積極参加（20% 大成功: 支持+25・パワー+2 / 55% 成功: 支持+14・調子↓ / 25% 失敗: 調子↓↓・ミート-1）",
-        pLabel: "メディア出演やイベントに積極参加（20% 大成功: 支持+25・球速+2 / 55% 成功: 支持+14・調子↓ / 25% 失敗: 調子↓↓・制球-1）",
+        label: "メディア・イベントに積極参加（支持率・パワーUP / 疲労・ミート低下リスク）",
+        pLabel: "メディア・イベントに積極参加（支持率・球速UP / 疲労・制球低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2086,7 +2116,7 @@ const seasonEvents = [
     text: "長年支えてくれたパートナーとの結婚を決意する時期がやってきました。この節目をどのように迎えますか？",
     choices: [
       {
-        label: "結婚を公開発表してファンと祝福を分かち合う（25% 大成功: 支持+20・調子+2・来季ケガ率半減 / 60% 成功: 支持+10・調子+1・来季ケガ率半減 / 15% 失敗: 支持+8・調子↓）",
+        label: "結婚を公開発表して祝福を分かち合う（支持・調子UP・来季ケガ半減 / 気疲れリスク）",
         action: () => {
           player._marriedEventDone = true;
           const r = Math.random();
@@ -2132,8 +2162,8 @@ const seasonEvents = [
     text: "リーグ内でも注目される宿命のライバルとの直接対決が巡ってきました。どんなスタンスで真っ向からぶつかりますか？",
     choices: [
       {
-        label: "プライドを懸けて真っ向勝負を挑む（20% 大成功: パワー+3・支持+16・調子+1 / 50% 成功: パワー+2・支持+8 / 30% 失敗: 調子↓↓・信頼-4）",
-        pLabel: "プライドを懸けて真っ向勝負を挑む（20% 大成功: 球速+3・支持+16・調子+1 / 50% 成功: 球速+2・支持+8 / 30% 失敗: 調子↓↓・信頼-4）",
+        label: "プライドを懸けて真っ向勝負（パワー・支持大幅UP / 調子・信頼低下リスク）",
+        pLabel: "プライドを懸けて真っ向勝負（球速・支持大幅UP / 調子・信頼低下リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "power";
@@ -2170,8 +2200,8 @@ const seasonEvents = [
     text: "ペナントレースの行方を大きく左右する、上位ライバルとの直接対決3連戦が幕を開けました。どんな姿勢でこの天王山に臨みますか？",
     choices: [
       {
-        label: "大一番で主役を奪いにいく（20% 大成功: ミート+2・信頼+15・支持+15 / 55% 成功: 信頼+8・支持+6 / 25% 失敗: 調子↓↓・信頼-4）",
-        pLabel: "大一番で主役を奪いにいく（20% 大成功: 制球+2・信頼+15・支持+15 / 55% 成功: 信頼+8・支持+6 / 25% 失敗: 調子↓↓・信頼-4）",
+        label: "大一番で主役を奪いにいく（信頼・支持・ミートUP / 調子・信頼低下リスク）",
+        pLabel: "大一番で主役を奪いにいく（信頼・支持・制球UP / 調子・信頼低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2208,8 +2238,8 @@ const seasonEvents = [
     pText: "交流戦の注目カードで、別リーグを代表する最強スラッガーとの初対決を迎えました。普段と違う舞台でどう立ち向かいますか？",
     choices: [
       {
-        label: "相手の看板に臆せず真っ向から勝負する（20% 大成功: パワー+2＆上限+2・支持+10 / 55% 成功: パワー+1・支持+5 / 25% 失敗: 調子↓・信頼-3）",
-        pLabel: "相手の看板に臆せず真っ向から勝負する（20% 大成功: 球速+2＆上限+2・支持+10 / 55% 成功: 球速+1・支持+5 / 25% 失敗: 調子↓・信頼-3）",
+        label: "相手の看板に真っ向勝負する（パワー＆上限・支持UP / 調子・信頼低下リスク）",
+        pLabel: "相手の看板に真っ向勝負する（球速＆上限・支持UP / 調子・信頼低下リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "power";
@@ -2246,7 +2276,7 @@ const seasonEvents = [
     text: "チームが泥沼の連敗に陥り、試合後に重苦しい空気の中で緊急選手ミーティングが開かれました。どう振る舞いますか？",
     choices: [
       {
-        label: "重い空気を破るため率先して発言し鼓舞する（20% 大成功: 信頼+16・調子+2 / 55% 成功: 信頼+8・支持+4 / 25% 失敗: 調子↓・信頼-4）",
+        label: "率先して発言しチームを鼓舞（監督信頼・調子UP / 空回りリスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2281,8 +2311,8 @@ const seasonEvents = [
     text: "ファンからの人気が高まり、球場の応援歌や登場曲に迫力ある新アレンジが加えられることになりました。どう応えますか？",
     choices: [
       {
-        label: "大歓声を力に変えて派手なプレーを狙う（20% 大成功: パワー+2・支持+14 / 55% 成功: パワー+1・支持+6 / 25% 失敗: 調子↓↓）",
-        pLabel: "大歓声を力に変えて圧巻の投球を狙う（20% 大成功: 球速+2・支持+14 / 55% 成功: 球速+1・支持+6 / 25% 失敗: 調子↓↓）",
+        label: "大歓声を力に派手なプレーを狙う（パワー・支持大幅UP / 調子低下リスク）",
+        pLabel: "大歓声を力に圧巻の投球を狙う（球速・支持大幅UP / 調子低下リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "power";
@@ -2317,7 +2347,7 @@ const seasonEvents = [
     text: "二遊間の守備範囲と併殺処理の精度をさらに高めるため、試合前練習でコーチから難易度の高いノックを提案されました。",
     choices: [
       {
-        label: "ギリギリの打球に飛び込む限界特訓に挑む（20% 大成功: 守備+3＆上限+2・支持+8 / 55% 成功: 守備+2・信頼+5 / 25% 失敗: 守備-1・調子↓）",
+        label: "ギリギリの打球に挑む限界特訓（守備＆上限大幅UP / 守備・調子低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2352,7 +2382,7 @@ const seasonEvents = [
     text: "走者の進塁を阻む強肩アピールのため、外野からのバックホーム送球を徹底的に鍛え上げる機会が巡ってきました。",
     choices: [
       {
-        label: "限界のフルスローで強肩を磨く（20% 大成功: 守備+2・肩力+2・支持+12 / 55% 成功: 肩力+2・支持+5 / 25% 失敗: 肩肘痛で5〜10試合離脱）",
+        label: "限界のフルスローで強肩を磨く（肩力・守備・支持UP / 故障離脱リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2386,7 +2416,7 @@ const seasonEvents = [
     text: "長打力を警戒する相手バッテリーが、極端な守備シフトと厳しい内角攻めを敷いてきました。どう攻略しますか？",
     choices: [
       {
-        label: "シフトの上を越す圧倒的な弾道を追求する（20% 大成功: パワー+3＆上限+2・支持+10 / 55% 成功: パワー+2・調子↓ / 25% 失敗: 選球眼-1・調子↓）",
+        label: "シフトを越す弾道を追求する（パワー＆上限大幅UP / 選球眼・調子低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2421,8 +2451,8 @@ const seasonEvents = [
     text: "休養日を利用して、地元テレビ局のスポーツ特集や地域CMへのゲスト出演オファーが届きました。どう対応しますか？",
     choices: [
       {
-        label: "ファンサービス全開で全力収録に挑む（20% 大成功: パワー+2・臨時収入+500万 / 55% 成功: パワー+1・臨時収入+300万 / 25% 失敗: 調子↓↓）",
-        pLabel: "ファンサービス全開で全力収録に挑む（20% 大成功: 球速+2・臨時収入+500万 / 55% 成功: 球速+1・臨時収入+300万 / 25% 失敗: 調子↓↓）",
+        label: "ファンサービス全開で番組収録（パワーUP・臨時収入 / 疲労で調子低下リスク）",
+        pLabel: "ファンサービス全開で番組収録（球速UP・臨時収入 / 疲労で調子低下リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "power";
@@ -2458,8 +2488,8 @@ const seasonEvents = [
     choices: [
       {
         cost: 200,
-        label: "自費 200万で専属栄養士と食事プログラムを組む（20% 大成功: 選球眼+3＆上限+2 / 55% 成功: 選球眼+2・ミート+1 / 25% 失敗: 調子↓↓）",
-        pLabel: "自費 200万で専属栄養士と食事プログラムを組む（20% 大成功: 制球+3＆上限+2 / 55% 成功: 制球+2・変化球+1 / 25% 失敗: 調子↓↓）",
+        label: "専属栄養士と食事プログラム（200万｜選球眼＆上限・ミートUP / 調子低下リスク）",
+        pLabel: "専属栄養士と食事プログラム（200万｜制球＆上限・変化球UP / 調子低下リスク）",
         action: withPaidCost(200, () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2499,7 +2529,7 @@ const seasonEvents = [
     text: "連戦の蓄積疲労とプレッシャーが少しずつ溜まってきました。次のカードに向けて心身のメンテナンスを行いますか？",
     choices: [
       {
-        label: "最新の瞑想・集中リカバリー法を取り入れる（20% 大成功: 調子+3・支持+10 / 55% 成功: 調子+2・支持+4 / 25% 失敗: 調子↓）",
+        label: "瞑想・集中リカバリー法を導入（調子大幅UP・支持UP / 不発リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2533,8 +2563,8 @@ const seasonEvents = [
     text: "屋外球場特有の強い風と雨が吹きつける悪天候の中で試合が始まろうとしています。どんな戦略で臨みますか？",
     choices: [
       {
-        label: "悪天候を逆手に取った攻撃的アプローチを仕掛ける（20% 大成功: パワー+3・支持+6 / 55% 成功: パワー+2 / 25% 失敗: ミート-1）",
-        pLabel: "悪天候を逆手に取った攻めの投球を仕掛ける（20% 大成功: 変化球+3・支持+6 / 55% 成功: 変化球+2 / 25% 失敗: 制球-1）",
+        label: "悪天候を逆手に攻撃的アプローチ（パワー大幅UP・支持UP / ミート低下リスク）",
+        pLabel: "悪天候を逆手に攻めの投球を仕掛ける（変化球大幅UP・支持UP / 制球低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2566,8 +2596,8 @@ const seasonEvents = [
     text: "かつて在籍していた古巣チームとの注目の一戦が巡ってきました。見知った顔ぶれやファンが見守る中でどう戦いますか？",
     choices: [
       {
-        label: "成長した姿を古巣に叩きつける全力勝負（20% 大成功: ミート+2・支持+16・信頼+8 / 55% 成功: 支持+8・信頼+4 / 25% 失敗: 調子↓↓）",
-        pLabel: "成長した姿を古巣に叩きつける全力勝負（20% 大成功: 球速+2・支持+16・信頼+8 / 55% 成功: 支持+8・信頼+4 / 25% 失敗: 調子↓↓）",
+        label: "古巣へ成長を叩きつける全力勝負（支持・信頼・ミートUP / 調子低下リスク）",
+        pLabel: "古巣へ成長を叩きつける全力勝負（支持・信頼・球速UP / 調子低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2601,8 +2631,8 @@ const seasonEvents = [
     text: "シーズンも残りわずかとなり、個人の成績や記録、タイトル争いに向けた周囲の注目とプレッシャーが一気に高まっています。",
     choices: [
       {
-        label: "記録とタイトルを正面から獲りにいく（20% 大成功: ミート+2＆パワー+2・調子+2 / 55% 成功: パワー+1・支持+8 / 25% 失敗: 調子↓↓・信頼-3）",
-        pLabel: "記録とタイトルを正面から獲りにいく（20% 大成功: 球速+2＆変化球+2・調子+2 / 55% 成功: 球速+1・支持+8 / 25% 失敗: 調子↓↓・信頼-3）",
+        label: "記録とタイトルを正面から狙う（打力・調子・支持UP / 調子・信頼低下リスク）",
+        pLabel: "記録とタイトルを正面から狙う（球速・変化球・調子UP / 調子・信頼低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2643,8 +2673,8 @@ const seasonEvents = [
     text: "地方球場を巡る長距離のバス移動が続いています。決して恵まれているとは言えない環境で、どう時間を使いますか？",
     choices: [
       {
-        label: "移動後すぐ球場へ飛び出し自主トレを積む（20% 大成功: パワー+3・信頼+10 / 55% 成功: パワー+2・信頼+5 / 25% 失敗: 調子↓↓）",
-        pLabel: "移動後すぐ球場へ飛び出し自主トレを積む（20% 大成功: 球速+3・信頼+10 / 55% 成功: 球速+2・信頼+5 / 25% 失敗: 調子↓↓）",
+        label: "移動後すぐ球場で自主トレを積む（パワー大幅UP・信頼UP / 疲労リスク）",
+        pLabel: "移動後すぐ球場で自主トレを積む（球速大幅UP・信頼UP / 疲労リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "power";
@@ -2679,8 +2709,8 @@ const seasonEvents = [
     text: "本日の試合のネット裏には、スピードガンとノートを手にしたNPBスカウト陣の姿が並んでいます。このアピールの機会にどう臨みますか？",
     choices: [
       {
-        label: "スカウトの度肝を抜く一芸特化のフルアピール（20% 大成功: パワー+2＆上限+2・信頼+12 / 55% 成功: パワー+1・信頼+6 / 25% 失敗: 調子↓・信頼-4）",
-        pLabel: "スカウトの度肝を抜く一芸特化のフルアピール（20% 大成功: 球速+2＆上限+2・信頼+12 / 55% 成功: 球速+1・信頼+6 / 25% 失敗: 調子↓・信頼-4）",
+        label: "一芸特化のフルアピールを仕掛ける（パワー＆上限・信頼UP / 調子・信頼低下リスク）",
+        pLabel: "一芸特化のフルアピールを仕掛ける（球速＆上限・信頼UP / 調子・信頼低下リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "power";
@@ -2717,7 +2747,7 @@ const seasonEvents = [
     text: "地域のお祭りと地元スポンサー交流会が同日に開かれました。地域に支えられる独立リーガーとして、どのように振る舞いますか？",
     choices: [
       {
-        label: "壇上パフォーマンスと熱い目標宣言で会場を一気に沸かせる（20% 大成功: 支持率+15・信頼+8・奨励金15万円・調子↑ / 55% 成功: 支持率+8・信頼+4・奨励金5万円 / 25% 失敗: 調子↓↓・支持率-3）",
+        label: "壇上パフォーマンスで会場を沸かせる（支持・信頼UP＆奨励金 / 疲労リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -2754,8 +2784,8 @@ const seasonEvents = [
     text: "元NPBの著名な監督・コーチが臨時指導員としてグラウンドを訪れました。限られた時間でどんな指導を受けますか？",
     choices: [
       {
-        label: "プロの極意を貪欲に聞き出し、実戦フォームの大幅改造に挑む（20% 大成功: ミート+2＆上限+2・信頼+8 / 55% 成功: ミート+1・信頼+5 / 25% 失敗: 調子↓・信頼-3）",
-        pLabel: "プロの極意を貪欲に聞き出し、投球フォームの大幅改造に挑む（20% 大成功: 変化球+2＆上限+2・信頼+8 / 55% 成功: 変化球+1・信頼+5 / 25% 失敗: 調子↓・信頼-3）",
+        label: "実戦フォームの大幅改造に挑む（ミート＆上限・信頼UP / 迷走リスク）",
+        pLabel: "投球フォームの大幅改造に挑む（変化球＆上限・信頼UP / 迷走リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "breaking" : "contact";
@@ -2792,8 +2822,8 @@ const seasonEvents = [
     text: "無給の練習生枠から支配下選手契約（ベンチ入り）を勝ち取るため、首脳陣の前で最後の紅白戦・実戦テストを迎えました。",
     choices: [
       {
-        label: "首脳陣に直訴してフルスイング＆全力疾走で猛アピール（20% 大成功: 走力+2＆上限+2・信頼+15・支持率+5 / 55% 成功: 走力+1・信頼+8 / 25% 失敗: 調子↓・信頼-5）",
-        pLabel: "首脳陣に直訴して自己最速狙いの全力投球で猛アピール（20% 大成功: 球速+2＆上限+2・信頼+15・支持率+5 / 55% 成功: 球速+1・信頼+8 / 25% 失敗: 調子↓・信頼-5）",
+        label: "フルスイング＆全力疾走で猛アピール（走力＆上限・信頼UP / 調子・信頼低下リスク）",
+        pLabel: "自己最速狙いの全力投球で猛アピール（球速＆上限・信頼UP / 調子・信頼低下リスク）",
         action: () => {
           const r = Math.random();
           const key = isPitcherNow() ? "velocity" : "speed";
@@ -2837,8 +2867,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 1500,
-        label: "自費 1,500万円で沖縄・離島合宿に参加（15%: パワー+3・ミート+1 / 60%: パワー+3・走力-1 / 25%: パワー+1・走力-2・守備-1）",
-        pLabel: "自費 1,500万円で沖縄・離島合宿に参加（15%: 球速+3・制球+1 / 60%: 球速+3・スタミナ-1 / 25%: 球速+1・スタミナ-2・守備-1）",
+        label: "沖縄・離島合宿に参加（1,500万｜パワー大幅UP / 走力低下リスク）",
+        pLabel: "沖縄・離島合宿に参加（1,500万｜球速大幅UP / スタミナ低下リスク）",
         action: withPaidCost(1500, () => {
           const r = Math.random();
           if (r < 0.15) {
@@ -2911,8 +2941,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 1000,
-        label: "自費 1,000万円で自主トレに帯同させ教え込む（80%: 選球眼+2・監督信頼+8・支持率+5 / 20%: ミート-1・監督信頼+8）",
-        pLabel: "自費 1,000万円で自主トレに帯同させ教え込む（80%: 変化球+2・監督信頼+8・支持率+5 / 20%: 制球-1・監督信頼+8）",
+        label: "後輩を自主トレに帯同させる（1,000万｜選球眼・信頼・支持UP / 調整遅れリスク）",
+        pLabel: "後輩を自主トレに帯同させる（1,000万｜変化球・信頼・支持UP / 調整遅れリスク）",
         action: withPaidCost(1000, () => {
           addTrust(8);
           if (Math.random() < 0.80) {
@@ -2950,7 +2980,7 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 8000,
-        label: "自費 8,000万円で特別ラボへ参加する（20%: ランダム2能力 上限+6＆現在+3 / 75%: 上限+1＆現在+2 / 5%: 現在+1）",
+        label: "米・最新解析ラボへ長期留学（8,000万｜ランダム2能力＆上限大幅UP）",
         action: withPaidCost(8000, () => {
           const picked = pickRandomStats(2);
           const namesMap = getStatNamesJP();
@@ -2986,8 +3016,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 20000,
-        label: "自費 2億円で専属契約を結ぶ（20%: 走肩上限+8＆現在+4＆来季ケガ率半減 / 75%: 上限+2＆現在+3＆ケガ率半減 / 5%: 来季ケガ率半減のみ）",
-        pLabel: "自費 2億円で専属契約を結ぶ（20%: スタミナ・回復上限+8＆現在+4＆来季ケガ率半減 / 75%: 上限+2＆現在+3＆ケガ率半減 / 5%: 来季ケガ率半減のみ）",
+        label: "専属トレーナー・医療チームと契約（2億｜来季ケガ半減・走肩＆上限UP）",
+        pLabel: "専属トレーナー・医療チームと契約（2億｜来季ケガ半減・スタミナ＆回復UP）",
         action: withPaidCost(20000, () => {
           const r = Math.random();
           player.injuryHalvedNextSeason = true;
@@ -3062,8 +3092,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 10000,
-        label: "自費 1億円でアナリストと契約（20%: 選球眼上限+6＆現在+3・ミート上限+2＆現在+2 / 75%: 選球眼上限+2＆現在+2・ミート+1 / 5%: 選球眼+1）",
-        pLabel: "自費 1億円でアナリストと契約（20%: 変化球上限+6＆現在+3・制球上限+2＆現在+2 / 75%: 変化球上限+2＆現在+2・制球+1 / 5%: 変化球+1）",
+        label: "専属データアナリストと契約（1億｜選球眼・ミート＆上限大幅UP）",
+        pLabel: "専属データアナリストと契約（1億｜変化球・制球＆上限大幅UP）",
         action: withPaidCost(10000, () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -3108,8 +3138,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 50000,
-        label: "自費 5億円で私設練習場を建てる（25%: ミート・パワー上限+8＆現在+4・支持率+12 / 75%: 上限+3＆現在+3・支持率+10）",
-        pLabel: "自費 5億円で私設練習場を建てる（25%: 制球・球速上限+8＆現在+4・支持率+12 / 75%: 上限+3＆現在+3・支持率+10）",
+        label: "私設室内練習場を建設する（5億｜ミート・パワー＆上限大幅UP・支持UP）",
+        pLabel: "私設室内練習場を建設する（5億｜制球・球速＆上限大幅UP・支持UP）",
         action: withPaidCost(50000, () => {
           const r = Math.random();
           if (r < 0.25) {
@@ -3150,8 +3180,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 20000,
-        label: "自費 2億円でレジェンドOBを招く（20%: パワー上限+8＆現在+4・ミート上限+3＆現在+2 / 75%: パワー上限+2＆現在+3・ミート+1 / 5%: パワー-1）",
-        pLabel: "自費 2億円でレジェンドOBを招く（20%: 球速上限+8＆現在+4・制球上限+3＆現在+2 / 75%: 球速上限+2＆現在+3・制球+1 / 5%: 球速-1）",
+        label: "レジェンドOBを個人コーチ招聘（2億｜パワー・ミート＆上限UP / 感覚ズレリスク）",
+        pLabel: "レジェンドOBを個人コーチ招聘（2億｜球速・制球＆上限UP / 感覚ズレリスク）",
         action: withPaidCost(20000, () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -3195,7 +3225,7 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 5000,
-        label: "自費 5,000万円で制作チームと契約（15%: 支持率+40・監督信頼+5 / 65%: 支持率+20 / 20%: 支持率-15・調子↓）",
+        label: "個人ドキュメンタリー制作と契約（5,000万｜支持率大幅UP / 炎上・疲労リスク）",
         action: withPaidCost(5000, () => {
           const r = Math.random();
           if (r < 0.15) {
@@ -3289,8 +3319,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 100000,
-        label: "自費 10億で海外専用拠点を設立する（25% 大成功: ミート・パワー上限+8＆現在+4・ケガ耐性↑ / 60% 成功: 上限+4＆現在+3 / 15% 不発: 現在+1のみ・調子↓）",
-        pLabel: "自費 10億で海外専用拠点を設立する（25% 大成功: 球速・制球上限+8＆現在+4・ケガ耐性↑ / 60% 成功: 上限+4＆現在+3 / 15% 不発: 現在+1のみ・調子↓）",
+        label: "海外専用トレーニング拠点を設立（10億｜ミート・パワー＆上限大幅UP・ケガ耐性UP）",
+        pLabel: "海外専用トレーニング拠点を設立（10億｜球速・制球＆上限大幅UP・ケガ耐性UP）",
         action: withPaidCost(100000, () => {
           const r = Math.random();
           const k1 = isPitcherNow() ? "velocity" : "contact";
@@ -3339,7 +3369,7 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 150000,
-        label: "自費 15億で専属科学チームと契約する（25% 大成功: ケガ耐性↑・来季ケガ率半減・2能力上限+7＆現在+4 / 60% 成功: ケガ耐性↑・来季ケガ率半減・2能力上限+4＆現在+3 / 15% 不発: 来季ケガ率半減・1能力+2）",
+        label: "専属科学チームと契約（15億｜ケガ耐性UP・来季ケガ半減・能力大幅強化）",
         action: withPaidCost(150000, () => {
           const r = Math.random();
           const namesMap = getStatNamesJP();
@@ -3391,7 +3421,7 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 500,
-        label: "自費 500万でチャリティイベントを主催（25% 大成功: 支持+30・信頼+12 / 55% 成功: 支持+18・信頼+6 / 20% 失敗: 支持+5・調子↓）",
+        label: "チャリティイベントを主催（500万｜支持率・信頼大幅UP / 気疲れリスク）",
         action: withPaidCost(500, () => {
           const r = Math.random();
           if (r < 0.25) {
@@ -3427,7 +3457,7 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 0,
-        label: "恩師の指導を受けて原点に立ち返る（20% 大成功: ランダム2能力+2＆上限+2・調子+1 / 55% 成功: ランダム2能力+1・調子+1・信頼+4 / 25% 失敗: 筋肉痛・調子↓↓）",
+        label: "恩師の指導を受け原点に立ち返る（ランダム2能力＆上限・調子UP / 疲労リスク）",
         action: () => {
           const r = Math.random();
           const namesMap = getStatNamesJP();
@@ -3471,7 +3501,7 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 2000,
-        label: "自費 2,000万で最新バイオメカニクス合宿を決行する（25% 大成功: ランダム2能力+3＆上限+4・支持+10 / 55% 成功: ランダム2能力+2＆上限+1 / 20% 失敗: ランダム1能力+1・調子↓）",
+        label: "バイオメカニクス秘密合宿を決行（2,000万｜ランダム2能力＆上限大幅UP / 疲労リスク）",
         action: withPaidCost(2000, () => {
           const r = Math.random();
           const namesMap = getStatNamesJP();
@@ -3519,8 +3549,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 3000,
-        label: "自費 3,000万で肉体再構築プランを実行する（25% 大成功: ケガ耐性UP・走力+3・来季ケガ半減 / 55% 成功: 走力+2・来季ケガ半減 / 20% 失敗: 走力+1のみ）",
-        pLabel: "自費 3,000万で肉体再構築プランを実行する（25% 大成功: ケガ耐性UP・回復+3・来季ケガ半減 / 55% 成功: 回復+2・来季ケガ半減 / 20% 失敗: 回復+1のみ）",
+        label: "肉体再構築プランを実行（3,000万｜ケガ耐性・走力UP・来季ケガ半減）",
+        pLabel: "肉体再構築プランを実行（3,000万｜ケガ耐性・回復UP・来季ケガ半減）",
         action: withPaidCost(3000, () => {
           const r = Math.random();
           const statKey = isPitcherNow() ? "recovery" : "speed";
@@ -3562,8 +3592,8 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 0,
-        label: "全力で子どもたちを指導し交流を深める（25% 大成功: 支持+22・選球眼+2・謝礼+800万 / 55% 成功: 支持+12・謝礼+500万 / 20% 失敗: 支持-6・謝礼+300万）",
-        pLabel: "全力で子どもたちを指導し交流を深める（25% 大成功: 支持+22・制球+2・謝礼+800万 / 55% 成功: 支持+12・謝礼+500万 / 20% 失敗: 支持-6・謝礼+300万）",
+        label: "子どもたちに全力で野球教室指導（支持・選球眼UP＆謝礼 / 空回りリスク）",
+        pLabel: "子どもたちに全力で野球教室指導（支持・制球UP＆謝礼 / 空回りリスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.25) {
@@ -3601,7 +3631,7 @@ const offseasonChoiceEvents = [
     choices: [
       {
         cost: 0,
-        label: "体を張った企画やトークで番組を盛り上げる（25% 大成功: 支持+24・調子+1・信頼+6 / 55% 成功: 支持+14・信頼+4 / 20% 失敗: 支持+8・調子↓↓）",
+        label: "体を張った企画やトークで番組出演（支持率大幅UP・信頼UP / 疲労リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.25) {
@@ -3846,7 +3876,7 @@ const pitcherSeasonEvents = [
     text: "打たせて取る省エネ投球を極めるため、低めの出し入れとツーシーム・ゴロアウト量産の精度を見直します。",
     choices: [
       {
-        label: "打者の手元で沈む球を徹底的に磨く（20% 大成功: 制球+3・変化球+2・制球上限+2 / 55% 成功: 制球+2・変化球+1 / 25% 失敗: 制球-1・調子↓）",
+        label: "手元で沈む球を徹底的に磨く（制球＆上限・変化球UP / 制球・調子低下リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -3881,7 +3911,7 @@ const pitcherSeasonEvents = [
     text: "変則投法の持ち味である独特な角度と軌道をさらに進化させるため、ブルペンで新軌道の研究に取り組んでいます。",
     choices: [
       {
-        label: "打ちづらい魔球軌道を突き詰める（20% 大成功: 変化球+3・制球+2・変化球上限+3 / 50% 成功: 変化球+2・制球+1・調子↓ / 30% 失敗: 制球-2・変化球-1）",
+        label: "変則魔球の軌道を突き詰める（変化球＆上限・制球UP / 乱調リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -3917,7 +3947,7 @@ const pitcherSeasonEvents = [
     text: "過密日程の中で先発ローテーションが苦しい状況になり、首脳陣から先発完投や中4日での前倒し登板の可能性を打診されました。",
     choices: [
       {
-        label: "チームのピンチに「自分が行きます」と志願する（20% 大成功: スタミナ+2・回復+2・信頼+16 / 55% 成功: 信頼+10・支持+6・調子↓ / 25% 失敗: 調子↓↓・50%で7〜13試合離脱）",
+        label: "「自分が行きます」と志願登板（信頼大幅UP・スタミナUP / 疲労・離脱リスク）",
         action: () => {
           const r = Math.random();
           if (r < 0.20) {
@@ -3980,6 +4010,19 @@ function getMeikyukaiNpbMlbStats(p) {
     sv += p.current1.sv || 0;
   }
   return { hasNpb, h, w, sv };
+}
+
+/**
+ * タイトル名（またはタイトルオブジェクト）が「月間MVP」「兵役完了」「2軍タイトル」等を除いた
+ * 年間1軍公式タイトルかどうかを判定する。
+ * @param {string|{name?: string}|null|undefined} titleOrName
+ * @returns {boolean}
+ */
+function isOfficialSeasonTitleName(titleOrName) {
+  const name = typeof titleOrName === "string"
+    ? titleOrName
+    : (titleOrName && typeof titleOrName.name === "string" ? titleOrName.name : "");
+  return Boolean(name) && !name.includes("月間MVP") && !name.startsWith("兵役完了") && !name.startsWith("2軍");
 }
 
 /** 称号・マイルストーン定義 */
@@ -4047,7 +4090,7 @@ const milestoneDefs = [
   { id: "p_hybrid_100h",role: "pitcher", icon: "🌪️", name: "全天候型鉄腕",    desc: "1軍通算50勝＆100ホールド達成",  check: (c) => c.w >= 50 && c.hld >= 100 },
   { id: "p_no_hitter",  role: "pitcher", icon: "🚫", name: "ノーヒットノーラン", desc: "1軍でノーヒットノーランを達成", check: (c) => (c.noHitters || 0) >= 1 },
   { id: "p_perfect_game",role:"pitcher", icon: "🌟", name: "完全試合",        desc: "1軍で完全試合を達成",           check: (c) => (c.perfectGames || 0) >= 1 },
-  { id: "p_best_relief",role: "pitcher", icon: "🛡️", name: "ブルペンの支配者", desc: "最優秀中継ぎまたは最多セーブを受賞", check: (c, p, s1, titles) => Array.isArray(titles) && titles.some(t => t.name.includes("最優秀中継ぎ") || t.name.includes("最多セーブ") || t.name.includes("最優秀救援")) },
+  { id: "p_best_relief",role: "pitcher", icon: "🛡️", name: "ブルペンの支配者", desc: "最優秀中継ぎまたは最多セーブを受賞", check: (c, p, s1, titles) => Array.isArray(titles) && titles.some(t => isOfficialSeasonTitleName(t) && (t.name.includes("最優秀中継ぎ") || t.name.includes("最多セーブ") || t.name.includes("最優秀救援"))) },
   {
     id: "p_triple_crown",
     role: "pitcher",
@@ -4055,18 +4098,19 @@ const milestoneDefs = [
     name: "投手三冠王",
     desc: "同一シーズンに最優秀防御率・最多勝利・最多奪三振を独占",
     check: (c, p, s1, titles) => {
-      if (!titles || titles.length === 0) return false;
-      const names = titles.map(t => t.name);
+      const officialTitles = Array.isArray(titles) ? titles.filter(isOfficialSeasonTitleName) : [];
+      if (officialTitles.length === 0) return false;
+      const names = officialTitles.map(t => t.name);
       return names.some(n => n.startsWith("最優秀防御率")) &&
              names.some(n => n.startsWith("最多勝利")) &&
              names.some(n => n.startsWith("最多奪三振"));
     }
   },
-  { id: "p_sawamura",   role: "pitcher", icon: "🏆", name: "沢村賞",          desc: "シーズン沢村賞を受賞",          check: (c, p, s1, titles) => Array.isArray(titles) && titles.some(t => t.name.includes("沢村賞")) },
-  { id: "p_cy_young",   role: "pitcher", icon: "🇺🇸", name: "サイ・ヤング賞", desc: "MLBサイ・ヤング賞を受賞",       check: (c, p, s1, titles) => Array.isArray(titles) && titles.some(t => t.name.includes("サイ・ヤング賞")) },
+  { id: "p_sawamura",   role: "pitcher", icon: "🏆", name: "沢村賞",          desc: "シーズン沢村賞を受賞",          check: (c, p, s1, titles) => Array.isArray(titles) && titles.some(t => isOfficialSeasonTitleName(t) && t.name.includes("沢村賞")) },
+  { id: "p_cy_young",   role: "pitcher", icon: "🇺🇸", name: "サイ・ヤング賞", desc: "MLBサイ・ヤング賞を受賞",       check: (c, p, s1, titles) => Array.isArray(titles) && titles.some(t => isOfficialSeasonTitleName(t) && t.name.includes("サイ・ヤング賞")) },
 
   // 共通マイルストーン
-  { id: "first_title",  icon: "🏅", name: "初タイトル獲得",  desc: "1軍で初の個人タイトル・表彰を獲得", check: (c, p, s1, titles) => ((c && c.totalTitles) || 0) >= 1 || ((p && p.totalTitles) || 0) >= 1 || (Array.isArray(titles) && titles.some(t => t && typeof t.name === "string" && !t.name.startsWith("月間MVP"))) },
+  { id: "first_title",  icon: "🏅", name: "初タイトル獲得",  desc: "1軍で初の個人タイトル・表彰を獲得", check: (c, p, s1, titles) => ((c && c.totalTitles) || 0) >= 1 || ((p && p.totalTitles) || 0) >= 1 || (Array.isArray(titles) && titles.some(t => isOfficialSeasonTitleName(t))) },
   { id: "oku_player",   icon: "💰", name: "1億円プレーヤー", desc: "年俸1億円以上に到達",           check: (c, p) => p.salary >= 10000 },
   { id: "salary_5oku",  icon: "🏦", name: "球界の顔(5億円)", desc: "年俸5億円以上に到達",           check: (c, p) => p.salary >= 50000 },
   { id: "salary_10oku", icon: "💎", name: "10億円プレーヤー", desc: "年俸10億円以上に到達",          check: (c, p) => p.salary >= 100000 },
@@ -4107,8 +4151,9 @@ const milestoneDefs = [
     name: "三冠王",
     desc: "同一シーズンに首位打者・本塁打王・打点王を独占",
     check: (c, p, s1, titles) => {
-      if (!titles || titles.length === 0) return false;
-      const names = titles.map(t => t.name);
+      const officialTitles = Array.isArray(titles) ? titles.filter(isOfficialSeasonTitleName) : [];
+      if (officialTitles.length === 0) return false;
+      const names = officialTitles.map(t => t.name);
       return names.some(n => n.startsWith("首位打者")) &&
              names.some(n => n.startsWith("本塁打王")) &&
              names.some(n => n.startsWith("打点王"));
@@ -4306,7 +4351,7 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     if (Array.isArray(titlesArr)) {
       titlesArr.forEach(t => {
         const name = typeof t === "string" ? t : (t?.name || "");
-        if (name && !/兵役完了/.test(name)) b.titles.push(name);
+        if (isOfficialSeasonTitleName(name)) b.titles.push(name);
       });
     }
     if (typeof warVal === "number" && !isNaN(warVal)) {
@@ -4359,7 +4404,7 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     if (played) info.played1stTeam = true;
     addStats(info.totals, s);
 
-    const majorTitlesInBucket = b.titles.filter(name => !name.startsWith("月間MVP") && !/^2軍/.test(name));
+    const majorTitlesInBucket = b.titles.filter(name => isOfficialSeasonTitleName(name));
     if (majorTitlesInBucket.length > 0) {
       info.majorTitles.push(...majorTitlesInBucket);
       info.majorTitleCount += majorTitlesInBucket.length;
@@ -4420,7 +4465,7 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     if (lg === "KBO" || lg === "CPBL") {
       ps.titles.forEach(t => {
         const name = typeof t === "string" ? t : (t?.name || "");
-        if (name && !byLeague[lg].majorTitles.includes(name)) {
+        if (isOfficialSeasonTitleName(name) && !byLeague[lg].majorTitles.includes(name)) {
           byLeague[lg].majorTitles.push(name);
           byLeague[lg].majorTitleCount += 1;
         }
@@ -4455,61 +4500,167 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
  */
 function buildRareMilestoneEvalContext(p, seasonStats = null, seasonTitles = []) {
   const hist = Array.isArray(p?.history) ? p.history : [];
-  const entries = [];
+  const amaRecs = Array.isArray(p?.amateurRecords) ? p.amateurRecords : [];
+  const rawEntries = [];
+  const histIndieYearKeys = new Set();
+
   hist.forEach(h => {
+    if (!h) return;
     const s = h.stats1 || h;
-    entries.push({
-      leagueMode: h.leagueMode || "NPB",
+    const lg = h.leagueMode || "NPB";
+    const yr = Number(h.year || h.calendarYear || 0) || null;
+    const isJpInd = lg === "JP_INDIE";
+    const isInd = isJpInd || String(h.leagueLabel || "").includes("独立");
+    if (isInd && yr) histIndieYearKeys.add(`${yr}:${isJpInd ? "JP" : "IND"}`);
+    rawEntries.push({
+      leagueMode: lg,
+      year: yr,
       age: h.age || 0,
       isIkusei: Boolean(h.isIkusei),
       isChamp: Boolean(h.isChamp || h.isJapanChamp || h.isWsChamp || h.wonChampionship),
+      isIndieEntry: isInd,
+      isJpIndieEntry: isJpInd,
+      isFinalizedSeason: true,
       titles: Array.isArray(h.titles) ? h.titles : [],
       war: typeof h.war === "number" ? h.war : null,
       rawHistory: h,
-      stats: s
+      stats: s,
+      _sortBucket: isInd ? 0 : 1,
+      _origOrder: rawEntries.length
     });
   });
 
-  const liveS = seasonStats || p?.current1 || null;
+  amaRecs.forEach(r => {
+    if (!r) return;
+    const cat = String(r.category || "");
+    const tName = String(r.teamName || "");
+    const tLabel = String(r.teamLabel || "");
+    const isIndRec = cat.includes("独立") || tName.includes("独立") || tLabel.includes("独立");
+    if (!isIndRec) return;
+    const isJpIndRec = cat.includes("日本独立") || cat.includes("JP_INDIE");
+    const ym = String(r.yearLabel || "").match(/(\d{4})/);
+    const recYear = ym ? Number(ym[1]) : null;
+    if (recYear && histIndieYearKeys.has(`${recYear}:${isJpIndRec ? "JP" : "IND"}`)) return;
+    rawEntries.push({
+      leagueMode: isJpIndRec ? "JP_INDIE" : "INDIE",
+      year: recYear,
+      age: Number(r.age || 0) || 0,
+      isIkusei: false,
+      isChamp: false,
+      isIndieEntry: true,
+      isJpIndieEntry: isJpIndRec,
+      isFinalizedSeason: true,
+      titles: Array.isArray(r.titles) ? r.titles : [],
+      war: null,
+      rawHistory: null,
+      _isAmateurIndieRec: true,
+      stats: {
+        g: Number(r.g || 0),
+        ab: Number(r.ab || 0),
+        ipOuts: Number(r.ipOuts || 0)
+      },
+      _sortBucket: 0,
+      _origOrder: rawEntries.length
+    });
+  });
+
+  const liveS = seasonStats || (!p?._inOffseasonWrap ? p?.current1 : null) || null;
   if (liveS && ((liveS.g || 0) > 0 || (liveS.ab || 0) > 0 || (liveS.ipOuts || 0) > 0)) {
     const liveLg = liveS._leagueMode || p?.leagueMode || "NPB";
     const liveAge = liveS._age || p?.age || 0;
+    const liveYear = Number(liveS._year || p?.calendarYear || 0) || null;
     const isDuplicateLast = hist.length > 0 && liveS._isSeasonSnapshot &&
       hist[hist.length - 1].year === (liveS._year || p?.calendarYear);
     if (!isDuplicateLast) {
-      entries.push({
+      rawEntries.push({
         leagueMode: liveLg,
+        year: liveYear,
         age: liveAge,
         isIkusei: Boolean(p?.isIkusei),
         isChamp: false,
+        isIndieEntry: liveLg === "JP_INDIE",
+        isJpIndieEntry: liveLg === "JP_INDIE",
+        isFinalizedSeason: Boolean(liveS._isSeasonSnapshot),
         titles: Array.isArray(seasonTitles) ? seasonTitles : [],
         war: null,
         rawHistory: null,
-        stats: liveS
+        stats: liveS,
+        _sortBucket: 2,
+        _origOrder: rawEntries.length
       });
     }
   }
 
+  const entries = [...rawEntries].sort((a, b) => {
+    if (a.year && b.year && a.year !== b.year) return a.year - b.year;
+    if (a.year && b.year && a.year === b.year && a._sortBucket !== b._sortBucket) {
+      return a._sortBucket - b._sortBucket;
+    }
+    if ((!a.year || !b.year) && a.age > 0 && b.age > 0 && a.age !== b.age) {
+      return a.age - b.age;
+    }
+    return a._origOrder - b._origOrder;
+  });
+
   const proEntries = entries.filter(e => RARE_PRO_LEAGUES.includes(e.leagueMode));
   const bgHist = (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory) ? amateur.backgroundHistory : "";
-  const amaRecs = Array.isArray(p?.amateurRecords) ? p.amateurRecords : [];
   const hasIndieExp = Boolean(
     p?.hadIndieExperience ||
     p?.leagueMode === "JP_INDIE" ||
     p?.indieOriginType ||
     bgHist.includes("独立") ||
-    amaRecs.some(r => (r.category || "").includes("独立") || (r.teamName || "").includes("独立")) ||
-    entries.some(e => e.leagueMode === "JP_INDIE" || (e.rawHistory?.leagueLabel || "").includes("独立"))
+    amaRecs.some(r => (r.category || "").includes("独立") || (r.teamName || "").includes("独立") || (r.teamLabel || "").includes("独立")) ||
+    entries.some(e => e.isIndieEntry)
   );
   const hasIkuseiExp = Boolean(
     p?.hadIkuseiExperience ||
     p?.wasDraftedIkusei ||
+    p?.initialDraftRank === "IKUSEI" ||
     p?.draftRank === "IKUSEI" ||
     (p?.totalIkuseiYears || 0) > 0 ||
-    p?.isIkusei
+    (p?.ikuseiYears || 0) > 0 ||
+    p?.cuOfficialIkuseiStart ||
+    p?.isIkusei ||
+    entries.some(e => e.isIkusei)
   );
-  const hasLowDraftExp = typeof p?.draftRank === "number" && p.draftRank >= 4;
+
+  // プロ入り時の出自（途中・晩年の育成再契約や独立L在籍と明確に分離する）
+  const firstProEntry = entries.find(e => !e.isIndieEntry && RARE_PRO_LEAGUES.includes(e.leagueMode)) || null;
+  const effDraftRank = (p?.initialDraftRank !== undefined && p?.initialDraftRank !== null)
+    ? p.initialDraftRank
+    : p?.draftRank;
+  const draftRankNum = (effDraftRank !== null && effDraftRank !== undefined && effDraftRank !== "" && effDraftRank !== "IKUSEI")
+    ? Number(effDraftRank)
+    : NaN;
+  const hasLowDraftOrigin = Number.isFinite(draftRankNum) && draftRankNum >= 4;
   const hasFarmExpOrigin = Boolean(p?.wasDraftedViaFarmExp);
+
+  const isIkuseiOrigin = Boolean(
+    p?.wasDraftedIkusei ||
+    p?.initialDraftRank === "IKUSEI" ||
+    p?.draftRank === "IKUSEI" ||
+    p?.cuOfficialIkuseiStart ||
+    p?.ikuseiType === "DRAFT" ||
+    p?.ikuseiType === "INDEPENDENT" ||
+    p?.ikuseiType === "DRAFTED" ||
+    (firstProEntry ? firstProEntry.isIkusei : Boolean(p?.isIkusei && (p?.proYear || 1) <= 1))
+  );
+
+  const isEntryPlayed = (e) => Boolean(e && ((e.stats?.g || 0) >= 1 || (e.stats?.ab || 0) >= 1 || (e.stats?.ipOuts || 0) >= 1));
+  const firstNonIndieProIdx = entries.findIndex(e => !e.isIndieEntry && RARE_PRO_LEAGUES.includes(e.leagueMode));
+  const firstIndieIdx = entries.findIndex(e => e.isIndieEntry && isEntryPlayed(e));
+  const firstJpIndieIdx = entries.findIndex(e => e.isJpIndieEntry && isEntryPlayed(e));
+  const startedFromAmateurIndie = Boolean(bgHist.includes("独立") || p?.indieOriginType === "AMATEUR" || p?.wasIndieStart);
+  const startedFromAmateurJpIndie = Boolean(
+    bgHist.includes("日本独立") ||
+    (bgHist.includes("独立") && !bgHist.includes("米独立") && !bgHist.includes("韓国独立")) ||
+    (p?.indieOriginType === "AMATEUR" && !bgHist.includes("米独立") && !bgHist.includes("韓国独立"))
+  );
+  const isIndieOrigin = Boolean(
+    startedFromAmateurIndie ||
+    (firstIndieIdx >= 0 && (firstNonIndieProIdx < 0 || firstIndieIdx < firstNonIndieProIdx)) ||
+    (!firstProEntry && entries.length === 0 && (p?.leagueMode === "JP_INDIE" || p?.hadIndieExperience) && p?.indieOriginType !== "PRO_RETURN")
+  );
 
   const calcEntryWar = (e) => {
     if (typeof e.war === "number") return e.war;
@@ -4523,7 +4674,9 @@ function buildRareMilestoneEvalContext(p, seasonStats = null, seasonTitles = [])
   };
 
   const titleNamesFromEntry = (e) => {
-    return (e.titles || []).map(t => typeof t === "string" ? t : (t?.name || "")).filter(Boolean);
+    return (e.titles || [])
+      .map(t => typeof t === "string" ? t : (t?.name || ""))
+      .filter(name => isOfficialSeasonTitleName(name));
   };
 
   const isMainstaySeason = (e) => {
@@ -4556,7 +4709,14 @@ function buildRareMilestoneEvalContext(p, seasonStats = null, seasonTitles = [])
     proEntries,
     hasIndieExp,
     hasIkuseiExp,
-    isUnderdogOrigin: hasIndieExp || hasIkuseiExp || hasLowDraftExp || hasFarmExpOrigin,
+    isIndieOrigin,
+    isIkuseiOrigin,
+    hasLowDraftOrigin,
+    firstIndieIdx,
+    firstJpIndieIdx,
+    startedFromAmateurIndie,
+    startedFromAmateurJpIndie,
+    isUnderdogOrigin: isIndieOrigin || isIkuseiOrigin || hasLowDraftOrigin || hasFarmExpOrigin,
     calcEntryWar,
     titleNamesFromEntry,
     isMainstaySeason
@@ -4686,12 +4846,15 @@ const RARE_MILESTONE_DEFS = [
     check: (c, p, s1, titles) => {
       const ctx = buildRareMilestoneEvalContext(p, s1, titles);
       return ctx.proEntries.some(e => {
+        if (!e.isFinalizedSeason) return false;
         const s = e.stats || {};
         const regOuts = RARE_REG_OUTS_BY_LEAGUE[e.leagueMode] || 429;
         const ipOuts = s.ipOuts || 0;
         if (ipOuts < regOuts || (s.cg || 0) < 5) return false;
-        const era = ((s.er || 0) * 27) / ipOuts;
-        return era <= 2.0001;
+        const officialEra = typeof calcPitcherRates === "function"
+          ? parseFloat(calcPitcherRates(s).era)
+          : Number((((s.er || 0) * 27) / ipOuts).toFixed(2));
+        return !isNaN(officialEra) && officialEra <= 2.00;
       });
     }
   },
@@ -4730,7 +4893,10 @@ const RARE_MILESTONE_DEFS = [
     check: (c, p, s1, titles) => {
       const ctx = buildRareMilestoneEvalContext(p, s1, titles);
       if (!ctx.hasIndieExp) return false;
-      return ctx.proEntries.some(e =>
+      if (ctx.firstIndieIdx < 0 && !ctx.startedFromAmateurIndie) return false;
+      const startAfterIdx = ctx.firstIndieIdx >= 0 ? ctx.firstIndieIdx + 1 : 0;
+      return ctx.entries.slice(startAfterIdx).some(e =>
+        RARE_PRO_LEAGUES.includes(e.leagueMode) &&
         ((e.leagueMode === "NPB" && !e.isIkusei) || e.leagueMode === "MLB") &&
         (e.stats?.g || 0) >= 1
       );
@@ -4746,7 +4912,12 @@ const RARE_MILESTONE_DEFS = [
     check: (c, p, s1, titles) => {
       const ctx = buildRareMilestoneEvalContext(p, s1, titles);
       if (!ctx.hasIndieExp) return false;
-      return ctx.proEntries.some(e => e.leagueMode === "MLB" && (e.stats?.g || 0) >= 1);
+      if (ctx.firstJpIndieIdx < 0 && !ctx.startedFromAmateurJpIndie) return false;
+      const startAfterIdx = ctx.firstJpIndieIdx >= 0 ? ctx.firstJpIndieIdx + 1 : 0;
+      return ctx.entries.slice(startAfterIdx).some(e =>
+        e.leagueMode === "MLB" &&
+        (e.stats?.g || 0) >= 1
+      );
     }
   },
   {
@@ -4824,7 +4995,7 @@ const RARE_MILESTONE_DEFS = [
     desc: "育成出身としてプロ入り後、1軍で主要個人タイトル・MVP・沢村賞/CY賞のいずれかを獲得",
     check: (c, p, s1, titles) => {
       const ctx = buildRareMilestoneEvalContext(p, s1, titles);
-      if (!ctx.hasIkuseiExp) return false;
+      if (!ctx.isIkuseiOrigin) return false;
       const hasProTitle = (c.totalTitles || p?.totalTitles || 0) >= 1 ||
         ctx.proEntries.some(e => ctx.titleNamesFromEntry(e).length > 0);
       return hasProTitle;
@@ -4841,11 +5012,11 @@ const RARE_MILESTONE_DEFS = [
       const ctx = buildRareMilestoneEvalContext(p, s1, titles);
       if (!ctx.isUnderdogOrigin) return false;
       const wonApexAward = ctx.proEntries.some(e =>
-        ctx.titleNamesFromEntry(e).some(n => /MVP|沢村賞|サイ・ヤング/.test(n))
+        ctx.titleNamesFromEntry(e).some(n => isOfficialSeasonTitleName(n) && /^(MVP|沢村賞|サイ・ヤング)/.test(n))
       );
       if (wonApexAward) return true;
       const leg = p?.careerLegacy || (p?.isRetired && typeof evaluateRetirementLegacy === "function" ? evaluateRetirementLegacy(p) : null);
-      return Boolean(leg && (leg.npbHof || leg.mlbHof || leg.kboHof || leg.cpblHof));
+      return Boolean(leg && (leg.npbHof?.inducted || leg.mlbHof?.inducted || leg.kboHof?.inducted || leg.cpblHof?.inducted));
     }
   },
   {

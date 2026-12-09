@@ -282,13 +282,16 @@ function evaluateTitles() {
       player.managerTrust = Math.min(100, player.managerTrust + bonus);
     }
     if (typeof updateReplayDexFromPlayer === "function") {
+      const officialTitlesP = titles.filter(t => typeof isOfficialSeasonTitleName === "function"
+        ? isOfficialSeasonTitleName(t)
+        : (t && typeof t.name === "string" && !t.name.includes("月間MVP") && !t.name.startsWith("兵役完了") && !t.name.startsWith("2軍")));
       updateReplayDexFromPlayer(player, {
         year: player.calendarYear,
         leagueMode: player.leagueMode || "NPB",
         teamKey: player.teamKey,
         teamName: player.teamName,
         firstTeamPlayed: Boolean(player.current1 && (player.current1.g || 0) > 0),
-        seasonTitles: titles
+        seasonTitles: officialTitlesP
       });
     }
     return titles;
@@ -452,13 +455,16 @@ function evaluateTitles() {
     player.managerTrust = Math.min(100, player.managerTrust + bonus);
   }
   if (typeof updateReplayDexFromPlayer === "function") {
+    const officialTitlesB = titles.filter(t => typeof isOfficialSeasonTitleName === "function"
+      ? isOfficialSeasonTitleName(t)
+      : (t && typeof t.name === "string" && !t.name.includes("月間MVP") && !t.name.startsWith("兵役完了") && !t.name.startsWith("2軍")));
     updateReplayDexFromPlayer(player, {
       year: player.calendarYear,
       leagueMode: player.leagueMode || "NPB",
       teamKey: player.teamKey,
       teamName: player.teamName,
       firstTeamPlayed: Boolean(player.current1 && (player.current1.g || 0) > 0),
-      seasonTitles: titles
+      seasonTitles: officialTitlesB
     });
   }
 
@@ -2440,11 +2446,18 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
       if (id && !player.milestones.includes(id)) player.milestones.push(id);
     });
   }
+  const officialSeasonTitles = Array.isArray(seasonTitles)
+    ? seasonTitles.filter(t => typeof isOfficialSeasonTitleName === "function"
+      ? isOfficialSeasonTitleName(t)
+      : (t && typeof t.name === "string" && !t.name.includes("月間MVP") && !t.name.startsWith("兵役完了") && !t.name.startsWith("2軍")))
+    : [];
   const bgHistCheck = (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory) ? amateur.backgroundHistory : "";
+  const amaRecsCheck = Array.isArray(player.amateurRecords) ? player.amateurRecords : [];
   if (!player.hadIndieExperience && (
     player.leagueMode === "JP_INDIE" ||
     Boolean(player.indieOriginType) ||
     bgHistCheck.includes("独立") ||
+    amaRecsCheck.some(r => (r.category || "").includes("独立") || (r.teamName || "").includes("独立") || (r.teamLabel || "").includes("独立")) ||
     (Array.isArray(player.history) && player.history.some(h => h.leagueMode === "JP_INDIE"))
   )) {
     player.hadIndieExperience = true;
@@ -2453,35 +2466,39 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
     Boolean(player.wasDraftedIkusei) ||
     player.draftRank === "IKUSEI" ||
     (player.totalIkuseiYears || 0) > 0 ||
-    Boolean(player.isIkusei)
+    (player.ikuseiYears || 0) > 0 ||
+    Boolean(player.cuOfficialIkuseiStart) ||
+    Boolean(player.isIkusei) ||
+    (Array.isArray(player.history) && player.history.some(h => Boolean(h && h.isIkusei)))
   )) {
     player.hadIkuseiExperience = true;
   }
 
   if (typeof buildAsianCareerMilestoneContext === "function") {
-    const asianCtx = buildAsianCareerMilestoneContext(player, seasonStats, seasonTitles);
+    const asianCtx = buildAsianCareerMilestoneContext(player, seasonStats, officialSeasonTitles);
     if (asianCtx.byLeague.NPB.played1stTeam) player.hasPlayedNPB = true;
     if (asianCtx.byLeague.KBO.played1stTeam) player.hasPlayedKBO = true;
     if (asianCtx.byLeague.CPBL.played1stTeam) player.hasPlayedCPBL = true;
   }
 
   const isP = Boolean(player.isPitcher);
+  const cur1Safe = player._inOffseasonWrap ? {} : (player.current1 || {});
   const combined = {
-    g:   (player.career1?.g || 0)   + (player.current1?.g || 0),
-    h:   (player.career1?.h || 0)   + (player.current1?.h || 0),
-    double: (player.career1?.double || 0) + (player.current1?.double || 0),
-    hr:  (player.career1?.hr || 0)  + (player.current1?.hr || 0),
-    rbi: (player.career1?.rbi || 0) + (player.current1?.rbi || 0),
-    bb:  (player.career1?.bb || 0)  + (player.current1?.bb || 0),
-    sb:  (player.career1?.sb || 0)  + (player.current1?.sb || 0),
-    w:   (player.career1?.w || 0)   + (player.current1?.w || 0),
-    sv:  (player.career1?.sv || 0)  + (player.current1?.sv || 0),
-    hld: (player.career1?.hld || 0) + (player.current1?.hld || 0),
-    so:  (player.career1?.so || 0)  + (player.current1?.so || 0),
-    ipOuts: (player.career1?.ipOuts || 0) + (player.current1?.ipOuts || 0),
-    sho: (player.career1?.sho || 0) + (player.current1?.sho || 0),
-    noHitters:    (player.career1?.noHitters || 0)    + (player.current1?.noHitters || 0),
-    perfectGames: (player.career1?.perfectGames || 0) + (player.current1?.perfectGames || 0),
+    g:   (player.career1?.g || 0)   + (cur1Safe.g || 0),
+    h:   (player.career1?.h || 0)   + (cur1Safe.h || 0),
+    double: (player.career1?.double || 0) + (cur1Safe.double || 0),
+    hr:  (player.career1?.hr || 0)  + (cur1Safe.hr || 0),
+    rbi: (player.career1?.rbi || 0) + (cur1Safe.rbi || 0),
+    bb:  (player.career1?.bb || 0)  + (cur1Safe.bb || 0),
+    sb:  (player.career1?.sb || 0)  + (cur1Safe.sb || 0),
+    w:   (player.career1?.w || 0)   + (cur1Safe.w || 0),
+    sv:  (player.career1?.sv || 0)  + (cur1Safe.sv || 0),
+    hld: (player.career1?.hld || 0) + (cur1Safe.hld || 0),
+    so:  (player.career1?.so || 0)  + (cur1Safe.so || 0),
+    ipOuts: (player.career1?.ipOuts || 0) + (cur1Safe.ipOuts || 0),
+    sho: (player.career1?.sho || 0) + (cur1Safe.sho || 0),
+    noHitters:    (player.career1?.noHitters || 0)    + (cur1Safe.noHitters || 0),
+    perfectGames: (player.career1?.perfectGames || 0) + (cur1Safe.perfectGames || 0),
     totalSalary:  player.totalSalary || 0,
     totalTitles:  player.totalTitles || 0
   };
@@ -2490,7 +2507,7 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
   milestoneDefs.forEach(def => {
     if (def.role === "batter" && isP) return;
     if (def.role === "pitcher" && !isP) return;
-    if (!player.milestones.includes(def.id) && def.check(combined, player, seasonStats, seasonTitles)) {
+    if (!player.milestones.includes(def.id) && def.check(combined, player, seasonStats, officialSeasonTitles)) {
       player.milestones.push(def.id);
       newlyUnlocked.push(def);
     }
@@ -2501,7 +2518,7 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
     RARE_MILESTONE_DEFS.forEach(def => {
       if (def.role === "batter" && isP) return;
       if (def.role === "pitcher" && !isP) return;
-      if (!player.milestones.includes(def.id) && def.check(combined, player, seasonStats, seasonTitles)) {
+      if (!player.milestones.includes(def.id) && def.check(combined, player, seasonStats, officialSeasonTitles)) {
         player.milestones.push(def.id);
         newlyUnlockedRare.push(def);
       }

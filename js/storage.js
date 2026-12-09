@@ -458,6 +458,50 @@ function saveGameState(phaseOverride) {
 }
 
 /**
+ * 野手の左右相性（プラトーン適性）プロフィールを生成する。
+ * @param {string} batsHand
+ * @returns {{type: string, label: string, vsLMod: number, vsRMod: number}}
+ */
+function generateBatterPlatoonProfile(batsHand = "R") {
+  if (batsHand === "S") {
+    return { type: "BALANCED", label: "標準", vsLMod: 0, vsRMod: 0 };
+  }
+  const r = Math.random();
+  if (r < 0.18) {
+    return { type: "VS_L_GOOD", label: "対左◎", vsLMod: 0.045, vsRMod: -0.010 };
+  }
+  if (r < 0.36) {
+    return { type: "VS_L_WEAK", label: "対左△", vsLMod: -0.050, vsRMod: 0.015 };
+  }
+  if (r < 0.50) {
+    return { type: "VS_R_GOOD", label: "対右◎", vsLMod: -0.025, vsRMod: 0.025 };
+  }
+  return { type: "BALANCED", label: "標準", vsLMod: 0, vsRMod: 0 };
+}
+
+/**
+ * 既存セーブデータ含む野手の platoonProfile を安全に補完する。
+ * @param {object} p
+ */
+function ensureBatterPlatoonProfile(p) {
+  if (!p) return null;
+  if (p.isPitcher) {
+    if (p.platoonProfile !== null && p.platoonProfile !== undefined) p.platoonProfile = null;
+    return null;
+  }
+  const batsHand = p.bats || p.batHand || "R";
+  if (batsHand === "S") {
+    p.platoonProfile = { type: "BALANCED", label: "標準", vsLMod: 0, vsRMod: 0 };
+    return p.platoonProfile;
+  }
+  const validTypes = ["VS_L_GOOD", "VS_L_WEAK", "VS_R_GOOD", "BALANCED"];
+  if (!p.platoonProfile || typeof p.platoonProfile !== "object" || !validTypes.includes(p.platoonProfile.type)) {
+    p.platoonProfile = generateBatterPlatoonProfile(batsHand);
+  }
+  return p.platoonProfile;
+}
+
+/**
  * localStorage からセーブデータを読み込む。
  * @returns {object|null}
  */
@@ -546,6 +590,7 @@ function loadGameState() {
       if (typeof p.isIndieTrainee !== "boolean") p.isIndieTrainee = false;
       if (p.throws !== "R" && p.throws !== "L") p.throws = "R";
       if (p.bats !== "R" && p.bats !== "L" && p.bats !== "S") p.bats = "R";
+      ensureBatterPlatoonProfile(p);
       if (!["OVER", "THREE_QUARTER", "SIDE", "UNDER"].includes(p.pitchForm)) p.pitchForm = "THREE_QUARTER";
       if (typeof p.formSwitchAdaptYears !== "number") p.formSwitchAdaptYears = 0;
       if (Array.isArray(p.history) && typeof calculateHistoryRecordWAR === "function") {
@@ -570,6 +615,7 @@ function loadGameState() {
         p.tradedMidSeasonThisYear = true;
       }
       delete p.mlbTradedMidSeasonThisYear;
+      if (typeof p.tradeRequested !== "boolean") p.tradeRequested = false;
       if (typeof p.hasReceivedMlbQO !== "boolean") {
         p.hasReceivedMlbQO = Boolean(p.mlbReceivedQO);
       } else if (p.mlbReceivedQO === true) {
@@ -652,6 +698,11 @@ function loadGameState() {
       if (typeof p.wasKboSangmu !== "boolean") p.wasKboSangmu = false;
       if (typeof p.wasKboPostedToMlb !== "boolean") p.wasKboPostedToMlb = false;
       if (typeof p.hasNagataRuleOrigin !== "boolean") p.hasNagataRuleOrigin = false;
+      if (p.initialDraftRank === undefined) {
+        p.initialDraftRank = (p.draftRank !== undefined && p.draftRank !== null)
+          ? p.draftRank
+          : (p.wasDraftedIkusei ? "IKUSEI" : null);
+      }
       if (!p.declineProfile && typeof generateDeclineProfile === "function") {
         p.declineProfile = generateDeclineProfile(Boolean(p.isPitcher));
       }
@@ -1165,12 +1216,16 @@ function resolveArchiveEntryDetails(entry) {
   const seasonHistory = sanitizeArchiveSeasonHistory(item.seasonHistory, isP);
   const hasYearlyStats = seasonHistory.length > 0;
 
-  // 5. タイトル集計（保存済みtitleSummary→seasonHistoryから集計）
+  // 5. タイトル集計（保存済みtitleSummary→seasonHistoryから集計、年間公式タイトルのみ）
+  const isOfficialTitleFn = typeof isOfficialSeasonTitleName === "function"
+    ? isOfficialSeasonTitleName
+    : (nm) => Boolean(nm) && !nm.includes("月間MVP") && !nm.startsWith("兵役完了") && !nm.startsWith("2軍");
+
   let titleSummary = Array.isArray(item.titleSummary) ? item.titleSummary.map(t => ({
     name: String(t.name || ""),
     class: String(t.class || "t-awd"),
     count: Number(t.count) || 1
-  })).filter(t => t.name) : [];
+  })).filter(t => isOfficialTitleFn(t.name)) : [];
 
   if (titleSummary.length === 0 && hasYearlyStats) {
     const tMap = {};
@@ -1178,7 +1233,7 @@ function resolveArchiveEntryDetails(entry) {
       const ts = Array.isArray(row.t) ? row.t : [];
       ts.forEach(t => {
         const tn = typeof t === "string" ? t : (t.n || t.name || "");
-        if (!tn || tn.startsWith("兵役完了")) return;
+        if (!isOfficialTitleFn(tn)) return;
         const tc = (typeof t === "object" && (t.c || t.class)) ? (t.c || t.class) : "t-awd";
         if (!tMap[tn]) tMap[tn] = { name: tn, class: tc, count: 0 };
         tMap[tn].count += 1;
@@ -2269,8 +2324,15 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
     (playerObj.kboChampions || 0) +
     (playerObj.cpblChampions || 0) +
     (playerObj.indieChampions || 0);
+  const isOfficialTitleEntry = (t) => typeof isOfficialSeasonTitleName === "function"
+    ? isOfficialSeasonTitleName(t)
+    : (() => {
+        const nm = typeof t === "string" ? t : (t && typeof t.name === "string" ? t.name : "");
+        return Boolean(nm) && !nm.includes("月間MVP") && !nm.startsWith("兵役完了") && !nm.startsWith("2軍");
+      })();
+  const officialCtxSeasonTitles = Array.isArray(ctx.seasonTitles) ? ctx.seasonTitles.filter(isOfficialTitleEntry) : [];
   const hasAnyFirstTeam = (c1.g || 0) > 0 || (isRealProMode && (cur1.g || 0) > 0) || Boolean(ctx.firstTeamPlayed);
-  const hasAnyTitle = (playerObj.totalTitles || 0) > 0 || (Array.isArray(ctx.seasonTitles) && ctx.seasonTitles.length > 0);
+  const hasAnyTitle = (playerObj.totalTitles || 0) > 0 || officialCtxSeasonTitles.length > 0;
   const hasAnyChamp = totalChamps > 0 || Boolean(ctx.wonChamp);
 
   // 1) 球団×年度ごとの制覇・出場マップを構築（途中移籍の前球団へ誤ってchamp付与しない）
@@ -2301,7 +2363,8 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
     playerObj.history.forEach(h => {
       if (!h) return;
       const y = Number(h.year || h.calendarYear || h.proYear || 0);
-      if (Array.isArray(h.titles) && h.titles.length > 0 && y) {
+      const officialHistTitles = Array.isArray(h.titles) ? h.titles.filter(isOfficialTitleEntry) : [];
+      if (officialHistTitles.length > 0 && y) {
         titleYears.add(y);
       }
       if (h.isMidSeasonStint) return;
@@ -2310,7 +2373,7 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
       const tyKey = `${y}:${resolved.teamKey}`;
       const playedOfficial = resolved.leagueMode === "NPB_FARM_EXP"
         ? Number((h.stats2 && h.stats2.g) || (h.statsFarm && h.statsFarm.g) || 0) > 0
-        : (Number((h.stats1 && h.stats1.g) || 0) > 0 || psPlayedTeamYearKeys.has(tyKey));
+        : Number((h.stats1 && h.stats1.g) || 0) > 0;
       if (!playedOfficial) return;
       const isLgRankChamp = h.teamRank === 1 && resolved.leagueMode !== "MLB";
       if (isLgRankChamp || h.wonChamp || h.wonLeagueChamp || h.wonJapanChamp || h.wonWsChamp || h.wonMlbPennant || h.wonKboChamp || h.wonCpblChamp) {
@@ -2328,7 +2391,7 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
       champTeamYearKeys.add(`${Number(ctx.year)}:${ctxResolved.teamKey}`);
     }
   }
-  if (Array.isArray(ctx.seasonTitles) && ctx.seasonTitles.length > 0 && ctx.year) {
+  if (officialCtxSeasonTitles.length > 0 && ctx.year) {
     titleYears.add(Number(ctx.year));
   }
 
@@ -2416,8 +2479,8 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
         ? ((h.stats2 && (h.stats2.g || 0) > 0) ? h.stats2 : (h.statsFarm || null))
         : (h.stats1 || h.statsIndie || null);
       const hasPsPlayed = Boolean(tyKey && psPlayedTeamYearKeys.has(tyKey));
-      const hasOfficialPlayed = isReplayOfficialSeasonPlayed(officialSt, resolved.leagueMode) || hasPsPlayed;
-      const stForSummary = isReplayOfficialSeasonPlayed(officialSt, resolved.leagueMode)
+      const hasOfficialPlayed = isReplayOfficialSeasonPlayed(officialSt, resolved.leagueMode);
+      const stForSummary = hasOfficialPlayed
         ? officialSt
         : (tyKey && psSummaryByTeamYear[tyKey] ? psSummaryByTeamYear[tyKey] : officialSt);
       const isChamp = Boolean(
@@ -2425,7 +2488,8 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
         !h.isMidSeasonStint &&
         ((tyKey && champTeamYearKeys.has(tyKey)) || (h.teamRank === 1 && resolved.leagueMode !== "MLB") || h.wonChamp || h.wonLeagueChamp || h.wonJapanChamp || h.wonWsChamp || h.wonMlbPennant || h.wonKboChamp || h.wonCpblChamp)
       );
-      const isTitle = Boolean(hasOfficialPlayed && ((y && titleYears.has(y)) || (Array.isArray(h.titles) && h.titles.length > 0)));
+      const officialHistTitlesForStint = Array.isArray(h.titles) ? h.titles.filter(isOfficialTitleEntry) : [];
+      const isTitle = Boolean(hasOfficialPlayed && ((y && titleYears.has(y)) || officialHistTitlesForStint.length > 0));
       recordTeamStint(resolved, y, stForSummary, isChamp, isTitle, hasOfficialPlayed);
     });
   }
@@ -2441,9 +2505,10 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
       const gInd = Number(rec.g || 0);
       if (gInd <= 0) return;
       const titlesArr = Array.isArray(rec.titles) ? rec.titles : [];
+      const officialIndTitles = titlesArr.filter(isOfficialTitleEntry);
       const isIndChamp = titlesArr.some(t => /優勝|GCS制覇|独立L日本一/.test(String(t || ""))) ||
         Boolean(yInd && champTeamYearKeys.has(`${yInd}:${resolvedInd.teamKey}`));
-      const isIndTitle = titlesArr.length > 0;
+      const isIndTitle = officialIndTitles.length > 0;
       const indSummaryObj = isP
         ? { g: gInd, w: rec.w || 0, l: rec.l || 0, sv: rec.sv || 0, hld: rec.hld || 0, ipOuts: rec.ipOuts || 0, er: Math.round(((parseFloat(rec.era) || 0) * ((rec.ipOuts || 0) / 3)) / 9) }
         : { g: gInd, ab: rec.ab || gInd, h: rec.h || 0, hr: rec.hr || 0, rbi: rec.rbi || 0 };
@@ -2470,8 +2535,7 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
     const curOfficialPlayed = Boolean(
       ctx.officialPlayed ||
       ctx.firstTeamPlayed ||
-      isReplayOfficialSeasonPlayed(curOfficialStats, curResolved.leagueMode) ||
-      (tyKey && psPlayedTeamYearKeys.has(tyKey))
+      isReplayOfficialSeasonPlayed(curOfficialStats, curResolved.leagueMode)
     );
     const curChamp = Boolean(
       curOfficialPlayed && (
@@ -2480,7 +2544,7 @@ function updateReplayDexFromPlayer(playerObj, ctx = {}) {
         (ctx.teamRank === 1 && curResolved.leagueMode !== "MLB")
       )
     );
-    const curTitle = Boolean(curOfficialPlayed && ((Array.isArray(ctx.seasonTitles) && ctx.seasonTitles.length > 0) || (curYear && titleYears.has(curYear))));
+    const curTitle = Boolean(curOfficialPlayed && (officialCtxSeasonTitles.length > 0 || (curYear && titleYears.has(curYear))));
     recordTeamStint(curResolved, curYear, curOfficialStats, curChamp, curTitle, curOfficialPlayed);
   }
 
@@ -2763,20 +2827,22 @@ function updateNpb12MasteryFromPlayer(playerObj, ctx = {}) {
   const runId = String(playerObj._replayRunId);
   const isP = Boolean(playerObj.isPitcher || ["SP", "RP", "CP"].includes(playerObj.posKey));
 
-  // NPBポストシーズン履歴から日本一／リーグ優勝年を特定
-  const japanChampYears = new Set();
-  const leagueChampYears = new Set();
+  // NPBポストシーズン履歴から日本一／リーグ優勝の「年度:球団」を特定（途中移籍の旧球団へ波及させない）
+  const japanChampTeamYears = new Set();
+  const leagueChampTeamYears = new Set();
   if (Array.isArray(playerObj.psHistory)) {
     playerObj.psHistory.forEach(ps => {
       if (!ps || (ps.leagueMode && ps.leagueMode !== "NPB")) return;
       const y = Number(ps.year || 0);
-      if (!y) return;
+      const tKey = resolveNpb12TeamKey(ps.teamKey, ps.teamName, "NPB");
+      if (!y || !tKey) return;
+      const tyKey = `${y}:${tKey}`;
       const lbl = String(ps.stageLabel || "");
       if ((lbl.includes("日本一") || lbl.includes("日本S制覇")) && !lbl.includes("敗退")) {
-        japanChampYears.add(y);
+        japanChampTeamYears.add(tyKey);
       }
       if (ps.teamRank === 1 || /リーグ優勝|セ優勝|パ優勝/.test(lbl)) {
-        leagueChampYears.add(y);
+        leagueChampTeamYears.add(tyKey);
       }
     });
   }
@@ -2784,18 +2850,24 @@ function updateNpb12MasteryFromPlayer(playerObj, ctx = {}) {
     playerObj.history.forEach(h => {
       if (!h || (h.leagueMode && h.leagueMode !== "NPB")) return;
       const y = Number(h.year || h.calendarYear || h.proYear || 0);
-      if (!y) return;
-      if (h.teamRank === 1 || h.wonLeagueChamp) leagueChampYears.add(y);
+      const tKey = resolveNpb12TeamKey(h.teamKey, h.teamName, "NPB");
+      if (!y || !tKey) return;
+      const tyKey = `${y}:${tKey}`;
+      if (h.teamRank === 1 || h.wonLeagueChamp) leagueChampTeamYears.add(tyKey);
       if (h.wonJapanChamp) {
-        japanChampYears.add(y);
+        japanChampTeamYears.add(tyKey);
       }
     });
   }
   if (ctx.year && (!ctx.leagueMode || ctx.leagueMode === "NPB")) {
     const cy = Number(ctx.year);
-    if (ctx.teamRank === 1 || ctx.wonLeagueChamp) leagueChampYears.add(cy);
-    if (ctx.wonJapanChamp) {
-      japanChampYears.add(cy);
+    const ctxKey = resolveNpb12TeamKey(ctx.teamKey || playerObj.teamKey, ctx.teamName || playerObj.teamName, "NPB");
+    if (cy && ctxKey) {
+      const tyKey = `${cy}:${ctxKey}`;
+      if (ctx.teamRank === 1 || ctx.wonLeagueChamp) leagueChampTeamYears.add(tyKey);
+      if (ctx.wonJapanChamp) {
+        japanChampTeamYears.add(tyKey);
+      }
     }
   }
 
@@ -2845,7 +2917,7 @@ function updateNpb12MasteryFromPlayer(playerObj, ctx = {}) {
     }
   };
 
-  // 1) 過去履歴 (player.history) から NPB12球団を反映
+  // 1) 過去履歴 (player.history) から NPB12球団を反映（1軍公式戦出場 stats1.g > 0 基準）
   if (Array.isArray(playerObj.history)) {
     playerObj.history.forEach(h => {
       if (!h) return;
@@ -2853,24 +2925,27 @@ function updateNpb12MasteryFromPlayer(playerObj, ctx = {}) {
       const tKey = resolveNpb12TeamKey(h.teamKey, h.teamName, mode);
       if (!tKey) return;
       const y = Number(h.year || h.calendarYear || h.proYear || 0);
+      const tyKey = y ? `${y}:${tKey}` : "";
       const st1 = h.stats1 || null;
-      const isLgC = Boolean((y && leagueChampYears.has(y)) || h.teamRank === 1 || h.wonLeagueChamp);
-      const isJpC = Boolean((y && japanChampYears.has(y)) || h.wonJapanChamp);
-      applyTeamSeason(tKey, y, st1, isLgC, isJpC, true);
+      const hasFirstTeamPlayed = Boolean(st1 && Number(st1.g || 0) > 0);
+      const isLgC = Boolean((tyKey && leagueChampTeamYears.has(tyKey)) || h.teamRank === 1 || h.wonLeagueChamp);
+      const isJpC = Boolean((tyKey && japanChampTeamYears.has(tyKey)) || h.wonJapanChamp);
+      applyTeamSeason(tKey, y, st1, isLgC, isJpC, hasFirstTeamPlayed);
     });
   }
 
-  // 2) 現在在籍・コンテキストから NPB12球団を反映
+  // 2) 現在在籍・コンテキストから NPB12球団を反映（1軍公式戦出場 stats1.g > 0 基準）
   const curMode = ctx.leagueMode || playerObj.leagueMode || "";
   if (curMode === "NPB") {
     const curKey = resolveNpb12TeamKey(ctx.teamKey || playerObj.teamKey, ctx.teamName || playerObj.teamName, "NPB");
     if (curKey) {
       const cy = Number(ctx.year || playerObj.calendarYear || 0);
-      const curSt1 = (playerObj.current1 && (playerObj.current1.g || 0) > 0) ? playerObj.current1 : null;
-      const isCurLg = Boolean(ctx.wonLeagueChamp || ctx.teamRank === 1 || (cy && leagueChampYears.has(cy)));
-      const isCurJp = Boolean(ctx.wonJapanChamp || (cy && japanChampYears.has(cy)));
-      const activePro = (playerObj.proYear || 0) > 0 || Boolean(curSt1) || Boolean(ctx.isSeasonWrap);
-      applyTeamSeason(curKey, cy, curSt1, isCurLg, isCurJp, activePro);
+      const tyKey = cy ? `${cy}:${curKey}` : "";
+      const curSt1 = (!playerObj._inOffseasonWrap && playerObj.current1 && Number(playerObj.current1.g || 0) > 0) ? playerObj.current1 : null;
+      const isCurLg = Boolean(ctx.wonLeagueChamp || ctx.teamRank === 1 || (tyKey && leagueChampTeamYears.has(tyKey)));
+      const isCurJp = Boolean(ctx.wonJapanChamp || (tyKey && japanChampTeamYears.has(tyKey)));
+      const hasCurFirstTeamPlayed = Boolean(curSt1 || ctx.officialPlayed || ctx.firstTeamPlayed);
+      applyTeamSeason(curKey, cy, curSt1, isCurLg, isCurJp, hasCurFirstTeamPlayed);
     }
   }
 

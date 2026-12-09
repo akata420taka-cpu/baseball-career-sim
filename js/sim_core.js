@@ -329,17 +329,213 @@ function recordCareerHighlight(text, yearOverride = null, ageOverride = null) {
 }
 
 // ============================================================================
-// 育成選手制度 アップデート版モジュール
+// 背番号割り当て共通関数 & 育成選手制度 アップデート版モジュール
 // ============================================================================
+function assignRealisticUniformNumber(p = player, options = {}) {
+  const opts = options || {};
+  const teamKey = opts.teamKey !== undefined ? opts.teamKey : (p && p.teamKey);
+  const leagueMode = opts.leagueMode !== undefined ? opts.leagueMode : ((p && p.leagueMode) || "NPB");
+  const isPromotion = Boolean(opts.isPromotion);
+  const isIkusei = isPromotion ? false : (opts.isIkusei !== undefined ? Boolean(opts.isIkusei) : Boolean(p && p.isIkusei));
+  const isPitcher = Boolean(p && p.isPitcher);
+  const rawPos = (p && (p.posKey || p.pos)) || "";
+  const posKey = (p && p.posKey) || (
+    isPitcher
+      ? ((["SP", "RP", "CP"].includes(rawPos) ? rawPos : null) || (p && p.pitcherRole) || "SP")
+      : ((["C", "1B", "2B", "3B", "SS", "OF", "DH"].includes(rawPos) ? rawPos : null) || "OF")
+  );
+  const isLefty = Boolean(p && p.throws === "L");
+  const retiredSet = new Set(
+    typeof getRetiredUniformNumbers === "function" ? getRetiredUniformNumbers(teamKey, leagueMode) : []
+  );
+
+  const makeRange = (start, end) => {
+    const arr = [];
+    for (let i = start; i <= end; i++) arr.push(i);
+    return arr;
+  };
+  const validMin = isIkusei ? 101 : 0;
+  const validMax = isIkusei ? 149 : 99;
+  const fallbackMin = isIkusei ? 101 : 1;
+  const fallbackMax = isIkusei ? 149 : 99;
+  const isValidNum = (n) => Number.isInteger(n) && n >= validMin && n <= validMax && !retiredSet.has(n);
+
+  const pickFromPools = (pools) => {
+    for (const pool of pools) {
+      const candidates = pool.filter(isValidNum);
+      if (candidates.length > 0) {
+        return candidates[Math.floor(Math.random() * candidates.length)];
+      }
+    }
+    // フォールバック: [1..99]（育成は [101..149]）から永久欠番を除いた空き番号へ安全にフォールバック
+    const allValid = makeRange(fallbackMin, fallbackMax).filter(n => !retiredSet.has(n));
+    if (allValid.length === 0) return fallbackMin;
+    const primaryPool = (pools[0] && pools[0].length > 0) ? pools[0] : [Math.floor((fallbackMin + fallbackMax) / 2)];
+    let bestDist = Infinity;
+    let nearest = [];
+    for (const n of allValid) {
+      let minDist = Infinity;
+      for (const target of primaryPool) {
+        const d = Math.abs(n - target);
+        if (d < minDist) minDist = d;
+      }
+      if (minDist < bestDist) {
+        bestDist = minDist;
+        nearest = [n];
+      } else if (minDist === bestDist) {
+        nearest.push(n);
+      }
+    }
+    return nearest[Math.floor(Math.random() * nearest.length)];
+  };
+
+  // ポジション×立場別の現実的背番号テーブル
+  const STAR_POOLS = {
+    SP_R: [11, 14, 15, 16, 17, 18, 19, 20],
+    SP_L: [13, 14, 16, 17, 18, 19, 21, 28, 29],
+    RP:   isLefty ? [12, 13, 14, 17, 19, 20, 21, 22, 26, 28, 47] : [12, 13, 14, 17, 19, 20, 22, 26],
+    CP:   [11, 14, 19, 20, 22, 24, 30, 39],
+    C:    [2, 10, 22, 27, 31, 32, 37],
+    "1B": [3, 5, 10, 25, 33, 35, 44, 55],
+    DH:   [3, 5, 10, 25, 33, 35, 44, 55],
+    "2B": [1, 2, 4, 6, 7, 23, 32],
+    "3B": [3, 5, 7, 8, 25, 31, 55],
+    SS:   [0, 1, 2, 6, 7, 8, 23],
+    OF:   [1, 7, 8, 9, 23, 24, 31, 51]
+  };
+  const MID_POOLS = {
+    SP_R: [12, 13, 15, 20, 21, 22, 23, 24, 25, 26, 28, 29, 30, 34],
+    SP_L: [13, 21, 28, 29, 34, 41, 47],
+    RP:   isLefty ? [47, 47, ...makeRange(20, 39), ...makeRange(41, 49)] : [...makeRange(20, 39), ...makeRange(41, 49)],
+    CP:   [22, 24, ...makeRange(30, 39), ...makeRange(43, 49)],
+    C:    [22, 27, ...makeRange(31, 39), ...makeRange(40, 45)],
+    "1B": [25, ...makeRange(33, 39), 44, ...makeRange(52, 55)],
+    DH:   [25, ...makeRange(33, 39), 44, ...makeRange(52, 55)],
+    "2B": [0, 2, 4, 6, 23, ...makeRange(32, 38), ...makeRange(40, 48)],
+    SS:   [0, 2, 4, 6, 23, ...makeRange(32, 38), ...makeRange(40, 48)],
+    "3B": [5, 24, 25, ...makeRange(31, 36), ...makeRange(44, 55)],
+    OF:   [8, 9, 23, 24, ...makeRange(31, 38), ...makeRange(44, 51)]
+  };
+  const GENERAL_MOVE_POOLS = {
+    SP_R: [...makeRange(25, 34), ...makeRange(40, 64)],
+    SP_L: [28, 29, 34, 41, 47, 47, 57, ...makeRange(40, 64)],
+    RP:   isLefty ? [47, 57, ...makeRange(25, 39), ...makeRange(41, 64)] : [...makeRange(25, 39), ...makeRange(41, 64)],
+    CP:   [...makeRange(30, 39), ...makeRange(43, 64)],
+    C:    [27, ...makeRange(31, 64)],
+    "1B": [25, ...makeRange(33, 39), 44, ...makeRange(45, 64)],
+    DH:   [25, ...makeRange(33, 39), 44, ...makeRange(45, 64)],
+    "2B": [...makeRange(32, 38), ...makeRange(40, 64)],
+    SS:   [...makeRange(32, 38), ...makeRange(40, 64)],
+    "3B": [25, ...makeRange(31, 36), ...makeRange(44, 64)],
+    OF:   [...makeRange(31, 38), ...makeRange(44, 65)]
+  };
+  const resolvePosPool = (table) => {
+    if (isPitcher) {
+      if (posKey === "RP") return table.RP;
+      if (posKey === "CP") return table.CP;
+      return isLefty ? table.SP_L : table.SP_R;
+    }
+    return table[posKey] || table.OF;
+  };
+
+  // 1. 育成契約（101〜149）
+  if (isIkusei) {
+    return pickFromPools([makeRange(101, 149)]);
+  }
+
+  // 2. 育成→支配下昇格
+  if (isPromotion) {
+    const rawPref = opts.preferredNumber !== undefined ? opts.preferredNumber : (p && p.previousUniformNumber);
+    if (rawPref !== null && rawPref !== undefined && rawPref !== "") {
+      const pref = Number(rawPref);
+      if (isValidNum(pref)) {
+        return pref;
+      }
+    }
+    return pickFromPools([[...makeRange(40, 69), ...makeRange(90, 99)]]);
+  }
+
+  // 3. MLB
+  if (leagueMode === "MLB") {
+    const rosterStatus = opts.mlbRosterStatus || (p && p.mlbRosterStatus);
+    const contractType = opts.mlbContractType || (p && p.mlbContractType);
+    const isMinorOrInvite =
+      opts.isMinor === true ||
+      opts.isMajorMove === false ||
+      rosterStatus === "MINORS" ||
+      contractType === "MINOR_INVITE" ||
+      contractType === "MINOR_CONTRACT";
+    if (isMinorOrInvite) {
+      return pickFromPools([makeRange(55, 99)]);
+    }
+    if (isPitcher) {
+      return pickFromPools([makeRange(11, 55)]);
+    }
+    return pickFromPools([[...makeRange(1, 35), ...makeRange(44, 55)]]);
+  }
+
+  // 4. NPB / KBO / CPBL 外国人選手（支配下）
+  const isForeign = opts.isForeign !== undefined
+    ? Boolean(opts.isForeign)
+    : Boolean(
+        p &&
+        (leagueMode === "NPB" || leagueMode === "KBO" || leagueMode === "CPBL") &&
+        typeof isForeignPlayerInLeague === "function" &&
+        isForeignPlayerInLeague(p, leagueMode)
+      );
+  if (isForeign && (leagueMode === "NPB" || leagueMode === "KBO" || leagueMode === "CPBL")) {
+    const foreignPool = isPitcher
+      ? [...makeRange(40, 59), ...makeRange(90, 99)]
+      : [42, 44, 49, ...makeRange(50, 59), ...makeRange(90, 99)];
+    return pickFromPools([foreignPool]);
+  }
+
+  // 5. ドラフト指名
+  const draftRankNum = Number(opts.draftRank);
+  if (Number.isFinite(draftRankNum) && draftRankNum >= 1) {
+    if (draftRankNum === 1) {
+      return pickFromPools([resolvePosPool(STAR_POOLS)]);
+    }
+    if (draftRankNum === 2 || draftRankNum === 3) {
+      return pickFromPools([resolvePosPool(MID_POOLS)]);
+    }
+    if (draftRankNum >= 6) {
+      return pickFromPools([makeRange(50, 69)]);
+    }
+    // ドラフト4〜5位
+    if (isPitcher) {
+      const p45 = isLefty ? [47, 57, ...makeRange(40, 64)] : makeRange(40, 64);
+      return pickFromPools([p45]);
+    }
+    if (posKey === "OF") {
+      return pickFromPools([makeRange(48, 65)]);
+    }
+    return pickFromPools([makeRange(45, 64)]);
+  }
+
+  // 6. FA移籍・実績ある主力（SS/S/A級・大物復帰）
+  const rankTier = (p && typeof getPlayerRankInfo === "function") ? getPlayerRankInfo(p).tier : "C";
+  const isStarTier = rankTier === "SS" || rankTier === "S" || rankTier === "A";
+  const isMajorMove = opts.isMajorMove === true || (opts.isMajorMove !== false && isStarTier);
+  if (isMajorMove) {
+    return pickFromPools([resolvePosPool(STAR_POOLS), resolvePosPool(MID_POOLS)]);
+  }
+
+  // 7. 一般移籍・戦力外拾い上げ（25..68 のうちポジション傾向に近い番号帯）
+  return pickFromPools([resolvePosPool(GENERAL_MOVE_POOLS), makeRange(25, 68)]);
+}
+
 function ensureIkuseiState(p = player) {
   if (!p) return p;
   if (typeof p.isIkusei !== "boolean") p.isIkusei = false;
   if (typeof p.ikuseiYears !== "number") p.ikuseiYears = 0;
   if (!p.ikuseiType) p.ikuseiType = p.isIkusei ? "DRAFT" : "NONE";
-  if (!p.uniformNumber) {
-    p.uniformNumber = p.isIkusei
-      ? Math.floor(Math.random() * 45) + 105
-      : Math.floor(Math.random() * 65) + 1;
+  if (p.uniformNumber === undefined || p.uniformNumber === null || p.uniformNumber === "") {
+    p.uniformNumber = assignRealisticUniformNumber(p, {
+      teamKey: p.teamKey,
+      leagueMode: p.leagueMode || "NPB",
+      isIkusei: p.isIkusei
+    });
   }
   if (typeof p.previousUniformNumber !== "number") {
     p.previousUniformNumber = null;
@@ -376,7 +572,11 @@ function assignIkuseiContract(p = player, route = "DRAFT", grantBonus = true) {
   p.isIkusei = true;
   p.ikuseiYears = 1;
   p.totalIkuseiYears = (p.totalIkuseiYears || 0) + 1;
-  p.uniformNumber = Math.floor(Math.random() * 45) + 105;
+  p.uniformNumber = assignRealisticUniformNumber(p, {
+    teamKey: p.teamKey,
+    leagueMode: p.leagueMode || "NPB",
+    isIkusei: true
+  });
   p.contractYearsLeft = 0;
   p.contractAnnualSalary = 0;
   p.isMultiYearContract = false;
@@ -2651,18 +2851,29 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
     player.ikuseiYears = 1;
     player.ikuseiType = "TRANSFER";
     player.previousUniformNumber = null;
-    if (!player.uniformNumber || player.uniformNumber < 100) {
-      player.uniformNumber = Math.floor(Math.random() * 45) + 105;
-    }
+    player.uniformNumber = assignRealisticUniformNumber(player, {
+      teamKey: player.teamKey,
+      leagueMode: targetLg,
+      isIkusei: true
+    });
     player.managerTrust = typeof opts.managerTrust === "number" ? opts.managerTrust : 42;
   } else {
     player.isIkusei = false;
     player.ikuseiYears = 0;
     player.ikuseiType = "NONE";
     if (player.draftRank === "IKUSEI") player.draftRank = null;
-    if (!player.uniformNumber || player.uniformNumber >= 100) {
-      player.uniformNumber = Math.floor(Math.random() * 69) + 1;
-    }
+    const isForeignTarget = opts.isForeign !== undefined
+      ? Boolean(opts.isForeign)
+      : (typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, targetLg));
+    player.uniformNumber = assignRealisticUniformNumber(player, {
+      teamKey: player.teamKey,
+      leagueMode: targetLg,
+      isIkusei: false,
+      isForeign: isForeignTarget,
+      isMajorMove: opts.isMajorMove,
+      mlbRosterStatus: opts.mlbRosterStatus,
+      mlbContractType: opts.mlbContractType
+    });
     player.managerTrust = typeof opts.managerTrust === "number" ? opts.managerTrust : 55;
   }
 

@@ -13,7 +13,12 @@ async function enterDirectNpbFromTaiwan(bgLabel, startAge) {
   const teamInfo = teamsData[pickedKey] || { name: "不明" };
   const initSal = isIkuseiEntry ? 450 : Math.max(1200, Math.round((1200 + Math.max(0, pt - 65) * 80) / 100) * 100);
   const signBonus = isIkuseiEntry ? 500 : Math.max(2000, Math.round((2000 + Math.max(0, pt - 65) * 150) / 100) * 100);
-  const uniformNum = isIkuseiEntry ? (Math.floor(Math.random() * 35) + 105) : (Math.floor(Math.random() * 60) + 10);
+  const uniformNum = assignRealisticUniformNumber(player, {
+    teamKey: pickedKey,
+    leagueMode: "NPB",
+    isIkusei: isIkuseiEntry,
+    isForeign: true
+  });
 
   const accept = await showConfirmModal(
     `🇯🇵 【台湾から旅外挑戦】NPB ${teamInfo.name}から獲得オファー！`,
@@ -53,6 +58,10 @@ async function enterDirectNpbFromTaiwan(bgLabel, startAge) {
 function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trust, fanSupport, leagueMode = "NPB", contractYears = 0, draftRank = null }) {
   player.teamKey = teamKey;
   player.draftRank = draftRank;
+  if (player.initialDraftRank === undefined || player.initialDraftRank === null) {
+    player.initialDraftRank = draftRank;
+  }
+  if (draftRank === "IKUSEI") player.wasDraftedIkusei = true;
   if (!Array.isArray(player.subPositions)) player.subPositions = [];
   const initSub = rollInitialSubPositionForRookie(player);
   player.rivalRating = generateRivalRating(leagueMode === "MLB");
@@ -259,8 +268,13 @@ async function enterDirectAsianLeague(targetMode = "KBO", startAge = 22, bgLabel
     contractYears: 0,
     draftRank: null
   });
-  player.uniformNumber = Math.floor(Math.random() * 60) + 10;
   const isForeignInDirectAsian = typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, targetMode);
+  player.uniformNumber = assignRealisticUniformNumber(player, {
+    teamKey: pickedKey,
+    leagueMode: targetMode,
+    isIkusei: false,
+    isForeign: isForeignInDirectAsian
+  });
   player.kboSlotType = (isKBO && isForeignInDirectAsian) ? "ASIA_QUARTER" : null;
   player.kboYearsCount = isKBO ? 1 : 0;
   const directKeys = getStatKeys(player.isPitcher);
@@ -269,7 +283,12 @@ async function enterDirectAsianLeague(targetMode = "KBO", startAge = 22, bgLabel
     player.isIkusei = true;
     player.ikuseiYears = 1;
     player.ikuseiType = "TRANSFER";
-    player.uniformNumber = Math.floor(Math.random() * 45) + 105;
+    player.uniformNumber = assignRealisticUniformNumber(player, {
+      teamKey: pickedKey,
+      leagueMode: targetMode,
+      isIkusei: true,
+      isForeign: isForeignInDirectAsian
+    });
     player.salary = Math.max(500, Math.min(800, Math.round((550 + Math.max(0, directAvg - 40) * 20) / 50) * 50));
   }
 
@@ -335,6 +354,12 @@ async function enterUsProMlb({ bgLabel, startAge, teamKey, signBonus, round, ove
   player.hasReceivedMlbQO = false;
   player.hasWonMlbRookie = false;
   player.nriOptOutCheckedThisYear = false;
+  player.uniformNumber = assignRealisticUniformNumber(player, {
+    teamKey: player.teamKey,
+    leagueMode: "MLB",
+    isMajorMove: false,
+    mlbRosterStatus: "MINORS"
+  });
   if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
   initMLBAdaptationProfile();
   player.hiddenRankScore = null;
@@ -507,6 +532,12 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
     player.hasReceivedMlbQO = false;
     player.hasWonMlbRookie = false;
     player.nriOptOutCheckedThisYear = false;
+    player.uniformNumber = assignRealisticUniformNumber(player, {
+      teamKey: player.teamKey,
+      leagueMode: "MLB",
+      isMajorMove: false,
+      mlbRosterStatus: "MINORS"
+    });
     if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
     initMLBAdaptationProfile();
     player.hiddenRankScore = null;
@@ -681,6 +712,12 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
   player.hasReceivedMlbQO = false;
   player.hasWonMlbRookie = false;
   player.nriOptOutCheckedThisYear = false;
+  player.uniformNumber = assignRealisticUniformNumber(player, {
+    teamKey: player.teamKey,
+    leagueMode: "MLB",
+    isMajorMove: false,
+    mlbRosterStatus: "MINORS"
+  });
   if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
   initMLBAdaptationProfile();
   player.hiddenRankScore = null;
@@ -840,9 +877,14 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
 
   const trustMap = { 1: 64, 2: 59, 3: 54, 4: 50, 5: 46, 6: 43, 7: 40, 8: 38, 9: 36, 10: 35, 11: 34 };
   const initTrust = isIkuseiDraft ? 32 : (trustMap[draftRank] || 40);
-  const assignedUniform = isIkuseiDraft
-    ? Math.floor(Math.random() * 35) + 101
-    : (draftRank === 1 ? Math.floor(Math.random() * 25) + 1 : Math.floor(Math.random() * 65) + 1);
+  const assignedUniform = assignRealisticUniformNumber(player, {
+    teamKey: draftedTeamKey,
+    leagueMode: targetMode,
+    isIkusei: isIkuseiDraft,
+    draftRank: isIkuseiDraft ? null : draftRank,
+    isForeign: false,
+    isHighSchool: bgLabel === "高卒"
+  });
   const allAmatTitles = [...amateur.hsTitles, ...amateur.collegeTitles, ...amateur.corpTitles, ...(amateur.indTitles || [])];
 
   const ikuseiRoleLabel = isKBO ? "育成選手（旧・申告選手）" : "自主培訓選手（練習生）";
@@ -1015,9 +1057,30 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
     draftRank = Math.random() < 0.45 ? 7 : 8;
   }
 
+  const availableTeams = Object.keys(teamsData);
+  const qData = (typeof amateur !== "undefined" && amateur && amateur.draftQuestionnaires && Array.isArray(amateur.draftQuestionnaires.teams))
+    ? amateur.draftQuestionnaires
+    : null;
+  const qStageMatches = Boolean(
+    qData && (
+      (bgLabel === "高卒" && qData.stage === "HS_DECISION") ||
+      (bgLabel === "大卒" && qData.stage === "COLLEGE_DECISION") ||
+      !qData.stage
+    )
+  );
+  const qTeams = (qStageMatches && qData.teams.length > 0)
+    ? qData.teams.filter(qt => qt && qt.teamKey && teamsData[qt.teamKey])
+    : null;
+  const publicizedFirstKeys = qTeams
+    ? [...new Set(qTeams.filter(qt => qt.isPublicizedFirst === true).map(qt => qt.teamKey))]
+    : [];
+
   // 大学・社会人で控えや準レギュラー止まりだった選手は上位指名（1〜3位）されないよう上限を適用
   if ((maxDraftRankFloor || 1) > 1 && draftRank < maxDraftRankFloor) {
     draftRank = maxDraftRankFloor;
+  } else if (!forceIkusei && (maxDraftRankFloor || 1) === 1 && publicizedFirstKeys.length > 0) {
+    // 1位公言球団が存在する場合は確実にドラフト1位指名へ
+    draftRank = 1;
   }
 
   const trustMap = { 1: 65, 2: 60, 3: 55, 4: 50, 5: 46, 6: 42, 7: 39, 8: 36 };
@@ -1074,42 +1137,189 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   const signBonus = entryContract.signingBonus;
   const initTrust = isIkuseiDraft ? 30 : (trustMap[draftRank] || 40);
 
-  const availableTeams = Object.keys(teamsData);
-  // 球団カラーやニーズを少し加味しつつ指名球団を選出
+  // 球団カラーやニーズを少し加味しつつ指名球団を選出（調査書がある場合は原則その中から選出）
   const weightedPool = [];
-  availableTeams.forEach(tk => {
-    const prof = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(tk) : null;
-    let w = 2;
-    if (prof && prof.stylePool && prof.stylePool.includes("YOUTH") && (bgLabel === "高卒" || draftRank <= 2)) w += 1;
-    if (prof && player.isPitcher && prof.pitchWeight >= 1.10) w += 1;
-    if (prof && !player.isPitcher && prof.batWeight >= 1.10) w += 1;
-    for (let i = 0; i < w; i++) weightedPool.push(tk);
-  });
-  const draftedTeamKey = weightedPool[Math.floor(Math.random() * weightedPool.length)] || availableTeams[0];
-  const draftedTeamInfo = teamsData[draftedTeamKey] || { name: "不明", bg: "#1d4ed8", identity: "バランス型" };
-  const draftedTeamName = draftedTeamInfo.name;
-  const assignedUniform = isIkuseiDraft
-    ? Math.floor(Math.random() * 45) + 105
-    : (draftRank === 1 ? Math.floor(Math.random() * 25) + 1 : Math.floor(Math.random() * 65) + 1);
-  const allAmatTitles = [...amateur.hsTitles, ...amateur.collegeTitles, ...amateur.corpTitles, ...(amateur.indTitles || [])];
+  if (qTeams && qTeams.length > 0) {
+    const isTopRounds = !isIkuseiDraft && draftRank <= 2;
+    const isUpperRounds = !isIkuseiDraft && draftRank <= 3;
+    qTeams.forEach(qt => {
+      const tk = qt.teamKey;
+      const prof = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(tk) : null;
+      let w = 2;
+      if (isTopRounds) {
+        w = qt.isPublicizedFirst ? 14 : (qt.interest === "TOP" ? 8 : (qt.interest === "NORMAL" ? 4 : 1));
+      } else if (isUpperRounds) {
+        w = qt.interest === "TOP" ? 6 : (qt.interest === "NORMAL" ? 5 : 2);
+      } else {
+        w = qt.interest === "LOW" ? 4 : (qt.interest === "NORMAL" ? 4 : 2);
+      }
+      if (prof && prof.stylePool && prof.stylePool.includes("YOUTH") && (bgLabel === "高卒" || draftRank <= 2)) w += 1;
+      if (prof && player.isPitcher && prof.pitchWeight >= 1.10) w += 1;
+      if (prof && !player.isPitcher && prof.batWeight >= 1.10) w += 1;
+      for (let i = 0; i < w; i++) weightedPool.push(tk);
+    });
+  } else {
+    availableTeams.forEach(tk => {
+      const prof = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(tk) : null;
+      let w = 2;
+      if (prof && prof.stylePool && prof.stylePool.includes("YOUTH") && (bgLabel === "高卒" || draftRank <= 2)) w += 1;
+      if (prof && player.isPitcher && prof.pitchWeight >= 1.10) w += 1;
+      if (prof && !player.isPitcher && prof.batWeight >= 1.10) w += 1;
+      for (let i = 0; i < w; i++) weightedPool.push(tk);
+    });
+  }
 
-  // 1位指名の競合抽選・外れ1位演出
+  // 1位指名の公言球団がある場合は、公言球団を必ず1位指名・抽選に参加させた上で交渉権獲得球団を決定
   let draft1stType = "SINGLE"; // SINGLE | COMPETE | HAZURE
   let competeTeamNames = [];
-  if (!isIkuseiDraft && draftRank === 1) {
-    if (isGeniusDraft || (evalPt >= 68 && Math.random() < 0.48)) {
+  let draftedTeamKey = null;
+
+  if (!isIkuseiDraft && draftRank === 1 && publicizedFirstKeys.length > 0) {
+    const lotteryTeamKeys = [...publicizedFirstKeys];
+    const shouldAddSurpriseRivals = publicizedFirstKeys.length === 1
+      ? ((isGeniusDraft && Math.random() < 0.72) || (evalPt >= 75 && Math.random() < 0.42))
+      : (isGeniusDraft && publicizedFirstKeys.length < 4 && Math.random() < 0.45);
+    if (shouldAddSurpriseRivals && qTeams && qTeams.length > 0) {
+      const interestPriority = { TOP: 0, NORMAL: 1, LOW: 2 };
+      const extraCount = publicizedFirstKeys.length === 1
+        ? (isGeniusDraft ? (1 + Math.floor(Math.random() * 2)) : 1)
+        : 1;
+      const extraPool = qTeams
+        .filter(qt => !lotteryTeamKeys.includes(qt.teamKey))
+        .sort((a, b) => {
+          const diff = (interestPriority[a.interest] ?? 1) - (interestPriority[b.interest] ?? 1);
+          return diff !== 0 ? diff : (Math.random() - 0.5);
+        });
+      extraPool.slice(0, extraCount).forEach(qt => lotteryTeamKeys.push(qt.teamKey));
+    }
+    draftedTeamKey = lotteryTeamKeys[Math.floor(Math.random() * lotteryTeamKeys.length)] || availableTeams[0];
+    if (lotteryTeamKeys.length >= 2) {
       draft1stType = "COMPETE";
-      const rivalCount = isGeniusDraft ? (2 + Math.floor(Math.random() * 3)) : (1 + Math.floor(Math.random() * 2));
-      const others = availableTeams.filter(k => k !== draftedTeamKey).sort(() => Math.random() - 0.5).slice(0, rivalCount);
-      competeTeamNames = [draftedTeamName, ...others.map(k => teamsData[k].name)];
-      // 表示順をシャッフル
+      competeTeamNames = lotteryTeamKeys.map(k => teamsData[k].name);
       for (let i = competeTeamNames.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [competeTeamNames[i], competeTeamNames[j]] = [competeTeamNames[j], competeTeamNames[i]];
       }
+    }
+  } else {
+    draftedTeamKey = weightedPool[Math.floor(Math.random() * weightedPool.length)] || availableTeams[0];
+  }
+
+  const draftedTeamInfo = teamsData[draftedTeamKey] || { name: "不明", bg: "#1d4ed8", identity: "バランス型" };
+  const draftedTeamName = draftedTeamInfo.name;
+  const assignedUniform = assignRealisticUniformNumber(player, {
+    teamKey: draftedTeamKey,
+    leagueMode: "NPB",
+    isIkusei: isIkuseiDraft,
+    draftRank: isIkuseiDraft ? null : draftRank,
+    isForeign: false,
+    isHighSchool: bgLabel === "高卒"
+  });
+  const allAmatTitles = [...amateur.hsTitles, ...amateur.collegeTitles, ...amateur.corpTitles, ...(amateur.indTitles || [])];
+
+  // 1位指名の競合抽選・外れ1位演出（公言球団なしの従来フロー）
+  if (!isIkuseiDraft && draftRank === 1 && publicizedFirstKeys.length === 0) {
+    if (isGeniusDraft || (evalPt >= 68 && Math.random() < 0.48)) {
+      const rivalCount = isGeniusDraft ? (2 + Math.floor(Math.random() * 3)) : (1 + Math.floor(Math.random() * 2));
+      let others = [];
+      if (qTeams && qTeams.length > 0) {
+        const interestPriority = { TOP: 0, NORMAL: 1, LOW: 2 };
+        const qOtherPool = qTeams
+          .filter(qt => qt.teamKey !== draftedTeamKey)
+          .sort((a, b) => {
+            const diff = (interestPriority[a.interest] ?? 1) - (interestPriority[b.interest] ?? 1);
+            return diff !== 0 ? diff : (Math.random() - 0.5);
+          });
+        others = qOtherPool.slice(0, rivalCount).map(qt => qt.teamKey);
+      } else {
+        others = availableTeams.filter(k => k !== draftedTeamKey).sort(() => Math.random() - 0.5).slice(0, rivalCount);
+      }
+      if (others.length > 0) {
+        draft1stType = "COMPETE";
+        competeTeamNames = [draftedTeamName, ...others.map(k => teamsData[k].name)];
+        // 表示順をシャッフル
+        for (let i = competeTeamNames.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [competeTeamNames[i], competeTeamNames[j]] = [competeTeamNames[j], competeTeamNames[i]];
+        }
+      }
     } else if (!isGeniusDraft && Math.random() < 0.35) {
       draft1stType = "HAZURE";
     }
+  }
+
+  // テレビ中継風ライブ速報ステップの組み立て
+  const broadcastSteps = ["🎙️ 運命のドラフト会議が開幕しました。"];
+  const qTeamNames = (qTeams && qTeams.length > 0)
+    ? [...new Set(qTeams.map(qt => (teamsData[qt.teamKey] && teamsData[qt.teamKey].name) || "").filter(Boolean))]
+    : [];
+  if (qTeamNames.length > 0) {
+    const qLabel = qTeamNames.length <= 4
+      ? qTeamNames.join("・")
+      : `${qTeamNames.slice(0, 3).join("・")}など${qTeamNames.length}球団`;
+    broadcastSteps.push(`📩 調査書が届いている${qLabel}の動向に注目が集まります。`);
+  }
+  const otherQTeamName = qTeamNames.find(name => name !== draftedTeamName) || qTeamNames[0] || "";
+  const draftPosLabel = player.posName || (player.isPitcher ? "投手" : "野手");
+
+  if (!isIkuseiDraft && draftRank === 1) {
+    if (draft1stType === "COMPETE") {
+      broadcastSteps.push(`📢 【1巡目入札】${competeTeamNames.join("・")}の${competeTeamNames.length}球団が重複指名！`);
+      broadcastSteps.push("✉️ 運命の抽選へ……");
+      broadcastSteps.push(`🎊 【交渉権獲得】${draftedTeamName}が当たりくじを引き当てました！！`);
+    } else if (draft1stType === "HAZURE") {
+      broadcastSteps.push("📋 【1巡目入札】最初の入札では名前が呼ばれず……");
+      broadcastSteps.push(`🔥 【外れ1位】抽選を外した${draftedTeamName}が1位指名！！`);
+    } else {
+      broadcastSteps.push(`🎊 【1巡目入札】${draftedTeamName}が単独1位指名！！`);
+    }
+  } else {
+    broadcastSteps.push("📋 【1巡目】12球団の1位指名が確定。名前は呼ばれず2巡目（ウェーバー順）へ……");
+    if (isIkuseiDraft) {
+      broadcastSteps.push(
+        otherQTeamName
+          ? `⏳ 【中盤（2〜4巡目）】各球団が即戦力・上位候補を次々指名。調査書のあった${otherQTeamName}も別選手を選択……`
+          : "⏳ 【中盤（2〜4巡目）】各球団が即戦力・上位候補を次々指名……まだ名前は呼ばれない。"
+      );
+      broadcastSteps.push("🔕 【終盤】選択終了の球団が相次ぎ、ついに全12球団が支配下「選択終了」……");
+      broadcastSteps.push("🌱 支配下での指名はなし……舞台は「育成ドラフト」へ。");
+      if (draftRank >= 2) {
+        const ikRange = draftRank === 2 ? "1巡目" : `1〜${draftRank - 1}巡目`;
+        broadcastSteps.push(`⏳ 【育成${ikRange}】育成指名が進行し、いよいよ${draftRank}巡目の順番が回る……`);
+      }
+      broadcastSteps.push(`🌱 【育成ドラフト${draftRank}位】${draftedTeamName}が「${player.name}」を指名！！`);
+    } else {
+      for (let r = 2; r < draftRank; r++) {
+        if (r === 2) {
+          broadcastSteps.push("📋 【2巡目】各球団が即戦力・上位候補を次々指名……まだ名前は呼ばれない。");
+        } else if (r === 3) {
+          broadcastSteps.push(
+            otherQTeamName
+              ? `⏳ 【3巡目】折り返しに差し掛かり、${otherQTeamName}など上位候補の指名が次々確定していく……`
+              : "⏳ 【3巡目】各球団が補強ポイントを埋め始め、上位指名枠が狭まっていく……"
+          );
+        } else if (r === 4) {
+          broadcastSteps.push(
+            otherQTeamName
+              ? `😰 【4巡目】調査書のあった${otherQTeamName}が同ポジション（${draftPosLabel}）を指名……`
+              : `😰 【4巡目】同ポジション（${draftPosLabel}）の指名が相次ぎ、焦燥感が募る……`
+          );
+        } else if (r === 5) {
+          broadcastSteps.push("💦 【5巡目】各球団の支配下枠が埋まり始め、選択終了の球団が出始める……");
+        } else if (r === 6) {
+          broadcastSteps.push("🚨 【6巡目】残り枠はわずか。「選択終了」の球団が増え、会場に緊張感が漂う……");
+        } else if (r === 7) {
+          broadcastSteps.push("🔥 【7巡目】支配下指名も大詰め！多くの球団が選択を終える中、運命の最終盤へ……");
+        } else {
+          broadcastSteps.push(`⚡ 【${r}巡目】支配下ギリギリの攻防……残るわずかな枠を巡り最後の指名が続く……`);
+        }
+      }
+      broadcastSteps.push(`🎊 【ドラフト${draftRank}位】${draftedTeamName}が「${player.name}」を指名！！`);
+    }
+  }
+
+  if (typeof showDraftBroadcastModal === "function") {
+    await showDraftBroadcastModal(broadcastSteps, "📺 プロ野球ドラフト会議 中継");
   }
 
   const popupTitle = draft1stType === "COMPETE"

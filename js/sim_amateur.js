@@ -155,6 +155,11 @@ async function startHighSchool() {
       throws: throwsHand,
       bats: batsHand,
       batHand: batsHand,
+      platoonProfile: !isPitcher
+        ? (typeof generateBatterPlatoonProfile === "function"
+          ? generateBatterPlatoonProfile(batsHand)
+          : { type: "BALANCED", label: "標準", vsLMod: 0, vsRMod: 0 })
+        : null,
       pitchForm: pitchFormVal,
       formSwitchAdaptYears: 0,
       injuryResilience: resRank,
@@ -1066,7 +1071,7 @@ function evaluateAmateurDraftPerformance(bgLabel = "高卒") {
   return { perfAdj: 0, forceSnubBoost: 0, isSpecialist, summary: "" };
 }
 
-function getDraftSnubInfo(scoutPt, bgLabel = "高卒", candidateAge = null) {
+function getDraftSnubInfo(scoutPt, bgLabel = "高卒", candidateAge = null, options = null) {
   const pt = scoutPt || 0;
   let rankLabel = "E";
   let prob = 1.0;
@@ -1138,6 +1143,15 @@ function getDraftSnubInfo(scoutPt, bgLabel = "高卒", candidateAge = null) {
   if (bgLabel.includes("社会人") && !bgLabel.includes("独立") && amateur && amateur.corpTeamLabel && amateur.corpTeamLabel.includes("クラブ")) {
     // クラブ・新興社会人はスカウトの視察機会が少なく、企業名門より指名漏れリスクが高い
     prob = Math.min(0.85, prob + (pt >= 60 ? 0.08 : 0.18));
+  }
+  const ignoreQ = Boolean(options && options.ignoreDraftQuestionnaires);
+  if (!ignoreQ && typeof amateur !== "undefined" && amateur && amateur.draftQuestionnaires && Array.isArray(amateur.draftQuestionnaires.teams)) {
+    const qStage = amateur.draftQuestionnaires.stage;
+    const isMatchedQ = (bgLabel === "高卒" && qStage === "HS_DECISION") || (bgLabel === "大卒" && qStage === "COLLEGE_DECISION");
+    if (isMatchedQ && amateur.draftQuestionnaires.teams.length === 0) {
+      // 調査書0球団時は極めて低い確率（サプライズ指名約6%）を除き指名漏れ
+      prob = Math.max(prob, 0.94);
+    }
   }
   return { snubbed: Math.random() < prob, rankLabel, prob, draftProb: Math.round((1.0 - prob) * 100), pt };
 }
@@ -1486,6 +1500,163 @@ function buildDraftSnubMessage(snub, stageLabel) {
 }
 
 /**
+ * NPBドラフト対象ルート（日本ルート・日本留学ルート）の調査書を生成・キャッシュする。
+ * @param {string} bgLabel - "高卒" | "大卒"
+ * @param {object} [p]
+ * @param {object} [a]
+ * @param {string|null} [stageOverride]
+ * @returns {object|null}
+ */
+function generateDraftQuestionnaires(bgLabel, p = player, a = amateur, stageOverride = null) {
+  const safeP = p || (typeof player !== "undefined" ? player : null);
+  const safeA = a || (typeof amateur !== "undefined" ? amateur : null);
+  if (!safeP || !safeA || typeof teamsData === "undefined") return null;
+
+  const elig = typeof getPlayerEligibility === "function"
+    ? getPlayerEligibility(safeP, safeA)
+    : { homeCountry: "JP", homeLeague: "NPB", studyCountry: "JP" };
+  const homeC = elig.homeCountry;
+  const studyC = safeA.collegeCountry || safeA.hsCountry || homeC;
+  const isNpbEligible = (homeC === "JP" || studyC === "JP" || safeP.studyAbroadLocalLeague === "NPB")
+    && homeC !== "US" && studyC !== "US";
+  if (!isNpbEligible) return null;
+
+  const resolvedStage = stageOverride || safeA.stage || (String(bgLabel || "").includes("大") ? "COLLEGE_DECISION" : "HS_DECISION");
+  if (
+    safeA.draftQuestionnaires &&
+    safeA.draftQuestionnaires.stage === resolvedStage &&
+    Array.isArray(safeA.draftQuestionnaires.teams)
+  ) {
+    return safeA.draftQuestionnaires;
+  }
+
+  const startAge = String(bgLabel || "").includes("大") ? (safeA.collegeGradAge || 22) : 18;
+  const evalInfo = typeof calculateDraftEvalPt === "function" ? calculateDraftEvalPt(bgLabel, startAge) : null;
+  const evalPt = (evalInfo && typeof evalInfo.evalPt === "number") ? evalInfo.evalPt : (safeA.scoutPoint || 0);
+  const scoutPt = safeA.scoutPoint || 0;
+
+  let totalCount = 0;
+  let topCount = 0;
+  let normalCount = 0;
+  let lowCount = 0;
+
+  if (evalPt >= 75) {
+    const hiRatio = Math.max(0, Math.min(1, ((evalPt - 75) * 0.7 + (scoutPt - 75) * 0.3) / 22));
+    totalCount = Math.min(12, Math.max(9, Math.round(9 + hiRatio * 2.2 + Math.random() * 1.4)));
+    topCount = (evalPt >= 84 || safeP.isGenius)
+      ? Math.min(totalCount, 4 + Math.floor(Math.random() * 3))
+      : Math.min(totalCount, 2 + Math.floor(Math.random() * 3));
+    normalCount = Math.max(0, totalCount - topCount);
+  } else if (evalPt >= 60) {
+    const midHiRatio = Math.max(0, Math.min(1, ((evalPt - 60) * 0.75 + (scoutPt - 60) * 0.25) / 15));
+    totalCount = Math.min(10, Math.max(6, Math.round(6 + midHiRatio * 2.8 + Math.random() * 1.4)));
+    topCount = (evalPt >= 68 || scoutPt >= 70)
+      ? (2 + Math.floor(Math.random() * 2))
+      : (1 + Math.floor(Math.random() * 2));
+    topCount = Math.min(totalCount, topCount);
+    lowCount = (totalCount - topCount >= 2 && Math.random() < 0.30) ? 1 : 0;
+    normalCount = Math.max(0, totalCount - topCount - lowCount);
+  } else if (evalPt >= 45) {
+    const midRatio = Math.max(0, Math.min(1, ((evalPt - 45) * 0.75 + (scoutPt - 45) * 0.25) / 15));
+    totalCount = Math.min(7, Math.max(3, Math.round(3 + midRatio * 2.8 + Math.random() * 1.4)));
+    const topProb = (evalPt >= 53 || scoutPt >= 58) ? 0.45 : 0.15;
+    topCount = Math.random() < topProb ? 1 : 0;
+    const maxLow = Math.max(0, totalCount - topCount);
+    lowCount = Math.min(maxLow, 1 + (totalCount >= 5 && Math.random() < 0.55 ? 1 : 0));
+    normalCount = Math.max(0, totalCount - topCount - lowCount);
+  } else if (evalPt >= 30) {
+    const lowRatio = Math.max(0, Math.min(1, ((evalPt - 30) * 0.75 + (scoutPt - 30) * 0.25) / 15));
+    totalCount = Math.min(4, Math.max(1, Math.round(1 + lowRatio * 2.0 + Math.random() * 1.2)));
+    const normalProb = (evalPt >= 38 || scoutPt >= 40) ? 0.55 : 0.20;
+    normalCount = (totalCount >= 2 && Math.random() < normalProb) ? 1 : 0;
+    lowCount = Math.max(0, totalCount - normalCount);
+  } else {
+    const r = Math.random();
+    if (evalPt < 20) {
+      const zeroCut = scoutPt >= 24 ? 0.70 : 0.82;
+      const oneCut = scoutPt >= 24 ? 0.92 : 0.96;
+      totalCount = r < zeroCut ? 0 : (r < oneCut ? 1 : 2);
+    } else {
+      const zeroCut = scoutPt >= 32 ? 0.25 : 0.40;
+      const oneCut = scoutPt >= 32 ? 0.75 : 0.85;
+      totalCount = r < zeroCut ? 0 : (r < oneCut ? 1 : 2);
+    }
+    lowCount = totalCount;
+  }
+
+  const allKeys = Object.keys(teamsData);
+  const pool = allKeys.map(tk => {
+    const base = teamsData[tk];
+    const prof = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(tk) : base;
+    let weight = 1.0;
+    if (prof) {
+      if (safeP.isPitcher) {
+        if ((prof.pitchWeight || 1.0) >= 1.10) weight += 0.45;
+        else if ((prof.pitchWeight || 1.0) <= 0.94) weight += 0.15;
+      } else {
+        if ((prof.batWeight || 1.0) >= 1.10) weight += 0.45;
+        else if ((prof.batWeight || 1.0) <= 0.92) weight += 0.15;
+      }
+      const stPool = Array.isArray(prof.stylePool) ? prof.stylePool : [];
+      if (stPool.includes("YOUTH") && String(bgLabel || "").includes("高")) weight += 0.35;
+      if (stPool.includes("VETERAN") && String(bgLabel || "").includes("大")) weight += 0.20;
+      if (stPool.includes("OFFENSE") && !safeP.isPitcher) weight += 0.20;
+      if (stPool.includes("DEFENSE") && (safeP.isPitcher || ["C", "SS", "2B"].includes(safeP.posKey))) weight += 0.20;
+    }
+    return { teamKey: tk, base, weight };
+  });
+
+  const interestSlots = [];
+  for (let i = 0; i < topCount; i++) interestSlots.push({ interest: "TOP", label: "上位候補・面談済" });
+  for (let i = 0; i < normalCount; i++) interestSlots.push({ interest: "NORMAL", label: "本指名圏" });
+  for (let i = 0; i < lowCount; i++) interestSlots.push({ interest: "LOW", label: "下位・育成含み" });
+
+  const pickedTeams = [];
+  for (let i = 0; i < interestSlots.length && pool.length > 0; i++) {
+    const totalW = pool.reduce((acc, item) => acc + item.weight, 0);
+    let roll = Math.random() * totalW;
+    let pickIdx = pool.length - 1;
+    for (let j = 0; j < pool.length; j++) {
+      roll -= pool[j].weight;
+      if (roll <= 0) {
+        pickIdx = j;
+        break;
+      }
+    }
+    const chosen = pool.splice(pickIdx, 1)[0];
+    const slot = interestSlots[i];
+    pickedTeams.push({
+      teamKey: chosen.teamKey,
+      name: chosen.base.name,
+      bg: chosen.base.bg || "#334155",
+      interest: slot.interest,
+      label: slot.label,
+      isPublicizedFirst: false
+    });
+  }
+
+  // ドラフト1位「事前公表（公言）」：評価上位（evalPt >= 75、または天才型かつ evalPt >= 68）ならTOP候補から1〜2球団が公言
+  if (evalPt >= 75 || (safeP.isGenius && evalPt >= 68)) {
+    const topCandidates = pickedTeams.filter(t => t && t.interest === "TOP");
+    if (topCandidates.length > 0) {
+      const pubCount = (topCandidates.length >= 2 && Math.random() < 0.48) ? 2 : 1;
+      const shuffledTop = [...topCandidates].sort(() => Math.random() - 0.5);
+      for (let i = 0; i < pubCount; i++) {
+        shuffledTop[i].isPublicizedFirst = true;
+      }
+    }
+  }
+
+  const savedObj = {
+    stage: resolvedStage,
+    bgLabel: bgLabel || (resolvedStage === "COLLEGE_DECISION" ? "大卒" : "高卒"),
+    teams: pickedTeams
+  };
+  safeA.draftQuestionnaires = savedObj;
+  return savedObj;
+}
+
+/**
  * アマチュア進路選択（高卒・大卒）の全ルート選択肢データを一元生成するビルダー。
  * @param {string} stage - "HS_DECISION" | "COLLEGE_DECISION"
  * @param {object} [p]
@@ -1505,6 +1676,9 @@ function buildAmateurDecisionChoices(stage, p = player, a = amateur) {
   const choices = [];
 
   if (stage === "HS_DECISION") {
+    if (typeof generateDraftQuestionnaires === "function") {
+      generateDraftQuestionnaires("高卒", safeP, safeA, "HS_DECISION");
+    }
     const canDirectMLB = scoutPt >= 88;
     if (!canDirectMLB && !safeA.lowEvalOverseasCheckedHs) {
       safeA.lowEvalOverseasCheckedHs = true;
@@ -1614,6 +1788,9 @@ function buildAmateurDecisionChoices(stage, p = player, a = amateur) {
   }
 
   // COLLEGE_DECISION
+  if (typeof generateDraftQuestionnaires === "function") {
+    generateDraftQuestionnaires("大卒", safeP, safeA, "COLLEGE_DECISION");
+  }
   const canDirectMLB = scoutPt >= 88;
   if (!canDirectMLB && !safeA.lowEvalOverseasCheckedCol) {
     safeA.lowEvalOverseasCheckedCol = true;
@@ -1821,7 +1998,7 @@ async function chooseCareer(choice) {
           await simulateCorporate(1, 19, "高卒社会人");
         }
       };
-      const snubTwHs = getDraftSnubInfo(amateur.scoutPoint, "高卒");
+      const snubTwHs = getDraftSnubInfo(amateur.scoutPoint, "高卒", null, isTwCpblChoice ? { ignoreDraftQuestionnaires: true } : null);
       if (snubTwHs.snubbed) {
         const nextTwChoice = await triggerEvent({
           title: snubTwHs.pt >= 50 ? "😱 ドラフト会議・まさかの指名漏れ" : "🚨 プロ志望届・指名漏れ",
@@ -1894,7 +2071,7 @@ async function chooseCareer(choice) {
       const promisedCorpTier = choice === 'pro_college_cap3' ? "MEIMON" : (choice === 'pro_college_cap6' ? "CHUKEN" : null);
       const declinedCorpOffer = choice === 'pro_college_declined_corp';
       const colEvalSnapshot = calculateDraftEvalPt("大卒", gradAge).evalPt;
-      const snub = getDraftSnubInfo(amateur.scoutPoint, "大卒");
+      const snub = getDraftSnubInfo(amateur.scoutPoint, "大卒", null, choice === 'pro_college_cpbl_study' ? { ignoreDraftQuestionnaires: true } : null);
 
       if (snub.snubbed) {
         if (promisedCorpTier) {
@@ -2228,6 +2405,9 @@ async function resumeAmateurFromSavedStage() {
 
 async function simulateCollege(collegeOpts = {}, startYear = 1) {
   const resolvedStartYear = Math.max(1, Number((collegeOpts && collegeOpts.startYear) || startYear) || 1);
+  if (resolvedStartYear === 1 && typeof amateur === "object" && amateur && amateur.draftQuestionnaires) {
+    delete amateur.draftQuestionnaires;
+  }
   const homeC = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
   const collegeCountry = (collegeOpts && collegeOpts.studyCountry) || amateur.collegeCountry || amateur.hsCountry || homeC;
   amateur.collegeCountry = collegeCountry;
@@ -2658,6 +2838,9 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
 
 async function simulateCorporate(years, draftAge, label, forcedTier = null, firstYearPriority = false, startYear = 1) {
   const resolvedStartYear = Math.max(1, Number(startYear) || 1);
+  if (resolvedStartYear === 1 && typeof amateur === "object" && amateur && amateur.draftQuestionnaires) {
+    delete amateur.draftQuestionnaires;
+  }
   amateur.backgroundHistory = label;
   const corpCountry = amateur.corpCountry || amateur.collegeCountry || amateur.hsCountry || (typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP");
   const isTwCorp = corpCountry === "TW";
@@ -3318,6 +3501,9 @@ function applyDedicatedAmateurAgingAndPerf(s, keys, curAge, isIndie = false) {
  */
 async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リーグ", startYear = 1) {
   const resolvedStartYear = Math.max(1, Number(startYear) || 1);
+  if (resolvedStartYear === 1 && typeof amateur === "object" && amateur && amateur.draftQuestionnaires) {
+    delete amateur.draftQuestionnaires;
+  }
   amateur.backgroundHistory = label;
   amateur.stage = "INDIE";
   const indieCountry = amateur.collegeCountry || amateur.hsCountry || (typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP");

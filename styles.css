@@ -1996,6 +1996,16 @@ th {
   color: #1d4ed8;
   border: 1px solid #bfdbfe;
 }
+#eventModal .choice-badge.badge-mastery {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+#eventModal .choice-badge.badge-challenge {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border: 1px solid #d8b4fe;
+}
 #eventModal .choice-row-note {
   font-size: 11.5px;
   font-weight: 500;
