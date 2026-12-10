@@ -1063,15 +1063,26 @@ function checkGrowth(isFarmDay = false, options = {}) {
       let declineMod = player.declineProfile?.mods
         ? (player.declineProfile.mods[key] || 1.0)
         : (declineModifiers[key] || 1.0);
-      if (player.age >= 43) {
-        declineMod = Math.max(1.00, declineMod);
+      if (player.age >= 42) {
+        declineMod = Math.max(1.05, declineMod);
       } else if (player.age >= 40) {
-        declineMod = Math.max(0.75, declineMod);
+        declineMod = Math.max(0.85, declineMod);
+      } else if (player.age >= 38) {
+        declineMod = Math.max(0.65, declineMod);
       }
       const cliffMult = player.declineProfile?.type === "CLIFF_DROP"
         ? (declineYears <= 1 ? 0.40 : 1.75)
         : 1.0;
-      const ageAccelMult = player.age >= 42 ? (1 + (player.age - 41) * 0.22) : 1.0;
+      const isIronCurve = player.growthCurve === "steady" || player.growthCurve === "super_late";
+      let ageAccelMult = 1.0;
+      if (player.age >= 40) {
+        ageAccelMult = 1.85 + (player.age - 40) * 0.45;
+      } else if (player.age >= 36) {
+        ageAccelMult = 1.0 + (player.age - 35) * 0.22;
+      }
+      if (isIronCurve && ageAccelMult > 1.0) {
+        ageAccelMult = 1.0 + (ageAccelMult - 1.0) * 0.72;
+      }
       let actualDeclineProb = baseDeclineProb * declineMod * cliffMult * (curveInfo.declineMult ?? 1.0) * loadDeclineMult * ageAccelMult * seasonNorm;
       
       if (Math.random() * 100 < actualDeclineProb) {
@@ -1247,6 +1258,11 @@ function determineAppearance() {
     else if (player.proYear === 2) evalScore -= 6;
   }
 
+  // 26〜29歳で1軍実績が薄く能力が伸び悩んでいる中堅は若手枠から外れ起用競争が厳しくなる
+  if (player.leagueMode !== "MLB" && (player.age || 20) >= 26 && (player.age || 20) <= 29 && avgStat < 55 && (player.career1?.g || 0) < 80) {
+    evalScore -= (player.age >= 28 ? 5 : 3);
+  }
+
   // 2軍成績による1軍昇格・降格評価（45打数以上・7段階）
   if (player.current2 && player.current2.ab >= 45) {
     const r2 = calcRates(player.current2);
@@ -1410,6 +1426,7 @@ function determineFarmBatterUsage() {
   let farmScore = avgStat + ((player.managerTrust || 40) - 40) * 0.20;
   if ((player.age || 20) <= 22) farmScore += 6;
   else if ((player.age || 20) >= 31) farmScore -= 8;
+  else if ((player.age || 20) >= 27 && avgStat < 54) farmScore -= ((player.age || 20) >= 29 ? 6 : 4);
   if (player.isIkusei && player.ikuseiType !== "REHAB") farmScore -= 4;
 
   // 2軍での直近・今季成績による起用序列変動（20打数以上で判定開始）
@@ -1635,6 +1652,11 @@ function determinePitcherAppearance() {
     if (player.proYear === 1) evalScore -= 12;
     else if (player.proYear === 2) evalScore -= 6;
   }
+
+  // 26〜29歳で1軍実績が薄く能力が伸び悩んでいる中堅投手は競争が厳しくなる
+  if (player.leagueMode !== "MLB" && (player.age || 20) >= 26 && (player.age || 20) <= 29 && avgStat < 55 && (player.career1?.ipOuts || 0) < 120 && (player.career1?.g || 0) < 35) {
+    evalScore -= (player.age >= 28 ? 5 : 3);
+  }
   if (player.leagueMode === "MLB" && typeof getMlbTeamProfile === "function") {
     const mlbTmProfP = getMlbTeamProfile(player.teamKey, player);
     const srvYP = typeof getMlbServiceYears === "function" ? getMlbServiceYears(player) : 0;
@@ -1725,7 +1747,9 @@ function determinePitcherAppearance() {
     if (role === "SP") {
       // 有効回復値(effRecovery)と好成績ブーストにより登板間隔と追加先発を決定
       const isMLB = player.leagueMode === "MLB";
-      const maxStarts = isMLB ? 34 : 28;
+      const isKBO = player.leagueMode === "KBO";
+      const isCPBL = player.leagueMode === "CPBL";
+      const maxStarts = isMLB ? 34 : (isCPBL ? 24 : (isKBO ? 28 : 28));
       if ((player.current1.gs || 0) >= maxStarts) return "REST_1";
       const baseTiers = [
         { maxRec: 28, interval: 11, baseKeep: 0.85, keepSlope: 0.018, minRec: 20 },
@@ -1738,27 +1762,31 @@ function determinePitcherAppearance() {
         ? [
             ...baseTiers,
             { maxRec: 62, interval: 6, baseKeep: 0.91, keepSlope: 0.012, minRec: 54 },
-            { maxRec: Infinity, interval: 5, baseKeep: 0.85, keepSlope: 0.018, minRec: 62 }
+            { maxRec: Infinity, interval: 5, baseKeep: 0.84, keepSlope: 0.014, minRec: 62 }
           ]
         : [
             ...baseTiers,
-            { maxRec: Infinity, interval: 6, baseKeep: 0.92, keepSlope: 0.020, minRec: 54 }
+            { maxRec: Infinity, interval: 6, baseKeep: 0.92, keepSlope: 0.014, minRec: 54 }
           ];
       const tier = tiers.find(t => effRecovery < t.maxRec) || tiers[tiers.length - 1];
       let rotKeepProb = Math.min(1.0, tier.baseKeep + Math.max(0, effRecovery - tier.minRec) * tier.keepSlope);
       let rotInterval = tier.interval;
       let extraStartChance = isMLB
-        ? Math.max(0, (effRecovery - 70) * 0.0010)
-        : Math.max(0, (effRecovery - 58) * 0.0020);
+        ? Math.max(0, (effRecovery - 72) * 0.0008)
+        : Math.max(0, (effRecovery - 75) * 0.0008);
+      if (effRecovery >= 90) {
+        rotKeepProb = Math.min(0.98, rotKeepProb);
+        extraStartChance = Math.min(isMLB ? 0.015 : 0.012, extraStartChance);
+      }
       if (perfUsageBoost >= 0.55) {
         const pillarInterval = isMLB ? (perfUsageBoost >= 0.85 ? 5 : 6) : 6;
         rotInterval = Math.min(rotInterval, pillarInterval);
         if (isMLB && rotInterval === 5 && tier.interval > 5) {
-          rotKeepProb = Math.min(0.92, Math.max(0.86, 0.84 + perfUsageBoost * 0.07));
+          rotKeepProb = Math.min(0.91, Math.max(0.85, 0.83 + perfUsageBoost * 0.06));
         } else {
-          const pillarKeepFloor = isMLB ? 0.94 : 0.96;
-          rotKeepProb = Math.min(1.0, Math.max(rotKeepProb + 0.04, pillarKeepFloor));
-          extraStartChance += isMLB ? 0.002 : 0.004;
+          const pillarKeepFloor = isMLB ? 0.93 : 0.95;
+          rotKeepProb = Math.min(isMLB ? 0.98 : 0.98, Math.max(rotKeepProb + 0.03, pillarKeepFloor));
+          extraStartChance += isMLB ? 0.0015 : 0.001;
         }
       }
       const isRotDay = (gameIdx % rotInterval === 1) && (Math.random() < rotKeepProb);
@@ -1780,6 +1808,7 @@ function determinePitcherAppearance() {
     let farmPitchScore = avgStat + ((player.managerTrust || 40) - 40) * 0.20;
     if ((player.age || 20) <= 22) farmPitchScore += 5;
     else if ((player.age || 20) >= 31) farmPitchScore -= 8;
+    else if ((player.age || 20) >= 27 && avgStat < 54) farmPitchScore -= ((player.age || 20) >= 29 ? 6 : 4);
     if (player.isIkusei && player.ikuseiType !== "REHAB") farmPitchScore -= 4;
 
     if ((c2.ipOuts || 0) >= 18) {
@@ -1995,12 +2024,23 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
   // 目標投球回（アウト数）の決定
   let targetOuts = 3;
   if (effectiveRole === "SP") {
-    let baseInnings = 5.5 + (sta - 50) * 0.048 + (Math.random() * 1.8 - 0.7);
-    if (sta >= 60 && Math.random() < (0.08 + Math.max(0, sta - 60) * 0.005)) {
-      baseInnings += 1.6 + Math.random() * 1.0;
+    const staDelta = sta - 50;
+    const leagueBase = isFarm
+      ? 5.5
+      : (isMLB ? 5.35 : (player.leagueMode === "NPB" ? 5.65 : 5.45));
+    // スタミナ差をイニング数へ明確に反映（低スタミナは短め、高スタミナは6回超〜完投圏へ伸びる）
+    const staInningBonus = staDelta * 0.058 + (sta >= 70 ? (sta - 70) * 0.015 : 0);
+    const jitter = (Math.random() * 1.4 - 0.7) * Math.max(0.75, 1.05 - Math.max(0, staDelta) * 0.005);
+    let baseInnings = leagueBase + staInningBonus + jitter;
+    if (sta >= 65 && Math.random() < (0.05 + Math.max(0, sta - 65) * 0.006)) {
+      baseInnings += 1.0 + Math.random() * 0.9;
     }
     targetOuts = Math.round(Math.max(3.0, Math.min(9.0, baseInnings)) * 3);
-    if (targetOuts >= 25 && sta >= 62 && Math.random() < 0.55) targetOuts = 27;
+    const cgBaseProb = isMLB ? 0.14 : 0.28;
+    const cgStaBonus = sta >= 70 ? Math.min(0.42, (sta - 70) * 0.018) : 0;
+    if (targetOuts >= 25 && sta >= 65 && Math.random() < (cgBaseProb + cgStaBonus)) {
+      targetOuts = 27;
+    }
   } else if (bullpenTier === "MOPUP") {
     targetOuts = Math.random() < 0.35 ? (Math.random() < 0.5 ? 5 : 6) : 3;
   } else if (bullpenTier === "CLOSER") {
@@ -4790,13 +4830,14 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
     return `<div style="background:#fffaf0; color:#9c4221; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #dd6b20;"><b>⚠️ 【${labelMode} ${deadlineLabel}】</b> 外国人枠としては物足りない成績（${perfStr}）が続き、複数年契約中ながら首脳陣から巻き返しを厳命されました。</div>`;
   }
 
-  // 単年契約：ウェイバー公示 / 登録抹消リスク（通常約65%、KBO代替外国人獲得時は85%で発動）
-  const waiveTriggerProb = hasKboSubRisk ? 0.85 : 0.65;
+  // 単年契約：ウェイバー公示 / 登録抹消リスク（通常約78%、KBO代替外国人獲得時は90%で発動）
+  const waiveTriggerProb = hasKboSubRisk ? 0.90 : 0.78;
   if (Math.random() >= waiveTriggerProb) return "";
 
   const poolObj = isKBO ? kboTeamsData : cpblTeamsData;
   const otherKeys = Object.keys(poolObj).filter(k => k !== player.teamKey);
-  const claimOffered = isKBO && otherKeys.length > 0 && Math.random() < 0.35;
+  const kboClaimRate = (player.age || 25) >= 29 ? 0.12 : 0.20;
+  const claimOffered = isKBO && otherKeys.length > 0 && Math.random() < kboClaimRate;
   const claimKey = claimOffered ? otherKeys[Math.floor(Math.random() * otherKeys.length)] : null;
   const claimTeamName = claimKey ? poolObj[claimKey].name : "";
 
@@ -5562,8 +5603,8 @@ async function handleMlbMinorReleaseCheck(curLevel, lvlStats, lvlOps, lvlEra, av
 
   const age = player.age || 25;
   const mlbYrs = player.mlbYearsCount || 1;
-  // 165人保有上限に伴う「階級 × 年齢の壁（Age-to-Level）」判定（R:20〜21 / 1A:22〜23 / 2A:24〜25 / 3A:26〜27）
-  const ageWall = curLevel === "R" ? 21 : (curLevel === "1A" ? 23 : (curLevel === "2A" ? 25 : 27));
+  // 165人保有上限に伴う「階級 × 年齢の壁（Age-to-Level）」判定（R:20 / 1A:22 / 2A:24 / 3A:26）
+  const ageWall = curLevel === "R" ? 20 : (curLevel === "1A" ? 22 : (curLevel === "2A" ? 24 : 26));
   const isOverAgeWall = age >= ageWall;
   const isSeverelyOverAge = age >= ageWall + 1;
 
@@ -5599,12 +5640,16 @@ async function handleMlbMinorReleaseCheck(curLevel, lvlStats, lvlOps, lvlEra, av
   if ((player.seasonInjuryGames || 0) >= 45 || (player.injuryGamesLeft || 0) >= 25) cutProb += 0.12;
   // 3Aベテラン・デプス要員が若手昇格で押し出される
   if (curLevel === "3A" && (player.career1?.g || 0) >= 1 && age >= 30 && !hasGoodLvlPerf) cutProb += 0.12;
+  // 26〜29歳で2A/3Aに滞留し能力・成績が伸び切らない層のふるい落としを強化
+  if ((curLevel === "2A" || curLevel === "3A") && age >= 26 && age <= 29 && avgAbilityM < 56 && !hasGoodLvlPerf) {
+    cutProb += (age >= 28 ? 0.22 : 0.14);
+  }
 
   // ルーキー〜1Aの若手（階級年齢未満）は通常育成保護
   if (!isOverAgeWall && !isPoorLvl && mlbYrs <= 3) cutProb *= 0.25;
   if (isOffPeakCheck) cutProb *= 0.35;
 
-  if (cutProb <= 0.08 || Math.random() >= Math.min(0.65, cutProb)) return "";
+  if (cutProb <= 0.08 || Math.random() >= Math.min(0.78, cutProb)) return "";
 
   const curTeamName = getTeamInfo(player.teamKey).name;
   await showAlertModal(
@@ -5660,7 +5705,7 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
   if (curLevel !== "2A" && curLevel !== "3A") return "";
   if (!player.mlbHasReached40Man && curLevel !== "3A") return "";
 
-  const isYoungProspect = (player.age || 25) <= 26 || (player.proYear || 1) <= 5;
+  const isYoungProspect = (player.age || 25) <= 25 || ((player.age || 25) <= 26 && (player.proYear || 1) <= 4);
   if (!isYoungProspect) return "";
 
   const c2 = player.current2 || {};

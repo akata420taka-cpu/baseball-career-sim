@@ -3145,11 +3145,20 @@ async function maybeTriggerUnderdogAwakening(phaseType = "MID_SEASON", options =
 
   const hp = p.hiddenPotential || "NONE";
   let prob = 0;
+  const isIkuseiOrigin = Boolean(p.wasDraftedIkusei);
   if (phaseType === "SPRING_CAMP" || phaseType === "AUTUMN_CAMP") {
-    prob = hp === "SUPER_GEM" ? 0.35 : (hp === "GEM" ? 0.16 : 0.035);
+    if (isIkuseiOrigin) {
+      prob = hp === "SUPER_GEM" ? 0.0225 : (hp === "GEM" ? 0.009 : 0.0005);
+    } else {
+      prob = hp === "SUPER_GEM" ? 0.045 : (hp === "GEM" ? 0.018 : 0.005);
+    }
   } else {
     // MID_SEASON (5〜8月の月次判定)
-    prob = hp === "SUPER_GEM" ? 0.18 : (hp === "GEM" ? 0.08 : 0.015);
+    if (isIkuseiOrigin) {
+      prob = hp === "SUPER_GEM" ? 0.009 : (hp === "GEM" ? 0.0035 : 0.0002);
+    } else {
+      prob = hp === "SUPER_GEM" ? 0.018 : (hp === "GEM" ? 0.007 : 0.002);
+    }
   }
   if (Math.random() >= prob) return { triggered: false, logHtml: "" };
 

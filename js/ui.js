@@ -1476,6 +1476,9 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
 }
 
 function triggerEvent(evData) {
+  if (typeof activeDraftBroadcastCleanup === "function") {
+    activeDraftBroadcastCleanup();
+  }
   evData = typeof formatEventForRole === "function" ? formatEventForRole(evData) : evData;
   evData = evData && typeof evData === "object" ? evData : { title: "イベント", text: "", choices: [] };
   return new Promise((resolve) => {
@@ -2201,7 +2204,7 @@ function onThrowsOrBatsChange() {
         noticeEl.innerText = "⚠️ 左投げを選択したため、守備位置を一塁手（1B）へ自動変更しました（捕手・二塁・三塁・遊撃は選択不可）。";
       }
       if (typeof onPositionSelectChange === "function") onPositionSelectChange();
-    } else if (noticeEl && !isLeftThrow) {
+    } else if (noticeEl) {
       noticeEl.style.display = "none";
       noticeEl.innerText = "";
     }
@@ -2244,6 +2247,11 @@ function renderCreatePosCards() {
 function selectCreatePos(posCode) {
   const throwsEl = document.getElementById("inputThrows");
   if (throwsEl && throwsEl.value === "L" && ["C", "2B", "3B", "SS"].includes(posCode)) return;
+  const noticeEl = document.getElementById("leftThrowPosNotice");
+  if (noticeEl) {
+    noticeEl.style.display = "none";
+    noticeEl.innerText = "";
+  }
   const posSelect = document.getElementById("inputPosition");
   if (!posSelect) return;
   posSelect.value = posCode;
@@ -5728,9 +5736,12 @@ function updateUI() {
       setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
       
       let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
-      const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+      const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}), ...(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : {}) };
       if (!h.isSeasonTotalRow) {
-        for (let k in allTeams) { if(allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
+        for (let k in allTeams) {
+          const tm = allTeams[k];
+          if (tm && (tm.name === h.teamName || tm.fullName === h.teamName || (Array.isArray(tm.legacyNames) && tm.legacyNames.includes(h.teamName)))) { tBg = tm.bg; break; }
+        }
       }
       const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
       const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
@@ -5817,9 +5828,12 @@ function updateUI() {
       setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
 
       let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
-      const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+      const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}), ...(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : {}) };
       if (!h.isSeasonTotalRow) {
-        for (let k in allTeams) { if(allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
+        for (let k in allTeams) {
+          const tm = allTeams[k];
+          if (tm && (tm.name === h.teamName || tm.fullName === h.teamName || (Array.isArray(tm.legacyNames) && tm.legacyNames.includes(h.teamName)))) { tBg = tm.bg; break; }
+        }
       }
       const isRowMLB = (!h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB"))
         || (h.isSeasonTotalRow && (h.leagueMode === "MLB" || Boolean(levelTag)));
@@ -6181,7 +6195,7 @@ function updatePitcherTables(tInfo) {
   const tbody1 = document.getElementById("pHistoryTableBody1");
   if (tbody1) {
     tbody1.innerHTML = "";
-    const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+    const allTeams = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}), ...(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : {}) };
     const inProgressStintsP = hasMidStintsP
       ? player.currentSeasonStints.map((st, idx) => ({ ...st, isContinuationStint: idx > 0, _isInProgressStint: true }))
       : [];
@@ -6241,7 +6255,10 @@ function updatePitcherTables(tInfo) {
       const r = calcPitcherRates(s1);
       let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
       if (!h.isSeasonTotalRow) {
-        for (let k in allTeams) { if (allTeams[k].name === h.teamName) { tBg = allTeams[k].bg; break; } }
+        for (let k in allTeams) {
+          const tm = allTeams[k];
+          if (tm && (tm.name === h.teamName || tm.fullName === h.teamName || (Array.isArray(tm.legacyNames) && tm.legacyNames.includes(h.teamName)))) { tBg = tm.bg; break; }
+        }
       }
       const isRowMLB = !h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB");
       const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
@@ -6305,14 +6322,17 @@ function updatePitcherTables(tInfo) {
 
   const tbody2 = document.getElementById("pHistoryTableBody2");
   if (tbody2) {
-    const allTeamsP2 = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}) };
+    const allTeamsP2 = { ...teamsData, ...mlbTeamsData, ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}), ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}), ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}), ...(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : {}) };
     tbody2.innerHTML = "";
     mViewP.rows.forEach(({ h, st: s2, levelTag }) => {
       if (!h || !s2) return;
       const r = calcPitcherRates(s2);
       let tBg = h.isSeasonTotalRow ? "#334155" : (h.teamName === "MLB" ? "#1a365d" : "#4a5568");
       if (!h.isSeasonTotalRow) {
-        for (let k in allTeamsP2) { if (allTeamsP2[k].name === h.teamName) { tBg = allTeamsP2[k].bg; break; } }
+        for (let k in allTeamsP2) {
+          const tm = allTeamsP2[k];
+          if (tm && (tm.name === h.teamName || tm.fullName === h.teamName || (Array.isArray(tm.legacyNames) && tm.legacyNames.includes(h.teamName)))) { tBg = tm.bg; break; }
+        }
       }
       const isRowMLB = (!h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB"))
         || (h.isSeasonTotalRow && (h.leagueMode === "MLB" || Boolean(levelTag)));

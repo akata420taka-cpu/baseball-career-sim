@@ -799,19 +799,19 @@ function evaluateUnifiedMarketOffers(p = player, opts = {}) {
       reason: blockAsianHighInDslR ? "DSL・ルーキーリーグ在籍中のためKBO支配下オファー不可" : "KBO一般外国人枠基準（OVR60+）未達のため"
     },
     kboAsiaQuota: {
-      eligible: !blockAsianHighInDslR && (vetPedU.hasEliteTopLeaguePedigree || (ovr >= 52 && (has1stExp || (opts.indieTitleCount || 0) >= 1 || ovr >= 58))),
+      eligible: !blockAsianHighInDslR && (vetPedU.hasEliteTopLeaguePedigree || ovr >= 56 || (ovr >= 52 && (has1stExp || (opts.indieTitleCount || 0) >= 1))),
       maxSalary: 3000,
       reason: blockAsianHighInDslR
         ? "DSL・ルーキーリーグ在籍中のためKBOオファー不可"
-        : (ovr < 52 ? "KBOアジア枠基準（OVR52+）未達のため" : "1軍実績・独立Lタイトル実績不足のため")
+        : (ovr < 52 ? "KBOアジア枠基準（OVR52+）未達のため" : "OVR56以上または1軍実績・独立Lタイトル実績不足のため")
     },
     cpblForeign: {
-      eligible: !blockAsianHighInDslR && (vetPedU.hasStrongMlbPedigree || vetPedU.hasStrongNpbPedigree || (ovr >= 50 && (has1stExp || Boolean(opts.is2A3A) || Boolean(opts.isGoodIndie) || ovr >= 54))),
+      eligible: !blockAsianHighInDslR && (vetPedU.hasStrongMlbPedigree || vetPedU.hasStrongNpbPedigree || ovr >= 56 || (ovr >= 50 && (has1stExp || Boolean(opts.is2A3A) || Boolean(opts.isGoodIndie)))),
       minSalary: 1500,
       maxSalary: 5000,
       reason: blockAsianHighInDslR
         ? "DSL・ルーキーリーグ在籍中のためCPBL支配下オファー不可"
-        : (ovr < 50 ? "CPBL外国人枠基準（OVR50+）未達のため" : "近年の実戦実績不足のため")
+        : (ovr < 50 ? "CPBL外国人枠基準（OVR50+）未達のため" : "OVR56以上または1軍・実戦実績不足のため")
     }
   };
 }
@@ -1051,9 +1051,9 @@ function calcOfferContractYears({ age, avgAbility, perfLevel = 1, minYears = 1, 
   if (age <= 27) agePt = 2.0;
   else if (age <= 30) agePt = 1.4;
   else if (age <= 32) agePt = 0.8;
-  else if (age <= 34) agePt = 0.2;
-  else if (age <= 37) agePt = -0.3;
-  else agePt = -0.9;
+  else if (age <= 34) agePt = 0.3;
+  else if (age <= 37) agePt = perfLevel >= 2 ? -0.1 : -0.4;
+  else agePt = perfLevel >= 3 ? -0.5 : -1.0;
 
   let abilityPt = 0;
   if (avgAbility >= 76) abilityPt = 2.8;
@@ -1066,10 +1066,19 @@ function calcOfferContractYears({ age, avgAbility, perfLevel = 1, minYears = 1, 
   const rand = Math.random() * 1.8 - 0.6;
   const raw = Math.round(1.6 + agePt + abilityPt + perfPt + rand);
   let cap = maxYears;
-  if (age >= 38) cap = Math.min(cap, 1);
-  else if (age >= 35) cap = Math.min(cap, 2);
-  else if (age >= 33) cap = Math.min(cap, 5);
-  else if (age >= 31) cap = Math.min(cap, 7);
+  if (age >= 39) {
+    cap = Math.min(cap, 1);
+  } else if (age === 38) {
+    cap = Math.min(cap, (perfLevel >= 3 && avgAbility >= 66) ? 3 : 1);
+  } else if (age >= 36) {
+    cap = Math.min(cap, (perfLevel >= 3 && avgAbility >= 66) ? 3 : 2);
+  } else if (age === 35) {
+    cap = Math.min(cap, (perfLevel >= 3 && avgAbility >= 68) ? 4 : (perfLevel >= 2 ? 3 : 2));
+  } else if (age >= 33) {
+    cap = Math.min(cap, 5);
+  } else if (age >= 31) {
+    cap = Math.min(cap, 7);
+  }
   return Math.max(minYears, Math.min(cap, raw));
 }
 
@@ -1842,16 +1851,53 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
     }
   }
   const vetPedR = getTopLeagueVeteranPedigree(playerObj);
-  // 球界格（SS/S/A）が高い選手、または上位リーグ実績抜群ベテランは単年のスランプや怪我で年俸が急落しにくい「格のクッション」を持たせる
-  // ただし複数年契約満了時に成績が年俸に見合っていない場合はクッションを外す（レジェンド特例時は緩和）
-  if (marketValue < prevSalary && (!(justExpiredMultiYear && marketValue < prevSalary * 0.72) || (vetPedR.isTopLeagueLegendTier && (playerObj.age || 25) <= 38))) {
-    const rankTier = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(playerObj).tier : "C";
+  const vetRankTierR = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(playerObj).tier : "C";
+  const curAgeR = playerObj.age || 22;
+  const c1VetR = seasonStats1 || {};
+  const car1VetR = playerObj.career1 || {};
+  const hasVetCareerTrackR = prevSalary >= 5000
+    || ["SS", "S", "A", "B"].includes(vetRankTierR)
+    || (playerObj.isPitcher
+      ? ((car1VetR.g || 0) >= 150 || (car1VetR.ipOuts || 0) >= 1200)
+      : ((car1VetR.g || 0) >= 500 || (car1VetR.h || 0) >= 450));
+  const isEstablishedVetR = !isAnyForeignRenewal && curAgeR >= 33 && hasVetCareerTrackR;
+  let isVetMainstayActiveR = false;
+  let isVetPartialActiveR = false;
+  if (isEstablishedVetR) {
+    if (playerObj.isPitcher) {
+      const ipVetR = (c1VetR.ipOuts || 0) / 3;
+      const gVetR = c1VetR.g || 0;
+      const eraVetR = parseFloat(calcPitcherRates(c1VetR).era);
+      const isSpVetR = (playerObj.pitcherRole || "SP") === "SP";
+      isVetMainstayActiveR = isSpVetR
+        ? ((ipVetR >= 95 || gVetR >= 16) && (isNaN(eraVetR) || eraVetR <= 4.10))
+        : (gVetR >= 35 && (isNaN(eraVetR) || eraVetR <= 3.85));
+      isVetPartialActiveR = !isVetMainstayActiveR && (isSpVetR ? (ipVetR >= 50 || gVetR >= 10) : (gVetR >= 20 || ipVetR >= 22));
+    } else {
+      const gVetR = c1VetR.g || 0;
+      const paVetR = (c1VetR.ab || 0) + (c1VetR.bb || 0) + (c1VetR.hbp || 0) + (c1VetR.sf || 0);
+      const opsVetR = parseFloat(calcRates(c1VetR).ops) || 0;
+      const hasDefVetValR = playerObj.posKey === "C" || (playerObj.stats?.defense || 0) >= 68 || (c1VetR.uzr || 0) >= 2.0;
+      isVetMainstayActiveR = (gVetR >= 80 || paVetR >= 280) && (opsVetR >= 0.650 || hasDefVetValR);
+      isVetPartialActiveR = !isVetMainstayActiveR && (gVetR >= 45 || paVetR >= 130);
+    }
+  }
+  const vetHighHoldActiveR = isEstablishedVetR && isVetMainstayActiveR && !(justExpiredMultiYear && marketValue < prevSalary * 0.55);
+
+  // 球界格（SS/S/A）が高い選手、または1軍稼働中の実績ベテランは単年の成績低下で急落しにくい「高止まりクッション」を持たせる
+  // ただし複数年契約満了時に1軍稼働を失っている場合はクッションを外して現実の「崖」を発生させる
+  if (marketValue < prevSalary && (!(justExpiredMultiYear && !isVetMainstayActiveR && marketValue < prevSalary * 0.72) || (vetPedR.isTopLeagueLegendTier && curAgeR <= 38))) {
     let cushion = 1.0;
-    if (rankTier === "SS") cushion = 0.62;
-    else if (rankTier === "S") cushion = 0.75;
-    else if (rankTier === "A") cushion = 0.88;
-    if (vetPedR.hasEliteTopLeaguePedigree && (playerObj.age || 25) <= 38) {
-      cushion = Math.min(cushion, vetPedR.isTopLeagueLegendTier ? 0.62 : 0.75);
+    if (vetRankTierR === "SS") cushion = 0.56;
+    else if (vetRankTierR === "S") cushion = 0.68;
+    else if (vetRankTierR === "A") cushion = 0.82;
+    if (vetHighHoldActiveR) {
+      cushion = Math.min(cushion, (vetRankTierR === "SS" || vetRankTierR === "S") ? 0.30 : 0.42);
+    } else if (isEstablishedVetR && isVetPartialActiveR && !justExpiredMultiYear) {
+      cushion = Math.min(cushion, 0.68);
+    }
+    if (vetPedR.hasEliteTopLeaguePedigree && curAgeR <= 38) {
+      cushion = Math.min(cushion, vetPedR.isTopLeagueLegendTier ? 0.55 : 0.70);
     }
     marketWeight *= cushion;
   }
@@ -1976,6 +2022,17 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
   if (isSolidGoodSeason && rawProposed < prevSalary) {
     rawProposed = prevSalary;
   }
+  // 実績ベテラン（33歳以上・ローカル枠）が1軍主力として好成績を残した場合は、年齢に関わらず現実的な昇給（+5〜12%）を反映
+  if (isEstablishedVetR && (isSolidGoodSeason || isOutstandingSeason || (isVetMainstayActiveR && w0 >= 2.0))) {
+    const vetRaiseRate = (isOutstandingSeason || w0 >= 3.8) ? 1.12 : ((titlesCount >= 1 || w0 >= 2.5) ? 1.08 : 1.05);
+    const vetRaisedTarget = Math.min(
+      leagueMaxCap,
+      Math.max(prevSalary + (prevSalary >= 10000 ? 1000 : 500), Math.round((prevSalary * vetRaiseRate) / 100) * 100)
+    );
+    if (rawProposed < vetRaisedTarget) {
+      rawProposed = vetRaisedTarget;
+    }
+  }
   // WAR救済: NPBローカル（投手WAR>=3.5 / 野手WAR>=3.0）、NPB外国人（WAR>=2.0）は減俸させず適正増額・維持
   const isNpbWarSaved = !isKBO && !isCPBL && !isAnyForeignRenewal && ((playerObj.isPitcher && w0 >= 3.5) || (!playerObj.isPitcher && w0 >= 3.0));
   const isForeignWarSaved = isNpbForeign && w0 >= 2.0;
@@ -2035,10 +2092,11 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       rawProposed = Math.max(rawProposed, earlyFloor);
     }
 
-    if (!isAnyForeignRenewal && age >= 35 && marketValue < prevSalary * 0.80 && !isSolidGoodSeason && !isOutstandingSeason) {
-      // 35歳以上のベテランローカル選手で前年から成績が大きく落ちた場合は年齢減衰を強く反映
-      // ただし上位リーグ実績抜群のベテラン（38歳以下）は大幅減衰を緩和する
-      if (vetPedR.hasEliteTopLeaguePedigree && age <= 38) {
+    if (!isAnyForeignRenewal && age >= 35 && marketValue < prevSalary * 0.80 && !isSolidGoodSeason && !isOutstandingSeason && !vetHighHoldActiveR) {
+      // 1軍主力稼働を失った35歳以上のベテランローカル選手のみ年齢減衰を適用
+      if (isEstablishedVetR && isVetPartialActiveR && !justExpiredMultiYear) {
+        rawProposed = Math.round(rawProposed * 0.96);
+      } else if (vetPedR.hasEliteTopLeaguePedigree && age <= 38) {
         const eliteDecay = vetPedR.isTopLeagueLegendTier && age <= 37 ? 1.00 : 0.96;
         rawProposed = Math.round(rawProposed * eliteDecay);
       } else {
@@ -2047,11 +2105,22 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       }
     }
 
+    // 実績ベテランの高止まり下限：1軍主力稼働中は最大12〜15%減、1軍一戦力稼働中は最大22%減に留める
+    if (vetHighHoldActiveR) {
+      const highHoldRatio = (vetRankTierR === "SS" || vetRankTierR === "S") ? 0.88 : 0.85;
+      rawProposed = Math.max(rawProposed, Math.round(prevSalary * highHoldRatio));
+    } else if (isEstablishedVetR && isVetPartialActiveR && !justExpiredMultiYear) {
+      rawProposed = Math.max(rawProposed, Math.round(prevSalary * 0.78));
+    }
+
     let canTriggerOverLimitCut = false;
     if (isKboLeague || isCpblLeague || isAnyForeignRenewal) {
       // KBO（最大45%減まで直接査定）・CPBL（同意なし30%超減俸禁止）・外国人枠はNPB減額制限超過拒否イベントを出さない
       canTriggerOverLimitCut = false;
     } else if (proYr <= 2 && !justExpiredMultiYear) {
+      canTriggerOverLimitCut = false;
+    } else if (vetHighHoldActiveR || (isEstablishedVetR && isVetPartialActiveR && !justExpiredMultiYear && prevSalary < 20000)) {
+      // 1軍で稼働している実績ベテランには減額制限超えの大減俸を提示しない
       canTriggerOverLimitCut = false;
     } else if (vetPedR.hasEliteTopLeaguePedigree && age <= 38 && ((seasonStats1?.g || 0) >= 15 || (seasonStats1?.ipOuts || 0) >= 30 || vetPedR.ovr >= 50)) {
       // 上位リーグ実績抜群のベテラン（38歳以下）は極端な未出場・能力崩壊でない限り減額制限超え提示を出さない
@@ -2063,7 +2132,7 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       // 20代のうちは減額制限超え提示を少し減らす
       canTriggerOverLimitCut = (rawProposed < legalFloor * 0.76 && prevSalary >= 4000 && Math.random() < 0.65);
     } else {
-      // 30代以降
+      // 30代以降（1軍稼働を失った年・複数年満了後の大幅成績低下時）
       canTriggerOverLimitCut = (rawProposed < legalFloor * 0.85 && prevSalary >= 3000);
     }
 
@@ -2146,16 +2215,30 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       : (isYoungEra
         ? (finalSalary >= 24000 && titlesCount >= 1 && Math.random() < 0.20) // 若手時代は超主力タイトル獲得時のみまれに提示
         : (finalSalary >= 12000)));
-  if (allowMultiYear && finalSalary >= prevSalary && age <= 37 && !(isAnyForeignRenewal && age >= 35)) {
+  const isLegend38MultiOk = !isAnyForeignRenewal && age === 38
+    && (vetRankTierR === "SS" || vetRankTierR === "S")
+    && (isSolidGoodSeason || isOutstandingSeason || isVetMainstayActiveR)
+    && finalSalary >= 20000;
+  if (allowMultiYear && finalSalary >= prevSalary && (age <= 37 || isLegend38MultiOk) && !(isAnyForeignRenewal && age >= 35)) {
     let offerYears = age <= 30 ? 3 : 2;
-    if (finalSalary >= 20000 && age <= 32 && (titlesCount >= 1 || hasMajorAward)) {
+    if (finalSalary >= 20000 && age <= 33 && (titlesCount >= 1 || hasMajorAward)) {
       offerYears = (age <= 30 && finalSalary >= 30000) ? 5 : 4;
+    } else if (!isAnyForeignRenewal && age >= 31 && age <= 35 && finalSalary >= 15000
+      && (isSolidGoodSeason || isOutstandingSeason || titlesCount >= 1 || ["SS", "S", "A"].includes(vetRankTierR))) {
+      // 31〜35歳の主力ベテランは3年契約を提示（大島・秋山・丸・糸井型）
+      offerYears = 3;
+    } else if (!isAnyForeignRenewal && age >= 36 && age <= 38
+      && (vetRankTierR === "SS" || vetRankTierR === "S")
+      && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000))) {
+      // 36〜38歳の球団レジェンド主力は特例で3年契約（青木宣親型）
+      offerYears = 3;
     }
-    if (!isAnyForeignRenewal && age >= 35) {
-      // 35歳以上のローカル選手は新規複数年契約を原則最大2年まで（38歳以上は単年のみ）
-      offerYears = Math.min(2, offerYears);
+    if (!isAnyForeignRenewal && age >= 36 && offerYears > 2) {
+      const isLegend3YrOk = (vetRankTierR === "SS" || vetRankTierR === "S")
+        && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000));
+      if (!isLegend3YrOk) offerYears = 2;
     }
-    const rawMultiSal = Math.round((finalSalary * 1.12) / 100) * 100;
+    const rawMultiSal = Math.round((finalSalary * (age >= 35 ? 1.06 : 1.12)) / 100) * 100;
     const kboMultiPrevCap = (isKBO && !isKboForeign && prevSalary > 0)
       ? Math.round((prevSalary * 4.5) / 100) * 100
       : leagueMaxCap;
@@ -2344,7 +2427,8 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
     if ((player.proYear || 1) >= 2 && player.contractYearsLeft <= 1 && !player.hasDomesticFA && isLowUsageRisk && avgP < 54) {
       return { curSal, newSal: null, diff: 0, pct: null, note: "契約見直し査定中（育成降格・戦力外の可能性あり）" };
     }
-    const renewal = calculateNPBContractRenewal(player, player.current1, titles);
+    const isFinalMultiYearPreview = Boolean(player.isMultiYearContract && player.contractYearsLeft === 1);
+    const renewal = calculateNPBContractRenewal(player, player.current1, titles, { justExpiredMultiYear: isFinalMultiYearPreview });
     const diff = renewal.newSalary - curSal;
     const pct = curSal > 0 ? ((diff / curSal) * 100).toFixed(1) : "0.0";
     const note = renewal.exceedsReductionLimit
@@ -3929,15 +4013,24 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   const avgAbility = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
   const hasRecentTitles = Array.isArray(lastTitles) && lastTitles.length > 0;
 
-  // FA権利保持者・宣言残留への「引き留めプレミアム」（通常契約更改より大きく上乗せ）
-  const rankStayMult = faRankInfo.faRank === "A" ? 1.32 : (faRankInfo.faRank === "B" ? 1.24 : 1.16);
+  // FA権利保持者・宣言残留への「引き留めプレミアム」（年齢・前年比上限・リリーフ天井を現実化）
+  const stayAge = player.age || 28;
+  const stayAgeDecay = stayAge >= 38 ? 0.88 : (stayAge >= 35 ? 0.94 : (stayAge >= 33 ? 0.98 : 1.00));
+  const rankStayMult = (faRankInfo.faRank === "A" ? 1.22 : (faRankInfo.faRank === "B" ? 1.16 : 1.12)) * stayAgeDecay;
   const isRelieverOnly = player.isPitcher && (player.pitcherRole || "SP") !== "SP";
-  const faStayCap = Math.max(finance.maxCap || 60000, isRelieverOnly ? 45000 : 75000);
-  const marketStayTarget = Math.round(((renewal.marketValue || renewal.newSalary) * (rankStayMult + 0.10)) / 100) * 100;
-  const baseStayTarget = Math.round((renewal.newSalary * rankStayMult) / 100) * 100;
+  const faStayCap = isRelieverOnly
+    ? Math.min(finance.maxCap || 60000, hasRecentTitles ? 40000 : 35000)
+    : Math.max(finance.maxCap || 60000, 70000);
+  const curSalStay = Math.max(1000, player.salary || 1000);
+  const stayMarketBase = isRelieverOnly ? (renewal.marketValue || renewal.newSalary) * 0.85 : (renewal.marketValue || renewal.newSalary);
+  const marketStayTarget = Math.round((stayMarketBase * Math.max(1.00, rankStayMult + 0.04)) / 100) * 100;
+  const baseStayTarget = Math.round((renewal.newSalary * Math.max(1.02, rankStayMult)) / 100) * 100;
+  const stayJumpCapMult = stayAge >= 38 ? 1.20 : (stayAge >= 35 ? 1.35 : (stayAge >= 33 ? 1.55 : 1.85));
+  const stayJumpCap = Math.round((curSalStay * stayJumpCapMult) / 100) * 100;
+  const blendedStaySal = Math.round(((baseStayTarget * 0.65 + marketStayTarget * 0.35)) / 100) * 100;
   const singleSal = Math.min(
     faStayCap,
-    Math.max(renewal.newSalary, Math.round(((baseStayTarget * 0.50 + marketStayTarget * 0.50)) / 100) * 100)
+    Math.max(renewal.newSalary, Math.min(stayJumpCap, blendedStaySal))
   );
   const singleOffer = {
     years: 1,
@@ -3947,7 +4040,8 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
 
   let multiOffer = null;
   const age = player.age || 28;
-  if (age <= 37 && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
+  const allowStayMultiAge = age <= 37 || (age === 38 && (hasRecentTitles || avgAbility >= 64) && singleSal >= 20000);
+  if (allowStayMultiAge && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
     const perfLevel = hasRecentTitles ? 3 : (avgAbility >= 62 ? 2 : 1);
     const maxCapYrs = faRankInfo.faRank === "A" ? 5 : (faRankInfo.faRank === "B" ? 4 : 3);
     const mYrs = renewal.multiYearOffer

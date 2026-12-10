@@ -187,8 +187,8 @@ function checkSenryokugai() {
     else if (foreignDeclineCutBonus > 0 && Math.random() * 100 < foreignDeclineCutBonus) return true;
     return kboCutProb > 0 && (Math.random() * 100 < kboCutProb);
   }
-  if (player.leagueMode === "CPBL" && (typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, "CPBL"))) {
-    // 🇹🇼 CPBL外国人枠（洋將）：831大限＋オフ査定（投高基準）
+  if (player.leagueMode === "CPBL" && !player.isIkusei && (typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, "CPBL"))) {
+    // 🇹🇼 CPBL外国人枠（支配下洋將）：831大限＋オフ査定（投高基準）
     const c1C = player.current1 || {};
     let cpblCutProb = 0;
     if (player.isPitcher) {
@@ -257,7 +257,7 @@ function checkSenryokugai() {
     hasGoodFarmProspect = pa2B >= 30 && ops2B >= 0.700;
   }
   const isNpbFirstTeamProtected = player.leagueMode === "NPB" && !player.isIkusei
-    && hasFirstTeamWorkload && (curAgeCut <= 35 || maintainsFirstTeamPerf);
+    && hasFirstTeamWorkload && (curAgeCut <= 31 || maintainsFirstTeamPerf);
   const isNpbYoungFullProtected = player.leagueMode === "NPB" && !player.isIkusei
     && curAgeCut <= 23 && ((c1Prot.g || 0) >= 20);
   const isNpbYoungSuppressProtected = player.leagueMode === "NPB" && !player.isIkusei
@@ -377,18 +377,30 @@ function checkSenryokugai() {
     }
   }
 
-  // NPB平均戦力外年齢（27歳前後）の見極め・世代交代圧（ただし現役ドラフト候補層＝能力50以上または2軍好成績の26〜29歳は即戦力外を抑えて現ドラに回しやすくする）
+  // NPB平均戦力外年齢（27歳前後）の見極め・世代交代圧（26〜29歳・1軍実績薄・OVR53以下は見切り強化、OVR54以上は現ドラ候補として猶予）
   if (player.age >= 26 && player.age <= 29) {
     const isLow1st = player.isPitcher
       ? ((player.pitcherRole === "SP" && (player.current1.ipOuts || 0) < 60) || (player.pitcherRole !== "SP" && (player.current1.g || 0) < 15))
       : ((player.current1.g || 0) < 25);
     if (isLow1st) {
-      const hasActiveDraftAppeal = player.leagueMode === "NPB" && proYr >= 3 && (player.salary || 0) < 5000 && avgStat >= 50;
+      const hasActiveDraftAppeal = player.leagueMode === "NPB" && proYr >= 3 && (player.salary || 0) < 5000 && avgStat >= 54;
       if (hasActiveDraftAppeal) {
         fireProb -= 12;
       } else {
         fireProb += (player.age >= 27 ? 14 : 8);
       }
+    }
+    const ovrCutMid = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : avgStat;
+    const isThinCareerAndSeasonMid = player.isPitcher
+      ? ((player.career1?.ipOuts || 0) < 120 && (player.current1?.ipOuts || 0) < 45 && (player.current1?.g || 0) < 15)
+      : ((player.career1?.g || 0) < 80 && (player.current1?.g || 0) < 25);
+    const recentHistMid = Array.isArray(player.history) ? player.history.slice(-2) : [];
+    const hasRecentStrong1stMid = recentHistMid.some(h => h && h.stats1 && (player.isPitcher
+      ? ((h.stats1.ipOuts || 0) >= 120 || (h.stats1.g || 0) >= 25)
+      : ((h.stats1.g || 0) >= 50)));
+    const rankTierMid = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(player).tier : "C";
+    if (!player.isIkusei && ovrCutMid <= 53 && isThinCareerAndSeasonMid && !hasRecentStrong1stMid && (player.totalTitles || 0) === 0 && rankTierMid !== "SS" && rankTierMid !== "S") {
+      fireProb += (player.age >= 28 ? 24 : 16);
     }
   }
 
@@ -423,8 +435,8 @@ function checkSenryokugai() {
     }
   }
 
-  // 助っ人外国人（該当リーグのローカル枠・日本人枠未取得）は1年目から即戦力査定（不振で早期退団リスク）
-  const isForeignCutTarget = player.leagueMode !== "MLB" && (typeof isForeignPlayerInLeague === "function"
+  // 助っ人外国人（支配下・ローカル枠未取得）のフォールバック査定（育成外国人は除外）
+  const isForeignCutTarget = player.leagueMode !== "MLB" && !player.isIkusei && (typeof isForeignPlayerInLeague === "function"
     ? isForeignPlayerInLeague(player, player.leagueMode)
     : (player.nationality === "USA" && !player.hasNpbDomesticForeignExempt));
   if (isForeignCutTarget) {
@@ -908,6 +920,10 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     if (player.totalTitles > 0) interest += 0.5;
     if (player.age >= 38) interest -= 0.6;
     else if (player.age >= 35) interest -= 0.2;
+    const hasThin1stFa = (player.career1?.g || 0) < 80 && (player.career1?.ipOuts || 0) < 120 && (player.totalTitles || 0) === 0;
+    if ((player.age || 25) >= 26 && (player.age || 25) <= 29 && avgStat < 54 && hasThin1stFa) {
+      interest -= 0.45;
+    }
     interest += (Math.random() * 2 - 1) * 0.9;
     const isForeignFaCut = typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, "NPB");
     if (isForeignFaCut) interest -= 0.7;
@@ -1105,7 +1121,12 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     if (agePre >= 35) preOfferProb -= isVetPre ? 0.02 : 0.06;
     if (agePre >= 38) preOfferProb -= isVetPre ? 0.04 : 0.06;
     if ((player.injuryGamesLeft || 0) >= 35) preOfferProb -= 0.08;
-    preOfferProb = Math.max(0.02, Math.min(0.42, preOfferProb));
+    const hasThin1stPre = (player.career1?.g || 0) < 80 && (player.career1?.ipOuts || 0) < 120 && (player.totalTitles || 0) === 0;
+    const isMidThinLowOvrPre = agePre >= 26 && agePre <= 29 && avgPre < 54 && hasThin1stPre;
+    if (isMidThinLowOvrPre) {
+      preOfferProb *= (agePre >= 28 ? 0.65 : 0.72);
+    }
+    preOfferProb = Math.max(isMidThinLowOvrPre ? 0.01 : 0.02, Math.min(0.42, preOfferProb));
 
     const hasNpb12Pre = Math.random() < preOfferProb;
     if (hasNpb12Pre || preRolledFarmExpOffers.length > 0) {
@@ -1234,7 +1255,10 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     else if (ageCamp <= 27) campTestProb += 0.03;
     if (avgCamp >= 52) campTestProb += 0.04;
     if (has1stExpCamp) campTestProb += 0.03;
-    campTestProb = Math.max(0.18, Math.min(0.30, campTestProb));
+    const hasThin1stCamp = (car1Camp.g || 0) < 80 && (car1Camp.ipOuts || 0) < 120 && (player.totalTitles || 0) === 0;
+    const isMidThinLowOvrCamp = ageCamp >= 26 && ageCamp <= 29 && avgCamp < 54 && hasThin1stCamp;
+    if (isMidThinLowOvrCamp) campTestProb *= 0.70;
+    campTestProb = Math.max(isMidThinLowOvrCamp ? 0.12 : 0.18, Math.min(0.30, campTestProb));
 
     const availCampTeams = Object.keys(teamsData).filter(t => t !== player.teamKey);
     if (campTestEligible && availCampTeams.length > 0 && Math.random() < campTestProb) {
@@ -1264,7 +1288,8 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
 
       if (campChoice === "take_test") {
         let campPassProb = 0.40 + (avgCamp - 48) * 0.025 + (ageCamp <= 26 ? 0.08 : 0) + (has1stExpCamp ? 0.06 : 0) - Math.max(0, ageCamp - 32) * 0.04;
-        campPassProb = Math.max(0.22, Math.min(0.70, campPassProb));
+        if (isMidThinLowOvrCamp) campPassProb *= 0.70;
+        campPassProb = Math.max(isMidThinLowOvrCamp ? 0.15 : 0.22, Math.min(0.70, campPassProb));
         if (Math.random() < campPassProb) {
           const wasIkCamp = Boolean(player.isIkusei);
           const isIkuseiCamp = !isNpbIkuseiForbiddenByMlbPedigree(player) && (wasIkCamp ? (avgCamp < 53) : (avgCamp < 48 || (avgCamp < 52 && Math.random() < 0.50)));
@@ -1377,27 +1402,25 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     const directOffersPre = [];
     const scoutTxtPreA = formatCompactScoutReason(getPlayerScoutReason(player));
 
-    // ① 同リーグ他球団からの直接獲得オファー（補償なし・1〜3球団・厳密に teamKey !== player.teamKey）
+    // ① 同リーグ他球団からの直接獲得オファー（補償なし・1〜2球団・厳密に teamKey !== player.teamKey）
     const canOtherSameOffer = !player.isIkusei
-      ? (avgPreA >= 46 || isYoungProspectA || has1stCareerA || hasRecent1stA)
-      : (avgPreA >= 48 && agePreA <= 27);
+      ? (avgPreA >= 48 || isYoungProspectA || has1stCareerA || hasRecent1stA)
+      : (avgPreA >= 50 && agePreA <= 26);
     if (canOtherSameOffer) {
-      let sameDirectProb = 0.35 + Math.max(0, avgPreA - 46) * 0.035 + (isYoungProspectA ? 0.22 : 0) + (has1stCareerA ? 0.18 : 0) + (hasRecent1stA ? 0.12 : 0);
-      if (agePreA >= 35) sameDirectProb -= (agePreA - 34) * 0.08;
+      let sameDirectProb = 0.24 + Math.max(0, avgPreA - 48) * 0.030 + (isYoungProspectA ? 0.16 : 0) + (has1stCareerA ? 0.14 : 0) + (hasRecent1stA ? 0.08 : 0);
+      if (agePreA >= 34) sameDirectProb -= (agePreA - 33) * 0.10;
       if ((player.injuryGamesLeft || 0) >= 45) sameDirectProb -= 0.25;
-      sameDirectProb = Math.max(0.12, Math.min(0.90, sameDirectProb));
+      sameDirectProb = Math.max(0.08, Math.min(0.76, sameDirectProb));
       if (Math.random() < sameDirectProb) {
         const otherKeysA = Object.keys(poolPreObj).filter(k => String(k) !== String(player.teamKey)).sort(() => Math.random() - 0.5);
         let otherCntA = 1;
-        if ((avgPreA >= 54 || has1stCareerA) && agePreA <= 33) {
-          otherCntA = (avgPreA >= 58 || (has1stCareerA && agePreA <= 30)) && Math.random() < 0.45 ? 3 : 2;
-        } else if (isYoungProspectA && Math.random() < 0.45) {
+        if ((avgPreA >= 55 || has1stCareerA) && agePreA <= 31 && Math.random() < 0.35) {
           otherCntA = 2;
         }
         otherKeysA.slice(0, Math.min(otherCntA, otherKeysA.length)).forEach(tk => {
           const tObj = poolPreObj[tk];
           const tDisp = typeof formatOfferTeamName === "function" ? formatOfferTeamName(tk, lgPre, tObj.name) : tObj.name;
-          const isIkPreA = avgPreA < 49 || (player.injuryGamesLeft || 0) >= 40;
+          const isIkPreA = avgPreA < 50 || (player.injuryGamesLeft || 0) >= 40;
           const minFloorA = isKboPre ? (isIkPreA ? 330 : 500) : (isIkPreA ? 280 : 360);
           const maxCeilA = isKboPre ? (isIkPreA ? 450 : 4500) : (isIkPreA ? 380 : 2200);
           const salPreA = isIkPreA
@@ -1420,10 +1443,10 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     }
 
     // ② 元球団からの減俸／育成（二軍枠）再契約オファー
-    if (reason !== "ASIAN_RELEASE" && (isYoungProspectA || hadInjuryA || isVetContribA || (avgPreA >= 45 && agePreA <= 33))) {
-      let resignProbA = 0.45 + (hadInjuryA ? 0.22 : 0) + (agePreA <= 25 ? 0.15 : 0) + (isVetContribA ? 0.15 : 0);
-      if (agePreA >= 36) resignProbA -= (agePreA - 35) * 0.10;
-      resignProbA = Math.max(0.20, Math.min(0.85, resignProbA));
+    if (reason !== "ASIAN_RELEASE" && (isYoungProspectA || hadInjuryA || isVetContribA || (avgPreA >= 47 && agePreA <= 31))) {
+      let resignProbA = 0.32 + (hadInjuryA ? 0.18 : 0) + (agePreA <= 25 ? 0.12 : 0) + (isVetContribA ? 0.12 : 0);
+      if (agePreA >= 35) resignProbA -= (agePreA - 34) * 0.12;
+      resignProbA = Math.max(0.12, Math.min(0.72, resignProbA));
       if (Math.random() < resignProbA) {
         const oldDispPreA = typeof formatOfferTeamName === "function" ? formatOfferTeamName(player.teamKey, lgPre, teamDisp) : teamDisp;
         const isIkResignA = !player.isIkusei && (hadInjuryA || avgPreA < 51 || agePreA <= 25);
@@ -1965,6 +1988,10 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
   if (player.isPitcher) passProb += 2;
   if (player.age >= 34) passProb -= (player.age - 33) * 1.5;
   passProb = Math.max(2, Math.min(15, Math.round(passProb)));
+  const hasThin1stTry = (player.career1?.g || 0) < 80 && (player.career1?.ipOuts || 0) < 120 && (player.totalTitles || 0) === 0;
+  if ((player.age || 25) >= 26 && (player.age || 25) <= 29 && avgStat < 54 && hasThin1stTry) {
+    passProb = Math.max(1, Math.round(passProb * 0.70));
+  }
 
   const eligTry = typeof getPlayerEligibility === "function" ? getPlayerEligibility(player) : null;
   const blockedDirectNpbByDraftRule = isAsianMode && eligTry && eligTry.homeLeague === "NPB" && eligTry.mustEnterHomeDraft;
@@ -2077,8 +2104,10 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
       const offerOnlyChoices = [];
       const indieAndRetireChoices = [];
 
-      // 27歳以上でも低確率（10〜20%）で「1年勝負の他球団育成オファー」が届く
-      if (hcTry === "JP" && curAgeT >= 27 && uEvalT.npbIkusei.eligible && !isNpbIkuseiForbiddenByMlbPedigree(player) && Math.random() < 0.16) {
+      // 27歳以上でも低確率（10〜11%）で「1年勝負の他球団育成オファー」が届く
+      const hasThin1stVet = (player.career1?.g || 0) < 80 && (player.career1?.ipOuts || 0) < 120 && (player.totalTitles || 0) === 0;
+      const vetIkProb = (curAgeT <= 29 && avgStatT < 54 && hasThin1stVet) ? 0.10 : 0.11;
+      if (hcTry === "JP" && curAgeT >= 27 && uEvalT.npbIkusei.eligible && !isNpbIkuseiForbiddenByMlbPedigree(player) && Math.random() < vetIkProb) {
         const ikPool = Object.keys(teamsData).filter(t => t !== player.teamKey);
         const ikTeamKey = ikPool[Math.floor(Math.random() * ikPool.length)];
         const ikTeamName = teamsData[ikTeamKey]?.name || "他球団";
@@ -2088,9 +2117,14 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
         });
       }
 
+      const hasClearNpb1stT = hasCareerExpT || (player.totalTitles || 0) > 0;
+      const meetsAsianLineT = avgStatT >= 56 || hasClearNpb1stT;
+      const unprovenAsianDecayT = (curAgeT >= 26 && curAgeT <= 29 && !hasClearNpb1stT) ? 0.35 : 1.0;
       const isVeteranAsianOk = curAgeT < 37 || (hasCareerExpT && avgStatT >= 58);
       const asianAgeDecayT = curAgeT >= 37 ? 0.25 : (curAgeT >= 34 ? Math.max(0.35, 1.0 - (curAgeT - 33) * 0.22) : 1.0);
-      const kboProb = (0.08 + (avgStatT >= 56 ? 0.05 : 0) + ((player.totalTitles || 0) > 0 ? 0.03 : 0)) * asianAgeDecayT;
+      const kboProb = meetsAsianLineT
+        ? (0.08 + (avgStatT >= 56 ? 0.05 : 0) + ((player.totalTitles || 0) > 0 ? 0.03 : 0)) * asianAgeDecayT * unprovenAsianDecayT
+        : 0;
       const prebuiltAsianOffersT = {};
       if (hcTry !== "KR" && !(hcTry === "KR" && player.militaryStatus === "PENDING") && isVeteranAsianOk && uEvalT.kboAsiaQuota.eligible && Math.random() < kboProb) {
         const kboPrevTry = typeof buildAsianLeagueOfferPreview === "function" ? buildAsianLeagueOfferPreview("KBO") : null;
@@ -2106,7 +2140,9 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
           });
         }
       }
-      const cpblProb = (0.10 + (avgStatT >= 52 ? 0.05 : 0) + (hasCareerExpT ? 0.03 : 0)) * asianAgeDecayT;
+      const cpblProb = meetsAsianLineT
+        ? (0.10 + (avgStatT >= 52 ? 0.05 : 0) + (hasCareerExpT ? 0.03 : 0)) * asianAgeDecayT * unprovenAsianDecayT
+        : 0;
       if (hcTry !== "TW" && !(hcTry === "KR" && player.militaryStatus === "PENDING") && isVeteranAsianOk && uEvalT.cpblForeign.eligible && Math.random() < cpblProb) {
         const cpblPrevTry = typeof buildAsianLeagueOfferPreview === "function" ? buildAsianLeagueOfferPreview("CPBL") : null;
         if (cpblPrevTry) {
@@ -2612,6 +2648,7 @@ async function simulateMexicanLeague(startAge = (player && player.age) || 25) {
     const payMan = isProvenLmb
       ? Math.max(600, Math.min(1500, Math.round((600 + Math.max(0, avgStat - 50) * 55) / 50) * 50))
       : Math.max(200, Math.min(600, Math.round((220 + Math.max(0, avgStat - 44) * 28) / 20) * 20));
+    player.salary = payMan;
     player.funds = getFunds() + payMan;
     player.totalSalary = (player.totalSalary || 0) + payMan;
 
@@ -3762,36 +3799,40 @@ function rollNpbFarmExpOffers(p = player, opts = {}) {
 
   let baseProb = 0;
   if (route === "SENRYOKUGAI") {
-    if (age >= 35 || ovr < 36) {
-      baseProb = 0.05 + Math.min(0.10, Math.max(0, ovr - 36) * 0.004 + (hasAnyCareer ? 0.04 : 0) + (age <= 37 ? 0.02 : 0));
-      baseProb = Math.max(0.05, Math.min(0.15, baseProb));
+    if (age >= 35 || ovr < 38) {
+      baseProb = 0.03 + Math.min(0.06, Math.max(0, ovr - 38) * 0.003 + (hasAnyCareer ? 0.02 : 0));
+      baseProb = Math.max(0.03, Math.min(0.10, baseProb)) * 0.60;
     } else if (age >= 29) {
-      if (has1stExp || ovr >= 40) {
-        baseProb = 0.20 + Math.min(0.15, Math.max(0, ovr - 40) * 0.008 + (hasAnyCareer ? 0.05 : 0) + (age <= 31 ? 0.03 : 0));
-        baseProb = Math.max(0.20, Math.min(0.35, baseProb));
+      if (has1stExp || ovr >= 42) {
+        baseProb = 0.14 + Math.min(0.10, Math.max(0, ovr - 42) * 0.006 + (hasAnyCareer ? 0.03 : 0));
+        baseProb = Math.max(0.14, Math.min(0.25, baseProb)) * 0.60;
       } else {
-        baseProb = Math.max(0.05, Math.min(0.15, 0.08 + Math.max(0, ovr - 35) * 0.015));
+        baseProb = Math.max(0.04, Math.min(0.12, 0.05 + Math.max(0, ovr - 38) * 0.012)) * 0.60;
       }
     } else {
-      baseProb = 0.35 + Math.min(0.20, Math.max(0, ovr - 40) * 0.010 + (age <= 25 ? 0.05 : 0) + (has1stExp ? 0.04 : 0));
-      baseProb = Math.max(0.35, Math.min(0.55, baseProb));
+      baseProb = 0.22 + Math.min(0.14, Math.max(0, ovr - 42) * 0.008 + (age <= 25 ? 0.03 : 0) + (has1stExp ? 0.02 : 0));
+      baseProb = Math.max(0.22, Math.min(0.38, baseProb)) * 0.60;
     }
   } else if (route === "AMATEUR") {
     const scoutPt = typeof opts.scoutPoint === "number"
       ? opts.scoutPoint
       : ((typeof amateur !== "undefined" && amateur && typeof amateur.scoutPoint === "number") ? amateur.scoutPoint : 25);
-    const hasTalent = scoutPt >= 24 || ovr >= 36 || maxStat >= 52 || potAvg >= 58 || Boolean(p.isGenius);
+    const hasTalent = scoutPt >= 26 || ovr >= 38 || maxStat >= 54 || potAvg >= 60 || Boolean(p.isGenius);
     if (!hasTalent) return [];
-    baseProb = 0.25 + Math.min(0.20, Math.max(0, scoutPt - 24) * 0.005 + Math.max(0, ovr - 36) * 0.008 + (p.isGenius ? 0.05 : 0));
-    baseProb = Math.max(0.25, Math.min(0.45, baseProb));
+    baseProb = 0.16 + Math.min(0.14, Math.max(0, scoutPt - 26) * 0.004 + Math.max(0, ovr - 38) * 0.006 + (p.isGenius ? 0.04 : 0));
+    baseProb = Math.max(0.16, Math.min(0.32, baseProb));
   } else if (route === "INDIE_OR_OVERSEAS_RETURN") {
-    if (age > 37 || ovr < 32) return [];
-    baseProb = 0.20 + Math.min(0.20, Math.max(0, ovr - 38) * 0.009 + (age <= 28 ? 0.06 : (age <= 32 ? 0.03 : 0)) + (has1stExp ? 0.04 : 0) - Math.max(0, age - 33) * 0.03);
-    baseProb = Math.max(0.20, Math.min(0.40, baseProb));
+    if (age > 36 || ovr < 35) return [];
+    baseProb = 0.14 + Math.min(0.14, Math.max(0, ovr - 40) * 0.007 + (age <= 28 ? 0.04 : (age <= 31 ? 0.02 : 0)) + (has1stExp ? 0.02 : 0) - Math.max(0, age - 32) * 0.03);
+    baseProb = Math.max(0.12, Math.min(0.28, baseProb)) * 0.60;
   } else if (route === "FARM_EXP_RELEASE") {
-    if (age >= 34 || ovr < 34) return [];
-    baseProb = 0.08 + Math.max(0, ovr - 40) * 0.007 + (age <= 25 ? 0.03 : 0) - Math.max(0, age - 28) * 0.015;
-    baseProb = Math.max(0.06, Math.min(0.18, baseProb));
+    if ((p.farmExpYearsInRow || 1) >= 2 || age >= 28 || ovr < 36) return [];
+    baseProb = 0.04 + Math.max(0, ovr - 42) * 0.005 + (age <= 25 ? 0.02 : 0) - Math.max(0, age - 27) * 0.015;
+    baseProb = Math.max(0.04, Math.min(0.12, baseProb)) * 0.60;
+  }
+
+  if (route !== "AMATEUR" && age >= 27 && (ovr < 52 || !has1stExp)) {
+    baseProb *= (ovr < 52 && !has1stExp ? 0.35 : 0.50);
   }
 
   const offers = [];
@@ -3884,7 +3925,7 @@ function evaluateNpbFarmExpRelease(p = player, c2 = {}, opts = {}) {
     const g2 = c2.g || 0;
     const ip2 = (c2.ipOuts || 0) / 3;
     const era2 = parseFloat(calcPitcherRates(c2).era);
-    if ((ip2 >= 20 && !isNaN(era2) && era2 <= 3.40) || g2 >= 35) {
+    if ((ip2 >= 20 && !isNaN(era2) && era2 <= 3.40) || (g2 >= 35 && !isNaN(era2) && era2 <= 3.80)) {
       isRetentionLine = true;
     }
     if (g2 < 12 || ip2 < 15 || (!isNaN(era2) && era2 > 5.30)) {
@@ -3908,6 +3949,22 @@ function evaluateNpbFarmExpRelease(p = player, c2 = {}, opts = {}) {
     }
   }
 
+  if (farmExpYearNo >= 2) {
+    return {
+      isReleased: true,
+      isRetentionLine: false,
+      cutProb: 1.0,
+      reason: `NPB2軍参入球団での在籍${farmExpYearNo}年目の契約上限を迎え、NPB入り・復帰には至らず退団判断`
+    };
+  }
+  if (agePlayed >= 28 && !isRetentionLine) {
+    return {
+      isReleased: true,
+      isRetentionLine: false,
+      cutProb: 1.0,
+      reason: reasons.slice(0, 2).join("、および") || `${agePlayed}歳で1年以内にNPB復帰水準の成績を残せず構想外判断`
+    };
+  }
   if (agePlayed <= 22) {
     isRetentionLine = true;
   }
@@ -3985,8 +4042,10 @@ async function handleNpbFarmExpReleaseFlow(opts = {}) {
     const scoutTxt = typeof formatCompactScoutReason === "function" && typeof getPlayerScoutReason === "function"
       ? formatCompactScoutReason(getPlayerScoutReason(player))
       : "海外での再起を評価";
-    const kboElig = ovr >= 50 || has1stExp || opts.goodPerf;
-    if (kboElig && Math.random() < (ovr >= 52 ? 0.35 : 0.16) && typeof buildAsianLeagueOfferPreview === "function") {
+    const hasClear1stFarmRel = (player.career1?.g || 0) >= 80 || (player.career1?.ipOuts || 0) >= 150 || (player.totalTitles || 0) > 0;
+    const unprovenFarmDecay = (agePlayed >= 26 && agePlayed <= 29 && !hasClear1stFarmRel) ? 0.35 : 1.0;
+    const kboElig = ovr >= 56 || hasClear1stFarmRel;
+    if (kboElig && Math.random() < (ovr >= 56 ? 0.30 : 0.16) * unprovenFarmDecay && typeof buildAsianLeagueOfferPreview === "function") {
       const kboPrev = buildAsianLeagueOfferPreview("KBO");
       if (kboPrev) {
         asianPreviews.KBO = kboPrev;
@@ -4001,8 +4060,8 @@ async function handleNpbFarmExpReleaseFlow(opts = {}) {
         });
       }
     }
-    const cpblElig = ovr >= 46 || has1stExp || opts.goodPerf;
-    if (cpblElig && Math.random() < (ovr >= 50 ? 0.45 : 0.24) && typeof buildAsianLeagueOfferPreview === "function") {
+    const cpblElig = ovr >= 56 || hasClear1stFarmRel;
+    if (cpblElig && Math.random() < (ovr >= 56 ? 0.36 : 0.20) * unprovenFarmDecay && typeof buildAsianLeagueOfferPreview === "function") {
       const cpblPrev = buildAsianLeagueOfferPreview("CPBL");
       if (cpblPrev) {
         asianPreviews.CPBL = cpblPrev;

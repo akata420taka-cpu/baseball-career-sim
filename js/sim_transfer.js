@@ -55,19 +55,20 @@ async function openTeamPetitionModal(fromReview = false) {
     if (player.isPitcher) {
       const isStarterPet = (player.pitcherRole || "SP") === "SP";
       limitedFirstTeamPet = isStarterPet
-        ? ((evalPetStats.ipOuts || 0) < 270)
-        : ((evalPetStats.g || 0) < 25);
+        ? ((evalPetStats.ipOuts || 0) < 390)
+        : ((evalPetStats.g || 0) < 42);
     } else {
       const paPet = (evalPetStats.ab || 0) + (evalPetStats.bb || 0) + (evalPetStats.hbp || 0) + (evalPetStats.sf || 0);
-      limitedFirstTeamPet = (evalPetStats.g || 0) < 80 || paPet < 220;
+      limitedFirstTeamPet = (evalPetStats.g || 0) < 110 || paPet < 380;
     }
+    const hasHeavyPositionBlockPet = (player.rivalRating || 54) >= 64;
     const canRequestTrade = ["NPB", "KBO", "CPBL"].includes(curLgPet)
       && !player.isIkusei
       && !isKboMilServingPet
       && (fromReview || (player.contractYearsLeft || 0) <= 1)
       && (player.proYear || 1) >= 2
       && limitedFirstTeamPet
-      && (player.managerTrust ?? 50) < 68
+      && ((player.managerTrust ?? 50) < 75 || hasHeavyPositionBlockPet)
       && !player.tradeRequested;
     if (canRequestTrade) {
       choices.push({ label: "🔄 出場機会を求めてトレードを直訴する", value: "req_trade" });
@@ -1041,7 +1042,8 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
   // 海外からのMLB挑戦（ポスティング・海外FA・旅外）はMLB注目（低/中/高/特）でオファー有無・数を厳密制御
   // ※米国出身外国人選手は母国復帰ルートとして注目「低」でもマイナー招待（3A/2A）オファーを提示する
   const isOverseasChallengeRoute = player.leagueMode !== "MLB" && routeLabel !== "MLB マイナーFA" && routeLabel !== "MLB FA";
-  const isUsHomeChallenge = typeof normalizeHomeCountry === "function" && normalizeHomeCountry(player) === "US";
+  const isUsHomeChallenge = typeof normalizeHomeCountry === "function" &&
+    (normalizeHomeCountry(player) === "US" || (typeof isLatamHomeCountry === "function" && isLatamHomeCountry(player)));
   if (isOverseasChallengeRoute) {
     const mlbAtt = getMlbAttentionProfile(player);
     if (mlbAtt.tier === "低") {

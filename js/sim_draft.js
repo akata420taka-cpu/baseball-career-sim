@@ -1131,19 +1131,27 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
       // 35〜42pt帯は通常約65%で育成ドラフト回り（7月NPB2軍交流戦または10月フェニックスL選抜活躍時は解除され支配下4〜6位）
       isIkuseiDraft = false; // simulateIndependentLeagueFromAmateur側で判定済み（forceIkusei=falseで渡ってきた場合は支配下通過）
     }
-    if (isIkuseiDraft) {
-      if (evalPt >= 35 || ((maxStat >= 75 || hasIndieTitle) && evalPt >= 26)) {
-        draftRank = evalPt >= 40 ? 1 : (evalPt >= 35 ? 2 : (evalPt >= 30 ? 3 : 4));
-      } else {
-        draftRank = 5;
-      }
-    }
   } else if (!isCorporateBg && !isGeniusDraft) {
     if (forceIkusei || evalPt < 35) {
       isIkuseiDraft = true;
     } else if (evalPt < 40) {
       // Cランク下位帯（35〜39pt：ドラフト5〜6位〜育成ボーダー）
       isIkuseiDraft = Math.random() < 0.40;
+    }
+  }
+
+  // 育成ドラフト指名時は全ルート共通で育成1〜5位（中心は1〜3位）へ再設定
+  if (isIkuseiDraft) {
+    if (evalPt >= 37 || (isIndieBg && evalPt >= 35)) {
+      draftRank = 1;
+    } else if (evalPt >= 32 || ((maxStat >= 75 || hasIndieTitle) && evalPt >= 28)) {
+      draftRank = Math.random() < 0.45 ? 1 : 2;
+    } else if (evalPt >= 27 || ((maxStat >= 75 || hasIndieTitle) && evalPt >= 24)) {
+      draftRank = Math.random() < 0.50 ? 2 : 3;
+    } else if (evalPt >= 22) {
+      draftRank = Math.random() < 0.55 ? 3 : 4;
+    } else {
+      draftRank = Math.random() < 0.65 ? 4 : 5;
     }
   }
 
