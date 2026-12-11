@@ -179,10 +179,12 @@ function checkSpringCampIkuseiPromotion(p = player) {
   }
   if (ovr >= 60) springScore += 45;
   else if (ovr >= 56) springScore += 28;
-  if (specialistReason) {
-    const isDefSpecTrait = !p.isPitcher && specialistReason.includes("鉄壁の守備力");
-    const hasMinBatSkill = !isDefSpecTrait || ((p.stats.contact || 0) >= 40 && ((p.stats.eye || 0) >= 38 || (p.stats.power || 0) >= 30));
-    springScore += hasMinBatSkill ? 32 : 12;
+  const isSpdDefSpecSp = !p.isPitcher && ((p.stats.speed || 0) >= 72 || (p.stats.defense || 0) >= 72);
+  if (specialistReason || isSpdDefSpecSp) {
+    const isDefSpecTrait = !p.isPitcher && specialistReason && specialistReason.includes("鉄壁の守備力");
+    const hasMinBatSkill = !isDefSpecTrait || ((p.stats.contact || 0) >= 38);
+    if (!p.isPitcher && (p.stats.contact || 0) >= 38) springScore += 34;
+    else springScore += hasMinBatSkill ? 32 : 12;
   }
   if (p._nextSpringCampBoost) springScore += 18;
   springScore += Math.floor(Math.random() * 26);
@@ -248,7 +250,8 @@ function checkMidSeasonIkuseiPromotion(p = player, farmStats = {}, currentMonth 
     const farmOps = !isP ? (parseFloat(calcRates(farmStats).ops) || 0) : 0;
     const hasMinBatForSpec = !isDefSpecTrait
       || ((p.stats.contact || 0) >= 40 && ((farmStats.ab || 0) < 20 || farmOps >= 0.580));
-    promoteScore += hasMinBatForSpec ? 25 : 8;
+    const specFarmOk = !isDefSpecTrait || ((p.stats.contact || 0) >= 38 && ((farmStats.ab || 0) < 20 || farmOps >= 0.620 || (parseFloat(calcRates(farmStats).obp) || 0) >= 0.300));
+    promoteScore += (hasMinBatForSpec || specFarmOk) ? 30 : 8;
   }
 
   if (!isP) {
@@ -262,6 +265,18 @@ function checkMidSeasonIkuseiPromotion(p = player, farmStats = {}, currentMonth 
       else if (ops >= 0.710) promoteScore += 14;
       if (hr >= 5) promoteScore += 12;
       if (sb >= 12) promoteScore += 15;
+      const rt = calcRates(farmStats);
+      const avgF = parseFloat(rt.avg) || 0;
+      const obpF = parseFloat(rt.obp) || 0;
+      if (avgF >= 0.235 || obpF >= 0.305) {
+        if (sb >= 16) promoteScore += 26;
+        else if (sb >= 10) promoteScore += 16;
+      }
+      const normPosIkM = normalizeDefensePosKey(p.posKey, p.posName);
+      if (normPosIkM !== "DH" && ((farmStats.uzr || 0) >= 4.0 || ((p.stats.defense || 0) >= 70 && ab >= 35 && ops >= 0.620))) {
+        promoteScore += 24;
+        if (["C", "SS", "2B", "CF"].includes(normPosIkM)) promoteScore += 6;
+      }
     }
   } else {
     const ip = (farmStats.ipOuts || 0) / 3;
@@ -525,6 +540,7 @@ async function checkMlbSpringTraining(skipEvent = false) {
 
   let stSummary = "";
   let greatCamp = false;
+  let stAvgVal = 0;
   if (player.isPitcher) {
     const g = 5 + Math.floor(Math.random() * 4);
     const ip = 10 + Math.floor(Math.random() * 8);
@@ -541,11 +557,15 @@ async function checkMlbSpringTraining(skipEvent = false) {
     const avgStr = (h / ab).toFixed(3).replace(/^0/, "");
     greatCamp = (h / ab) >= 0.305 || (hr >= 3 && (h / ab) >= 0.250);
     stSummary = `${ab}打数${h}安打 打率${avgStr} ${hr}本塁打`;
+    stAvgVal = h / ab;
   }
 
   let makeRosterProb = curLevel === "3A" ? 0.26 : 0.10;
   if (isInvitedNri) makeRosterProb += 0.14;
   if (greatCamp) makeRosterProb += 0.24;
+  if (!player.isPitcher && stAvgVal >= 0.235 && ((player.stats.defense || 0) >= 70 || (player.stats.speed || 0) >= 72 || getSubPositions(player).length >= 2)) {
+    makeRosterProb += 0.10;
+  }
   if (avgStat >= 64) makeRosterProb += 0.14;
   if (player.mlbDraftRound && player.mlbDraftRound <= 2 && curLevel !== "R" && curLevel !== "1A") makeRosterProb += 0.10;
   if (curLevel === "2A" && avgStat < 62) makeRosterProb *= 0.35;
@@ -705,6 +725,12 @@ async function checkNpbSpringCamp(skipEvent = false) {
     } else {
       groupReason = "首脳陣の期待を受け、1軍キャンプ（A班）で開幕1軍枠を争います。";
     }
+  } else if (
+    !player.isIkusei && ((player.stats.speed || 0) >= 72 || (player.posKey !== "DH" && (player.stats.defense || 0) >= 72) || (typeof getSubPositions === "function" && getSubPositions(player).length >= 2 && ovr >= 48)) && Math.random() < 0.75
+  ) {
+    campGroup = "A";
+    groupLabel = "1軍キャンプ（A班）";
+    groupReason = "俊足・守備・複数ポジションという一芸が評価され、1軍キャンプ（A班）に抜擢されました。";
   } else {
     campGroup = "B";
     groupLabel = "2軍キャンプ（B班）";
@@ -749,7 +775,9 @@ async function checkNpbSpringCamp(skipEvent = false) {
     const avgStr = avgVal.toFixed(3).replace(/^0/, "");
     const hr = Math.max(0, Math.round(((player.stats.power || 45) - 42) * 0.075 + (condMod - 1.0) * 4.0 + Math.random() * 2.4 - 0.6));
     opPerfLine = `オープン戦 ${ab}打数${hits}安打 打率${avgStr} ${hr}本塁打`;
-    isGreatOp = (avgVal >= 0.320 && hits >= 7) || (hr >= 3 && avgVal >= 0.250);
+    isGreatOp = (avgVal >= 0.320 && hits >= 7) || (hr >= 3 && avgVal >= 0.250)
+      || ((player.stats.speed || 0) >= 70 && avgVal >= 0.250)
+      || (player.posKey !== "DH" && (player.stats.defense || 0) >= 70 && avgVal >= 0.235);
     isPoorOp = (avgVal <= 0.185 && hr === 0) || (avgVal < 0.205 && (player.stats.defense || 50) < 62 && hr === 0);
   }
 
@@ -1208,10 +1236,16 @@ function determineAppearance() {
   const avgStat = Math.floor((s.contact + s.power + s.eye + s.speed + s.defense + s.arm) / 6);
   const styledAvgStat = ((s.contact * batMult) + (s.power * batMult) + s.eye + (s.speed * defSpdMult) + (s.defense * defSpdMult) + s.arm) / 6;
   
-  let evalScore = styledAvgStat 
-                  + (Math.max(0, s.contact - 60) * 0.5 * batMult) 
+  const normPosApp = normalizeDefensePosKey(player.posKey, player.posName);
+  // 打力フロア：契約(コンタクト)が低い選手ほど守備・走塁の加点を逓減（contact50以上で満額、40で約5割、30以下で3.5割）
+  const specBatGate = Math.max(0.35, Math.min(1, ((s.contact || 0) - 30) / 20));
+  const isUpTheMiddle = ["C", "SS", "2B", "CF"].includes(normPosApp);
+  let evalScore = styledAvgStat
+                  + (Math.max(0, s.contact - 60) * 0.5 * batMult)
                   + (Math.max(0, s.power - 60) * 0.5 * batMult)
-                  + (Math.max(0, s.defense - 70) * 0.3 * defSpdMult);
+                  + (Math.max(0, s.defense - 62) * (isUpTheMiddle ? 0.50 : 0.35) * defSpdMult * specBatGate)
+                  + (Math.max(0, s.speed - 65) * 0.42 * defSpdMult * specBatGate)
+                  + (normPosApp === "C" ? Math.max(0, (s.arm || 50) - 60) * 0.25 * defSpdMult * specBatGate : 0);
                   
   evalScore += (player.managerTrust - 50) * 0.25;
   evalScore += getManagerStyleAgeEvalBonus(player);
@@ -1268,13 +1302,21 @@ function determineAppearance() {
     const r2 = calcRates(player.current2);
     const avg2 = parseFloat(r2.avg) || 0;
     const ops2 = parseFloat(r2.ops) || 0;
+    const isSpec2 = s.defense >= 70 || s.speed >= 72 || (isUpTheMiddle && s.defense >= 64);
+    const penMul2 = (isSpec2 && ops2 >= 0.500) ? 0.5 : 1;
     if (avg2 >= 0.350 || ops2 >= 0.960) evalScore += 10;
     else if (avg2 >= 0.315 || ops2 >= 0.860) evalScore += 6;
     else if (avg2 >= 0.285 || ops2 >= 0.780) evalScore += 3;
     else if (avg2 >= 0.255 || ops2 >= 0.700) evalScore += 1;
-    else if (avg2 < 0.200 && ops2 < 0.540) evalScore -= 10;
-    else if (avg2 < 0.230 && ops2 < 0.620) evalScore -= 6;
-    else if (avg2 < 0.250 && ops2 < 0.670) evalScore -= 2;
+    else if (avg2 < 0.200 && ops2 < 0.540) evalScore -= 10 * penMul2;
+    else if (avg2 < 0.230 && ops2 < 0.620) evalScore -= 6 * penMul2;
+    else if (avg2 < 0.250 && ops2 < 0.670) evalScore -= 2 * penMul2;
+    const sb2A = player.current2.sb || 0;
+    evalScore += (sb2A >= 18 ? 5 : (sb2A >= 10 ? 3 : 0)) * specBatGate;
+    const uzr2A = player.current2.uzr || 0;
+    if (normPosApp !== "DH" && (uzr2A >= 4.0 || (isUpTheMiddle && s.defense >= 68)) && ops2 >= 0.600) {
+      evalScore += (uzr2A >= 7.0 ? 6 : 4) * specBatGate;
+    }
   }
   evalScore += (player._farmMonthlyMvpPromoBonus || 0) + (player._farmKingPromoBonus || 0);
 
@@ -1289,6 +1331,20 @@ function determineAppearance() {
     else if (ops1 < 0.560 || avg1 < 0.190) evalScore -= 14;
     else if (ops1 < 0.630 || avg1 < 0.220) evalScore -= 9;
     else if (ops1 < 0.680) evalScore -= 4;
+    const protect1 = (isUpTheMiddle && s.defense >= 66) || s.defense >= 72 || s.speed >= 74;
+    if (protect1 && ops1 >= 0.580 && ops1 < 0.680 && avg1 >= 0.190) {
+      // 旧ペナルティ(.630-.679:-4 / .580-.629:-9)を軽減して打ち消す
+      if (ops1 >= 0.630) evalScore += 4;
+      else evalScore += 6;
+    }
+    const uzr1 = player.current1.uzr || 0;
+    if (normPosApp !== "DH") {
+      if (uzr1 >= 5.0) evalScore += 5 * specBatGate;
+      else if (uzr1 >= 2.5) evalScore += 3 * specBatGate;
+    }
+    const sb1 = player.current1.sb || 0;
+    if (sb1 >= 15) evalScore += 5 * specBatGate;
+    else if (sb1 >= 8) evalScore += 3 * specBatGate;
   }
 
   const teamInfo = getTeamInfo(player.teamKey);
@@ -1323,8 +1379,11 @@ function determineAppearance() {
       else if (evalScore >= 58) regChance = 0.88;
       else if (evalScore >= 50) regChance = 0.65;
       else if (evalScore >= 44) regChance = 0.28;
-      else if (specialistSubBonus >= 14 && evalScore >= 38) regChance = 0.20;
       else regChance = 0;
+      if (specialistSubBonus >= 10 && evalScore >= 36) {
+        const specRegBoost = specialistSubBonus >= 20 ? 0.55 : (specialistSubBonus >= 14 ? 0.42 : 0.28);
+        regChance = Math.max(regChance, Math.min(0.82, specRegBoost + Math.max(0, evalScore - 40) * 0.02));
+      }
       // KBO 9月拡大エントリ（28人→33人枠）による昇格チャンス拡大
       if (player.leagueMode === "KBO" && (player.current1?.teamG || 0) >= 115 && evalScore >= 42) {
         regChance = Math.min(1.0, regChance + 0.18);
@@ -1377,6 +1436,7 @@ function determineAppearance() {
     if (player.managerTrust < 35) specialistSubBonus *= 0.7;
     const totalAppearCap = start >= 65 ? 88 : 82;
     sub = Math.min(Math.max(sub, totalAppearCap - start), sub + specialistSubBonus);
+    if (specialistSubBonus >= 14 && !isMLB) sub = Math.max(sub, 32);
   }
 
   const roll = Math.random() * 100;
@@ -1434,11 +1494,15 @@ function determineFarmBatterUsage() {
     const r2 = calcRates(c2);
     const avg2 = parseFloat(r2.avg) || 0;
     const ops2 = parseFloat(r2.ops) || 0;
+    const fastF = (s.speed || 0) >= 68 || (c2.sb || 0) >= 8;
+    const goodDefF = (s.defense || 0) >= 66 || (c2.uzr || 0) >= 2.5;
+    const penF = (fastF || goodDefF) ? 0.5 : 1;
     if (ops2 >= 0.850 || avg2 >= 0.320) farmScore += 16;
     else if (ops2 >= 0.740 || avg2 >= 0.275) farmScore += 8;
-    else if (ops2 < 0.520 || avg2 < 0.185) farmScore -= 20;
-    else if (ops2 < 0.610 || avg2 < 0.220) farmScore -= 11;
-    else if (ops2 < 0.670) farmScore -= 4;
+    else if (ops2 < 0.520 || avg2 < 0.185) farmScore -= 20 * penF;
+    else if (ops2 < 0.610 || avg2 < 0.220) farmScore -= 11 * penF;
+    else if (ops2 < 0.670) farmScore -= 4 * penF;
+    if ((c2.sb || 0) >= 10 || (c2.uzr || 0) >= 3.5) farmScore += 6;
   }
 
   let startProb = 0;
@@ -2945,7 +3009,24 @@ function processAtBat(targetStats, isFarm = false) {
 
 const DEFENSE_BASE_GAMES_NPB = 143;
 const DEFENSE_BASE_GAMES_MLB = 162;
+const DEFENSE_BASE_GAMES_KBO = 144;
+const DEFENSE_BASE_GAMES_CPBL = 120;
 const DEFENSE_RUNS_PER_WIN = 10;
+
+function getDefenseLeagueBaseGames(leagueMode = "NPB") {
+  const lg = String(leagueMode || "NPB").toUpperCase();
+  if (typeof WAR_LEAGUE_CONFIG !== "undefined" && WAR_LEAGUE_CONFIG[lg]) return WAR_LEAGUE_CONFIG[lg].baseGames;
+  if (lg === "MLB") return DEFENSE_BASE_GAMES_MLB;
+  if (lg === "KBO") return DEFENSE_BASE_GAMES_KBO;
+  if (lg === "CPBL") return DEFENSE_BASE_GAMES_CPBL;
+  return DEFENSE_BASE_GAMES_NPB;
+}
+
+function getDefenseLeagueRpw(leagueMode = "NPB") {
+  const lg = String(leagueMode || "NPB").toUpperCase();
+  if (typeof WAR_LEAGUE_CONFIG !== "undefined" && WAR_LEAGUE_CONFIG[lg]) return WAR_LEAGUE_CONFIG[lg].rpw;
+  return DEFENSE_RUNS_PER_WIN;
+}
 const DEFENSE_RAW_ERROR_PENALTY = 0.38;
 
 const DEFENSE_POSITION_CONFIG = {
@@ -3022,8 +3103,8 @@ function getPositionAdjustmentRuns(posKey, leagueMode = "NPB", games = DEFENSE_B
   const safeGames = Number.isFinite(Number(games)) ? Math.max(0, Number(games)) : 0;
   if (safeGames <= 0) return 0;
 
+  const baseGames = getDefenseLeagueBaseGames(leagueMode);
   const isMlb = String(leagueMode || "").toUpperCase() === "MLB";
-  const baseGames = isMlb ? DEFENSE_BASE_GAMES_MLB : DEFENSE_BASE_GAMES_NPB;
   const fullAdj = isMlb ? cfg.mlbPosAdj : cfg.npbPosAdj;
   return fullAdj * (safeGames / baseGames);
 }
@@ -3036,19 +3117,26 @@ function calcDefenseSeasonPosAdjustment(statsObj, playerObj = (typeof player !==
   const lg = leagueModeOverride || (playerObj && playerObj.leagueMode) || "NPB";
   const rawPosKey = (statsObj.posKey) || (playerObj && playerObj.posKey) || "OF";
   const rawPosName = (statsObj.posName) || (playerObj && playerObj.posName) || "";
-  const normPos = normalizeDefensePosKey(rawPosKey, rawPosName);
+  const normPosRaw = normalizeDefensePosKey(rawPosKey, rawPosName);
+  const stForPos = (playerObj && playerObj.stats) || {};
+  // 俊足好守の外野手(OF)は中堅手(CF)扱いの位置補正
+  const normPos = (normPosRaw === "OF" && (stForPos.speed || 0) >= 68 && (stForPos.defense || 0) >= 64) ? "CF" : normPosRaw;
   if (normPos === "P") return 0;
   if (normPos === "DH") {
     return getPositionAdjustmentRuns("DH", lg, g, rawPosName);
   }
 
   const rawDhG = Number.isFinite(Number(statsObj.dhG)) ? Math.max(0, Number(statsObj.dhG)) : 0;
-  const dhG = Math.min(g, rawDhG);
-  const fieldG = Math.max(0, g - dhG);
+  // 守備固め・途中出場が多い選手は出場試合数ぶん満額の位置補正を受けないよう、打席数から実質出場試合数を推定
+  const paForPos = (Number(statsObj.ab) || 0) + (Number(statsObj.bb) || 0) + (Number(statsObj.hbp) || 0) + (Number(statsObj.sf) || 0);
+  const effG = paForPos > 0 ? Math.min(g, Math.max(paForPos / 3.7, g * 0.5)) : g;
+  const dhRatio = g > 0 ? Math.min(1, rawDhG / g) : 0;
+  const dhG = effG * dhRatio;
+  const fieldG = Math.max(0, effG - dhG);
   return getPositionAdjustmentRuns(normPos, lg, fieldG, rawPosName) + getPositionAdjustmentRuns("DH", lg, dhG, "指名打者");
 }
 
-function calcDefensiveWAR(statsObj, playerObj = (typeof player !== "undefined" ? player : null), leagueModeOverride = null, runsPerWin = DEFENSE_RUNS_PER_WIN) {
+function calcDefensiveWAR(statsObj, playerObj = (typeof player !== "undefined" ? player : null), leagueModeOverride = null, runsPerWin = null) {
   if (!statsObj || typeof statsObj !== "object") return 0;
   const g = Number.isFinite(Number(statsObj.g)) ? Math.max(0, Number(statsObj.g)) : 0;
   if (g <= 0) return 0;
@@ -3061,7 +3149,8 @@ function calcDefensiveWAR(statsObj, playerObj = (typeof player !== "undefined" ?
   const rawUzr = Number.isFinite(Number(statsObj.uzr)) ? Number(statsObj.uzr) : 0;
   const pureUzr = normPos === "DH" ? 0 : rawUzr;
   const posAdj = calcDefenseSeasonPosAdjustment(statsObj, playerObj, leagueModeOverride);
-  const safeRpw = (Number.isFinite(Number(runsPerWin)) && Number(runsPerWin) > 0) ? Number(runsPerWin) : DEFENSE_RUNS_PER_WIN;
+  const lgForRpw = leagueModeOverride || (playerObj && playerObj.leagueMode) || "NPB";
+  const safeRpw = (Number.isFinite(Number(runsPerWin)) && Number(runsPerWin) > 0) ? Number(runsPerWin) : getDefenseLeagueRpw(lgForRpw);
   const dWar = (pureUzr + posAdj) / safeRpw;
   return Number.isFinite(dWar) ? dWar : 0;
 }
@@ -3123,9 +3212,9 @@ function simulateDefense(inningRatio, targetStats = (typeof player !== "undefine
   if (normPos === "C") {
     let sba = 0;
     const rand = Math.random();
-    if (rand < 0.05 * safeInningRatio) sba = 3;
-    else if (rand < 0.20 * safeInningRatio) sba = 2;
-    else if (rand < 0.65 * safeInningRatio) sba = 1;
+    if (rand < 0.02 * safeInningRatio) sba = 3;
+    else if (rand < 0.08 * safeInningRatio) sba = 2;
+    else if (rand < 0.40 * safeInningRatio) sba = 1;
 
     if (sba > 0) {
       const csProb = 10 + Math.pow(Math.max(0, armStat - 30), 1.2) * 0.25 + (defStat * 0.1);
@@ -3134,9 +3223,13 @@ function simulateDefense(inningRatio, targetStats = (typeof player !== "undefine
         if (Math.random() * 100 < csProb) {
           targetStats.cs++;
           matchCS++;
+          // 盗塁阻止ラン価値（+0.36 / 許盗塁 -0.14：阻止率28%で±0）
+          targetStats.uzr += 0.36;
           if (pRef) {
             pRef.managerTrust = Math.min(100, (Number(pRef.managerTrust) || 0) + 0.2);
           }
+        } else {
+          targetStats.uzr -= 0.14;
         }
       }
     }
@@ -3514,6 +3607,10 @@ async function processMonthChunk(skipEvent = false) {
           const snap2B = player.leagueMode === "MLB" ? { ...player.current2 } : null;
           player.current2.g++;
           for (let i = 0; i < farmApp.atBats; i++) processAtBat(player.current2, true);
+          if (normalizeDefensePosKey(player.posKey, player.posName) !== "DH") {
+            const farmDefRatio = farmApp.type === "FARM_START" ? 1.0 : 0.35;
+            simulateDefense(farmDefRatio, player.current2);
+          }
           if (snap2B) addMinorLevelStatDelta(snap2B, player.current2);
         } else {
           injParticipationWeight = 0.1;
@@ -5314,8 +5411,11 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
     const lvlSlg = lvlStats.ab > 0 ? lvlStats.tb / lvlStats.ab : 0;
     const lvlOps = lvlObp + lvlSlg;
     const isRelieverM = (player.pitcherRole || "SP") !== "SP";
-    const isDefOrSpeedSpec = !player.isPitcher && ((player.stats?.defense || 0) >= 75 || (player.stats?.speed || 0) >= 78);
-    const hasGoodDefEval = !player.isPitcher && ((player.stats?.defense || 0) >= 65 || (c2.uzr || 0) >= 3.0);
+    const normPosM = normalizeDefensePosKey(player.posKey, player.posName);
+    const isUpMidM = ["C", "SS", "2B", "CF"].includes(normPosM);
+    const isDefOrSpeedSpec = !player.isPitcher && ((player.stats?.defense || 0) >= 70 || (player.stats?.speed || 0) >= 72 || (isUpMidM && (player.stats?.defense || 0) >= 65));
+    const hasGoodDefEval = !player.isPitcher && ((player.stats?.defense || 0) >= 64 || (c2.uzr || 0) >= 3.0 || (c2.sb || 0) >= 18);
+    const hasStrongDefSpd = !player.isPitcher && ((c2.sb || 0) >= 20 || (c2.uzr || 0) >= 4.5);
     const hasGoodPitchDef = player.isPitcher && ((player.stats?.defense || 0) >= 65 || (player.stats?.control || 0) >= 65);
     const saveLevelSnap = () => ({
       g: c2.g || 0, ipOuts: c2.ipOuts || 0, er: c2.er || 0, ab: c2.ab || 0,
@@ -5422,7 +5522,7 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           : (lvlStats.ipOuts >= 90 && lvlEra >= 5.90);
       } else {
         jumpToMajor = avgAbilityM >= 65 && lvlStats.ab >= 160 && lvlOps >= 0.980;
-        promoteTo3A = lvlStats.ab >= 130 && (lvlOps >= 0.830 || (isDefOrSpeedSpec && lvlOps >= 0.760) || (hasGoodDefEval && lvlOps >= 0.720));
+        promoteTo3A = lvlStats.ab >= 130 && (lvlOps >= 0.830 || ((isDefOrSpeedSpec || hasGoodDefEval || hasStrongDefSpd) && lvlOps >= 0.730));
         demoteTo1A = lvlStats.ab >= 120 && lvlOps < 0.580;
       }
       if (!player.mlbHasReached40Man) {
@@ -5491,7 +5591,7 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         ? (lvlStats.g >= 16 && lvlStats.ipOuts >= 48 && lvlEra >= 5.50)
         : (lvlStats.ipOuts >= 90 && lvlEra >= 5.60));
     } else {
-      const normalDom = lvlStats.ab >= 140 && (lvlOps >= 0.840 || (isDefOrSpeedSpec && lvlOps >= 0.770) || (hasGoodDefEval && lvlOps >= 0.730));
+      const normalDom = lvlStats.ab >= 140 && (lvlOps >= 0.835 || ((isDefOrSpeedSpec || hasGoodDefEval || hasStrongDefSpd) && lvlOps >= 0.740));
       const vetDom = avgAbilityM >= 66 && lvlStats.ab >= 110 && lvlOps >= 0.800;
       isDominating3A = normalDom || vetDom;
       const canFill = (player.mlbHasReached40Man || avgAbilityM >= 56) && lvlStats.ab >= 80 && (lvlOps >= 0.775 || (isDefOrSpeedSpec && lvlOps >= 0.720));
@@ -5508,7 +5608,7 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
       if (player.isPitcher) {
         isDominating3A = lvlStats.ipOuts >= 45 && lvlEra <= 2.50;
       } else {
-        isDominating3A = lvlStats.ab >= 60 && lvlOps >= 0.900;
+        isDominating3A = lvlStats.ab >= 60 && (lvlOps >= 0.900 || (lvlOps >= 0.770 && ((c2.uzr || 0) >= 3.5 || (c2.sb || 0) >= 18 || isDefOrSpeedSpec)));
       }
       isEmergencyCallup3A = false;
       if (isDominating3A) {
@@ -5609,9 +5709,13 @@ async function handleMlbMinorReleaseCheck(curLevel, lvlStats, lvlOps, lvlEra, av
   const isSeverelyOverAge = age >= ageWall + 1;
 
   // 好成績を残している選手は解雇しない（ただし階級年齢を大幅に超えた下位階級停滞は除く）
+  const c2Rel = player.current2 || {};
+  const normPosRel = normalizeDefensePosKey(player.posKey, player.posName);
+  const isUpMidRel = ["C", "SS", "2B", "CF"].includes(normPosRel);
+  const isDefOrSpeedSpecRel = !player.isPitcher && ((player.stats?.defense || 0) >= 70 || (player.stats?.speed || 0) >= 72 || (isUpMidRel && (player.stats?.defense || 0) >= 65));
   const hasGoodLvlPerf = player.isPitcher
     ? (lvlStats.ipOuts >= 36 && !isNaN(lvlEra) && lvlEra <= 3.70)
-    : (lvlStats.ab >= 60 && lvlOps >= 0.740);
+    : ((lvlStats.ab >= 60 && lvlOps >= 0.740) || ((isDefOrSpeedSpecRel || (c2Rel.uzr || 0) >= 4.0 || (c2Rel.sb || 0) >= 18) && lvlStats.ab >= 50 && lvlOps >= 0.660));
   if (hasGoodLvlPerf && !(curLevel !== "3A" && isSeverelyOverAge)) return "";
 
   let cutProb = 0;
@@ -5734,10 +5838,12 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
     const ab = c2.ab || 0;
     const r2 = calcRates(c2);
     const ops = parseFloat(r2.ops) || 0;
-    const isDefOrSpeed = (player.stats?.defense || 0) >= 74 || (player.stats?.speed || 0) >= 76;
+    const normPosSep = normalizeDefensePosKey(player.posKey, player.posName);
+    const isUpMidSep = ["C", "SS", "2B", "CF"].includes(normPosSep);
+    const isDefOrSpeed = (player.stats?.defense || 0) >= 70 || (player.stats?.speed || 0) >= 72 || (isUpMidSep && (player.stats?.defense || 0) >= 65);
     qualified = !player.mlbHasReached40Man
-      ? (ab >= 60 && ops >= 0.900)
-      : (ab >= 140 && (ops >= 0.780 || (isDefOrSpeed && ops >= 0.710) || (avgStat >= 60 && ops >= 0.730)));
+      ? (ab >= 60 && (ops >= 0.900 || (ops >= 0.770 && ((c2.uzr || 0) >= 3.5 || (c2.sb || 0) >= 18 || isDefOrSpeed))))
+      : (ab >= 140 && (ops >= 0.780 || (isDefOrSpeed && ops >= 0.710) || ((c2.sb || 0) >= 18 && ops >= 0.710) || ((c2.uzr || 0) >= 3.5 && ops >= 0.710) || (avgStat >= 60 && ops >= 0.730)));
     perfSummary = `${curLevel}: ${c2.g || 0}試合 打率${r2.avg} ${c2.hr || 0}本 OPS ${r2.ops}`;
   }
 

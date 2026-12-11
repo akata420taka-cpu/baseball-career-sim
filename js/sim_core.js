@@ -944,12 +944,29 @@ function hasStintActivity(stint1, stint2) {
     || (s2.g || 0) > 0 || (s2.ab || 0) > 0 || (s2.ipOuts || 0) > 0 || (s2.teamG || 0) > 0;
 }
 
-const WAR_LEAGUE_CONSTANTS = {
-  NPB:  { lgG: 143, lgOPS: 0.665, lgERA: 3.05, fipC: 2.85, rpw: 9.3 },
-  MLB:  { lgG: 162, lgOPS: 0.715, lgERA: 4.10, fipC: 3.15, rpw: 10.0 },
-  KBO:  { lgG: 144, lgOPS: 0.765, lgERA: 4.75, fipC: 3.45, rpw: 10.8 },
-  CPBL: { lgG: 120, lgOPS: 0.735, lgERA: 4.20, fipC: 3.25, rpw: 10.0 }
+// リーグ別WAR基準（NPB DELTA / MLB fWAR・bWAR 分布に整合）
+const WAR_LEAGUE_CONFIG = {
+  NPB:  { baseGames: 143, rpw: 8.8,  lgOps: 0.680, lgEra: 3.15, repBatRunsPer600PA: 17.5, repSpEra: 4.35, repRpEra: 3.95 },
+  MLB:  { baseGames: 162, rpw: 9.8,  lgOps: 0.720, lgEra: 4.05, repBatRunsPer600PA: 20.0, repSpEra: 5.15, repRpEra: 4.70 },
+  KBO:  { baseGames: 144, rpw: 10.6, lgOps: 0.765, lgEra: 4.55, repBatRunsPer600PA: 19.0, repSpEra: 5.75, repRpEra: 5.25 },
+  CPBL: { baseGames: 120, rpw: 9.2,  lgOps: 0.705, lgEra: 3.65, repBatRunsPer600PA: 15.5, repSpEra: 4.80, repRpEra: 4.35 }
 };
+
+// 既存参照（sim_awards / ui 等）互換用：WAR_LEAGUE_CONFIG から導出
+const WAR_LEAGUE_CONSTANTS = {
+  NPB:  { lgG: WAR_LEAGUE_CONFIG.NPB.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.NPB.lgOps,  lgERA: WAR_LEAGUE_CONFIG.NPB.lgEra,  fipC: 2.85, rpw: WAR_LEAGUE_CONFIG.NPB.rpw },
+  MLB:  { lgG: WAR_LEAGUE_CONFIG.MLB.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.MLB.lgOps,  lgERA: WAR_LEAGUE_CONFIG.MLB.lgEra,  fipC: 3.15, rpw: WAR_LEAGUE_CONFIG.MLB.rpw },
+  KBO:  { lgG: WAR_LEAGUE_CONFIG.KBO.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.KBO.lgOps,  lgERA: WAR_LEAGUE_CONFIG.KBO.lgEra,  fipC: 3.45, rpw: WAR_LEAGUE_CONFIG.KBO.rpw },
+  CPBL: { lgG: WAR_LEAGUE_CONFIG.CPBL.baseGames, lgOPS: WAR_LEAGUE_CONFIG.CPBL.lgOps, lgERA: WAR_LEAGUE_CONFIG.CPBL.lgEra, fipC: 3.25, rpw: WAR_LEAGUE_CONFIG.CPBL.rpw }
+};
+
+/** 当季のボール反発係数（_ballEnvFactor）を基準OPS/ERAへ緩やかに連動させる（当季スタッツのみ） */
+function getWarEnvScale(stats, p) {
+  if (!p || !stats || stats !== p.current1) return 1.0;
+  const f = Number(p._ballEnvFactor);
+  if (!Number.isFinite(f) || f <= 0) return 1.0;
+  return 1 + (f - 1) * 0.4;
+}
 
 const WAR_POS_ADJ = {
   "捕手": 10.0, "C": 10.0,
@@ -962,46 +979,73 @@ const WAR_POS_ADJ = {
 };
 
 function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
-  const c = WAR_LEAGUE_CONSTANTS[leagueMode];
-  if (!stats || !c) return null;
+  const cfg = WAR_LEAGUE_CONFIG[leagueMode];
+  if (!stats || !cfg) return null;
   const pa = (stats.ab || 0) + (stats.bb || 0) + (stats.hbp || 0) + (stats.sf || 0);
-  if (pa <= 0) return null;
-
-  const rawOps = parseFloat(calcRates(stats).ops) || 0;
-  let adjOPS = rawOps;
-  const tInfo = p && p.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(p.teamKey) : null;
-  if (tInfo && typeof tInfo.pfHR === "number" && tInfo.pfHR > 0) {
-    adjOPS = rawOps / (1 + (tInfo.pfHR - 1) * 0.12);
+  const g = stats.g || 0;
+  if (pa <= 0 && g <= 0) return null;
+  if (pa <= 0) {
+    // 打席なし（守備固め・代走のみ）は守備・走塁のみ評価
   }
 
-  const g = stats.g || 0;
+  const baseGames = cfg.baseGames;
+  const envScale = getWarEnvScale(stats, p);
+  const lgOps = cfg.lgOps * envScale;
+  const r = calcRates(stats);
+  const obp = parseFloat(r.obp) || 0;
+  const slg = parseFloat(r.slg) || 0;
   const s = (p && (p.statsSnapshot || p.stats)) || {};
-  const sb = stats.sb || 0;
-  const speed = s.speed || 50;
-  const fielding = s.defense || s.fielding || 50;
-  const arm = s.arm || fielding;
   const pos = (p && (p.posName || p.pos)) || "左翼手";
   const isCatcherPos = pos === "捕手" || pos === "C";
-  // 打者の盗塁死は batterCs を使用（捕手守備の盗塁阻止 stats.cs と衝突しないように分離）
-  const cs = typeof stats.batterCs === "number" ? stats.batterCs : (isCatcherPos ? 0 : (stats.cs || 0));
   const isDH = pos === "指名打者" || pos === "DH";
 
-  // 現実のwRAA・DELTA/FG基準に合わせた打撃・守備・代替水準係数
-  const batRuns = (adjOPS - c.lgOPS) * 0.235 * pa;
-  const bsrRuns = (sb * 0.18 - cs * 0.38) + ((speed - 50) / 10) * 0.6 * (g / c.lgG);
-  const statFld = (((fielding + arm) / 2) - 50) * 0.18 * (g / c.lgG);
-  const fldRuns = isDH ? 0 : (typeof stats.uzr === "number" ? stats.uzr : statFld);
-  const posRuns = typeof calcDefenseSeasonPosAdjustment === "function"
-    ? calcDefenseSeasonPosAdjustment(stats, p, leagueMode)
-    : (WAR_POS_ADJ[pos] ?? 0) * (g / c.lgG);
-  const repRuns = 18.5 * (pa / 600);
+  // 1) 打撃得点価値（wOBA近似：1.8*OBP+SLG）
+  const lgBatIndex = (lgOps * 0.455 * 1.8) + (lgOps * 0.545);
+  const playerBatIndex = (obp * 1.8) + slg;
+  let battingRuns = pa > 0 ? (playerBatIndex - lgBatIndex) * (pa / 4.2) : 0;
+  const tInfo = p && p.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(p.teamKey) : null;
+  if (tInfo && typeof tInfo.pfHR === "number" && tInfo.pfHR > 0 && pa > 0) {
+    // 打者有利球場は微減点、投手有利球場は微加点（最大±4点）
+    const parkAdj = Math.max(-4, Math.min(4, -(tInfo.pfHR - 1) * 10 * (pa / 600)));
+    battingRuns += parkAdj;
+  }
 
-  const round1 = (v) => (Math.round(v * 10) / 10) || 0;
+  // 2) 走塁得点価値
+  const sb = stats.sb || 0;
+  const cs = typeof stats.batterCs === "number" ? stats.batterCs : (isCatcherPos ? 0 : (stats.cs || 0));
+  const sbRuns = (sb * 0.20) - (cs * 0.42);
+  let gdpRuns = 0;
+  if (pa >= 100) {
+    gdpRuns = Math.max(-3.5, Math.min(3.5, ((pa / 600) * 11.5 - (stats.gdp || 0)) * 0.35));
+  }
+  const ubrRuns = Math.max(-5, Math.min(5, (((s.speed || 50) - 50) * 0.11) * (g / baseGames)));
+  const baseRunningRuns = sbRuns + gdpRuns + ubrRuns;
+
+  // 3) 守備＋位置補正（DHはuzr=0＋DH位置補正）
+  const fielding = s.defense || s.fielding || 50;
+  const arm = s.arm || fielding;
+  let fieldingAndPosRuns;
+  if (typeof calcDefensiveWAR === "function" && (isDH || typeof stats.uzr === "number")) {
+    fieldingAndPosRuns = calcDefensiveWAR(stats, p, leagueMode, cfg.rpw) * cfg.rpw;
+  } else {
+    const statFld = (((fielding + arm) / 2) - 50) * 0.18 * (g / baseGames);
+    const posRuns = typeof calcDefenseSeasonPosAdjustment === "function"
+      ? calcDefenseSeasonPosAdjustment(stats, p, leagueMode)
+      : (WAR_POS_ADJ[pos] ?? 0) * (g / baseGames);
+    fieldingAndPosRuns = (isDH ? 0 : statFld) + posRuns;
+  }
+
+  // 4) 代替水準（代走・守備固めの最低保証つき）
+  const replacementRuns = cfg.repBatRunsPer600PA * Math.max(pa / 600, (g / baseGames) * 0.25);
+
+  const clampWar = (v) => Math.max(-4.0, Math.min(14.0, v));
+  const round1 = (v) => (Math.round(clampWar(v) * 10) / 10) || 0;
+  const total = (battingRuns + baseRunningRuns + fieldingAndPosRuns + replacementRuns) / cfg.rpw;
   return {
-    total: round1((batRuns + bsrRuns + fldRuns + posRuns + repRuns) / c.rpw),
-    bat: round1(batRuns / c.rpw),
-    bsr: round1(bsrRuns / c.rpw),
-    fld: round1((fldRuns + posRuns) / c.rpw)
+    total: round1(total),
+    bat: round1(battingRuns / cfg.rpw),
+    bsr: round1(baseRunningRuns / cfg.rpw),
+    fld: round1(fieldingAndPosRuns / cfg.rpw)
   };
 }
 
@@ -1011,30 +1055,56 @@ function calculateBatterWAR(stats, p = player, leagueMode = "NPB") {
 }
 
 function calculatePitcherWAR(stats, p = player, leagueMode = "NPB") {
-  const c = WAR_LEAGUE_CONSTANTS[leagueMode];
-  if (!stats || !c) return null;
+  const cfg = WAR_LEAGUE_CONFIG[leagueMode];
+  if (!stats || !cfg) return null;
   const ip = (stats.ipOuts || 0) / 3;
   if (ip <= 0) return null;
 
-  const era = parseFloat(calcPitcherRates(stats).era);
-  if (isNaN(era)) return null;
-
+  const envScale = getWarEnvScale(stats, p);
+  const lgEra = cfg.lgEra * envScale;
+  const er = stats.er || 0;
+  const era = (er * 9) / ip;
   const hr = stats.hr || 0;
-  const bb = (stats.bb || 0) + (stats.hbp || 0);
+  const bbHbp = (stats.bb || 0) + (stats.hbp || 0);
   const so = stats.so || 0;
   const hasFipInputs = stats.hr !== undefined && stats.bb !== undefined && stats.so !== undefined;
-  const fip = hasFipInputs ? ((13 * hr + 3 * bb - 2 * so) / ip + c.fipC) : era;
-  const hybridERA = era * 0.65 + fip * 0.35;
+  const rawFip = hasFipInputs
+    ? Math.max(0.5, Math.min(9.0, ((13 * hr + 3 * bbHbp - 2 * so) / ip) + (lgEra - 0.15)))
+    : era;
+  let effRunsPer9 = era * 0.65 + rawFip * 0.35;
+
+  // 球場補正（打者有利球場は軽く良化・投手有利球場は軽く悪化）
+  const tInfo = p && p.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(p.teamKey) : null;
+  if (tInfo && typeof tInfo.pfHR === "number" && tInfo.pfHR > 0) {
+    effRunsPer9 *= 1 - Math.max(-0.04, Math.min(0.04, (tInfo.pfHR - 1) * 0.10));
+  }
 
   const g = stats.g || 0;
   const gs = stats.gs || 0;
-  const gsRatio = g > 0 ? (gs / g) : 0;
-  const replERA = c.lgERA + (1.05 * gsRatio) + (0.65 * (1 - gsRatio));
+  const isStarter = g > 0 && gs >= g * 0.5;
+  const round1 = (v) => (Math.round(Math.max(-4.0, Math.min(14.0, v)) * 10) / 10) || 0;
+
+  if (isStarter) {
+    const runsAboveRep = (cfg.repSpEra - effRunsPer9) * (ip / 9);
+    const dynRpw = Math.max(cfg.rpw * 0.80, Math.min(cfg.rpw * 1.15, (lgEra + effRunsPer9) * 1.15 + 1.8));
+    return round1(runsAboveRep / dynRpw);
+  }
+
   const sv = stats.sv || 0;
   const hld = stats.hld || 0;
-  const li = gsRatio >= 0.5 ? 1.00 : Math.min(1.30, 1.00 + (sv * 0.007) + (hld * 0.005));
+  const isCloser = sv >= 20 || ((p && p.pitcherRole === "CP") && sv >= 10);
+  let levMult;
+  if (isCloser) levMult = sv >= 35 ? 1.65 : 1.55;
+  else if (hld >= 20 || (hld + sv) >= 22) levMult = 1.38;
+  else if (hld >= 8) levMult = 1.18;
+  else levMult = 0.90;
 
-  return Math.round((((replERA - hybridERA) / 9) * ip * li / c.rpw) * 10) / 10;
+  const runsAboveRep = (cfg.repRpEra - effRunsPer9) * (ip / 9);
+  let appliedLev = levMult;
+  if (runsAboveRep < 0) {
+    appliedLev = levMult >= 1.38 ? Math.min(levMult, 1.35) : (levMult <= 0.90 ? 0.85 : levMult);
+  }
+  return round1((runsAboveRep * appliedLev) / (cfg.rpw * 0.92));
 }
 
 function calculateHistoryRecordWAR(h, p = player) {

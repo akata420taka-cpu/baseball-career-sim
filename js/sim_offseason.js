@@ -20,8 +20,15 @@ function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
     const avg = parseFloat(r2.avg) || 0;
     const ops = parseFloat(r2.ops) || 0;
     const sb = farmStats.sb || 0;
-    goodFarm = (ab >= 80 && (ops >= 0.750 || avg >= 0.295)) || (ab >= 60 && avg >= 0.255 && sb >= 18);
-    poorFarm = ab < 40 || (ops < 0.650 && !(avg >= 0.260 && sb >= 15));
+    const normPosIk = normalizeDefensePosKey(p.posKey, p.posName);
+    const isUpMidIk = ["C", "SS", "2B", "CF"].includes(normPosIk);
+    const uzr2Ik = farmStats.uzr || 0;
+    const obp2Ik = parseFloat(r2.obp) || 0;
+    const isDefGoodFarm = ab >= 60 && (ops >= 0.630 || avg >= 0.240)
+      && ((p.stats.defense || 0) >= 70 || (isUpMidIk && (p.stats.defense || 0) >= 65) || uzr2Ik >= 4.5);
+    const isSpdGoodFarm = ab >= 60 && (avg >= 0.245 || obp2Ik >= 0.315) && sb >= 16;
+    goodFarm = (ab >= 85 && (ops >= 0.790 || avg >= 0.305)) || isSpdGoodFarm || isDefGoodFarm;
+    poorFarm = ab < 40 || (ops < 0.650 && !isSpdGoodFarm && !isDefGoodFarm && !(avg >= 0.250 && sb >= 14) && !(uzr2Ik >= 3.5 && ops >= 0.590));
   } else {
     const ip = (farmStats.ipOuts || 0) / 3;
     const eraVal = parseFloat(calcPitcherRates(farmStats).era);
@@ -37,9 +44,9 @@ function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
   const canPromoteByFarm = goodFarm && (ikYears <= 2 || ovr >= 52);
 
   const specHasMinBat = !specialistReason || isP || !specialistReason.includes("鉄壁の守備力")
-    || ((p.stats.contact || 0) >= 40 && ((farmStats.ab || 0) < 25 || (parseFloat(calcRates(farmStats).ops) || 0) >= 0.580));
+    || ((p.stats.contact || 0) >= 38 && ((farmStats.ab || 0) < 25 || (parseFloat(calcRates(farmStats).ops) || 0) >= 0.570));
 
-  if (!hasMajorInjuryNow && (ovr >= reqOvrForPromote || canPromoteByFarm || (specialistReason && specHasMinBat && ovr >= 53 && !poorFarm))) {
+  if (!hasMajorInjuryNow && (ovr >= reqOvrForPromote || canPromoteByFarm || (specialistReason && specHasMinBat && ovr >= 51 && !poorFarm))) {
     const newNum = assignRealisticUniformNumber(p, {
       teamKey: p.teamKey,
       leagueMode: p.leagueMode || "NPB",
@@ -2051,6 +2058,19 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
         const opsA = parseFloat(calcRates(lastSeasonStats).ops) || 0;
         goodPerfA = paA >= 300 && (opsA >= 0.800 || (lastSeasonStats.hr || 0) >= 18);
         greatPerfA = paA >= 360 && (opsA >= 0.920 || (lastSeasonStats.hr || 0) >= 28);
+        const normPosTA = normalizeDefensePosKey(player.posKey, player.posName);
+        const isUpMidTA = ["C", "SS", "2B", "CF"].includes(normPosTA);
+        const sbTA = lastSeasonStats.sb || 0;
+        const uzrTA = lastSeasonStats.uzr || 0;
+        if (paA >= 300) {
+          if (sbTA >= 28 && opsA >= 0.730) goodPerfA = true;
+          if (isUpMidTA && (uzrTA >= 6.0 || (player.stats.defense || 0) >= 74) && opsA >= 0.710) goodPerfA = true;
+        }
+        if (paA >= 360) {
+          if (sbTA >= 40 && opsA >= 0.790) greatPerfA = true;
+          if (uzrTA >= 10.0 && opsA >= 0.770) greatPerfA = true;
+        }
+        if (greatPerfA) goodPerfA = true;
       }
     }
 
@@ -3205,7 +3225,13 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
         const isSuperstarPerf = isEarlyPostingAge
           ? (lastPa >= 420 && ((lastOps >= 0.940 && hasMajorTitle) || (Boolean(player.wbcProven) && lastOps >= 0.860)))
           : (lastPa >= 420 && (lastOps >= 0.860 || hasMajorTitle));
-        postingEligible = hasCareerTrack && isSuperstarPerf;
+        const normPosPost = normalizeDefensePosKey(player.posKey, player.posName);
+        const hasGgPost = lastTitles.some(t => t && t.name && (t.name.startsWith("GG") || t.name.startsWith("金手套")));
+        const hasSbTitlePost = lastTitles.some(t => t && t.name && t.name.startsWith("盗塞王"));
+        const isDefSpdElite = lastPa >= 420 && lastOps >= 0.750 && !isEarlyPostingAge
+          && ((["C", "SS", "CF"].includes(normPosPost) && ((lastSeasonStats.uzr || 0) >= 8.0 || (player.stats.defense || 0) >= 76))
+            || (lastSeasonStats.sb || 0) >= 30 || hasGgPost || hasSbTitlePost);
+        postingEligible = hasCareerTrack && (isSuperstarPerf || isDefSpdElite);
       }
     }
 
@@ -3252,7 +3278,12 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       const lastPa = lastSeasonStats
         ? ((lastSeasonStats.ab || 0) + (lastSeasonStats.bb || 0) + (lastSeasonStats.hbp || 0) + (lastSeasonStats.sf || 0))
         : 0;
-      hasMlbInterest = lastPa >= 300 && (
+      const normPosMi = normalizeDefensePosKey(player.posKey, player.posName);
+      const hasGgMi = hasRecentTitles && lastTitles.some(t => t && t.name && (t.name.startsWith("GG") || t.name.startsWith("金手套") || t.name.startsWith("盗塞王")));
+      const isDefSpdMlbInt = lastPa >= 300 && lastOps >= 0.750
+        && ((["C", "SS", "CF"].includes(normPosMi) && ((lastSeasonStats.uzr || 0) >= 8.0 || (player.stats.defense || 0) >= 76))
+          || (lastSeasonStats.sb || 0) >= 30 || hasGgMi);
+      hasMlbInterest = isDefSpdMlbInt || lastPa >= 300 && (
         lastOps >= 0.780 ||
         hasRecentTitles ||
         player.career1.h >= 1000 ||
@@ -3313,6 +3344,11 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
             if ((lastSeasonStats.hr || 0) >= 25 || (lastSeasonStats.sb || 0) >= 28) {
               perfInterest += 0.4;
             }
+            const normPosFa = normalizeDefensePosKey(player.posKey, player.posName);
+            const uzrFa = lastSeasonStats.uzr || 0;
+            if (uzrFa >= 10.0) perfInterest += 0.7;
+            else if (uzrFa >= 6.0 || (["C", "SS", "CF"].includes(normPosFa) && uzrFa >= 4.0)) perfInterest += 0.4;
+            if (typeof getSubPositions === "function" && getSubPositions(player).length >= 2) perfInterest += 0.25;
           }
         }
       }
@@ -5580,7 +5616,8 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
       indTitles.push("独立LMVP");
       titleBonusPt += 5;
     }
-    isGoodSeasonPerf = (c1.ab || 0) >= 140 && opsVal >= 0.800;
+    isGoodSeasonPerf = ((c1.ab || 0) >= 140 && opsVal >= 0.800)
+      || ((c1.ab || 0) >= 120 && (((c1.sb || 0) >= 22 && avgVal >= 0.265) || ((player.stats.defense || 0) >= 68 && avgVal >= 0.260)));
     isStrongPerf = indTitles.length > 0 || ((c1.ab || 0) >= 160 && opsVal >= 0.900);
     playerContribBoost = (c1.ab || 0) >= 80
       ? Math.max(-6, Math.min(18, (opsVal - 0.720) * 32)) + indTitles.length * 3.5
@@ -6024,7 +6061,16 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
       ? (isLowLgSuperDom ? 8 : (indTitles.length > 0 ? 1 : 0))
       : (indTitles.length > 0 ? 4 : (isGoodSeasonPerf ? 2 : 0));
     const stepUpDraftBonus = (player.indieStepUpBoostYears || 0) > 0 ? 3 : 0;
-    const addPtInd = Math.round((basePtInd + Math.round(titleBonusPt * (isLowLg && !isLowLgSuperDom ? 0.15 : 0.5))) * (indieProf.scoutMult || 1.0)) + stepUpDraftBonus;
+    let specPtInd = 0;
+    if (!isP && paInd >= 100 && avgInd >= 0.230) {
+      const normPosInd = normalizeDefensePosKey(player.posKey, player.posName);
+      const isUpMidInd = ["C", "SS", "CF"].includes(normPosInd);
+      if ((player.stats.speed || 0) >= 72) specPtInd += 2;
+      if ((player.stats.defense || 0) >= 70) specPtInd += isUpMidInd ? 3 : 2;
+      specPtInd = Math.min(3, specPtInd);
+      if (isLowLg && !isLowLgSuperDom) specPtInd = Math.min(1, specPtInd);
+    }
+    const addPtInd = Math.round((basePtInd + Math.round(titleBonusPt * (isLowLg && !isLowLgSuperDom ? 0.15 : 0.5))) * (indieProf.scoutMult || 1.0)) + stepUpDraftBonus + specPtInd;
     amateur.scoutPoint = Math.max(12, (amateur.scoutPoint || 20) + addPtInd);
     if (agePlayed >= 24) amateur.scoutPoint = Math.max(12, amateur.scoutPoint - 4);
     indTitles.forEach(t => { if (Array.isArray(amateur.indTitles) && !amateur.indTitles.includes(t)) amateur.indTitles.push(t); });
