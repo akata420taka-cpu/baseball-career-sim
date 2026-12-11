@@ -5564,7 +5564,7 @@ function updateUI() {
   document.getElementById("careerUZR1").innerHTML = renderUZRCellHtml(player.career1, player.posKey, true);
   document.getElementById("careerCSPCT1").innerText = player.posKey === "C" ? carRates1.csPct : "-";
   if (typeof calculateHistoryRecordWAR === "function" && typeof getCareerWARSummary === "function") {
-    const curWarB = calculateHistoryRecordWAR({ leagueMode: player.leagueMode || "NPB", teamKey: player.teamKey, posName: player.posName, posKey: player.posKey, stats1: curDisplay1 }, player);
+    const curWarB = calculateHistoryRecordWAR({ leagueMode: player.leagueMode || "NPB", posName: player.posName, stats1: curDisplay1 }, player);
     const curWarBd = typeof calculateBatterWARBreakdown === "function"
       ? calculateBatterWARBreakdown(curDisplay1, player, player.leagueMode || "NPB")
       : null;

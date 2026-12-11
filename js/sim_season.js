@@ -80,22 +80,11 @@ function evaluateAndUnlockChallenges(p = player, ctx = {}) {
   let mlbCareerWar = 0;
   let hasNpbMvpOrSawamura = false;
   let hasActiveStarNpbOrMlb = false;
-  let usedWarSummary = false;
-  if (typeof getCareerWARSummary === "function") {
-    const sumWar = getCareerWARSummary(p)?.byLeague?.MLB;
-    if (typeof sumWar === "number" && Number.isFinite(sumWar)) {
-      mlbCareerWar = sumWar;
-      usedWarSummary = true;
-    }
-  }
   if (Array.isArray(p.history)) {
     p.history.forEach(h => {
       if (!h) return;
       const lg = h.leagueMode || (h.isMLB ? "MLB" : "NPB");
-      const hWar = typeof h.war === "number"
-        ? h.war
-        : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, p)?.war : null);
-      if (!usedWarSummary && lg === "MLB" && typeof hWar === "number") mlbCareerWar += hWar;
+      if (lg === "MLB" && typeof h.war === "number") mlbCareerWar += h.war;
       const tNames = (Array.isArray(h.titles) ? h.titles : [])
         .map(t => typeof t === "string" ? t : (t?.name || ""))
         .filter(nm => typeof isOfficialSeasonTitleName === "function"
@@ -104,12 +93,12 @@ function evaluateAndUnlockChallenges(p = player, ctx = {}) {
       if (lg === "NPB" && tNames.some(nm => nm.includes("MVP") || nm.includes("沢村賞"))) {
         hasNpbMvpOrSawamura = true;
       }
-      if ((lg === "NPB" || lg === "MLB") && ((h.stats1?.g || 0) >= 80 || (h.stats1?.ipOuts || 0) >= 180 || (typeof hWar === "number" && hWar >= 2.5) || tNames.length > 0)) {
+      if ((lg === "NPB" || lg === "MLB") && ((h.stats1?.g || 0) >= 80 || (h.stats1?.ipOuts || 0) >= 180 || (typeof h.war === "number" && h.war >= 2.5) || tNames.length > 0)) {
         hasActiveStarNpbOrMlb = true;
       }
     });
   }
-  if (!usedWarSummary && p.leagueMode === "MLB" && typeof getSeasonTotalWAR === "function" && cur1 && (cur1.g || 0) > 0) {
+  if (p.leagueMode === "MLB" && typeof getSeasonTotalWAR === "function" && cur1 && (cur1.g || 0) > 0) {
     mlbCareerWar += getSeasonTotalWAR(p, p.calendarYear, "MLB", cur1) || 0;
   }
   if ((p.npbMvpCount || 0) > 0 || (p.sawamuraCount || 0) > 0) hasNpbMvpOrSawamura = true;
@@ -3158,7 +3147,7 @@ function calcDefensiveWAR(statsObj, playerObj = (typeof player !== "undefined" ?
   if (normPos === "P") return 0;
 
   const rawUzr = Number.isFinite(Number(statsObj.uzr)) ? Number(statsObj.uzr) : 0;
-  const pureUzr = normPos === "DH" ? 0 : (typeof getAdjustedUzrRuns === "function" ? getAdjustedUzrRuns(rawUzr) : rawUzr);
+  const pureUzr = normPos === "DH" ? 0 : rawUzr;
   const posAdj = calcDefenseSeasonPosAdjustment(statsObj, playerObj, leagueModeOverride);
   const lgForRpw = leagueModeOverride || (playerObj && playerObj.leagueMode) || "NPB";
   const safeRpw = (Number.isFinite(Number(runsPerWin)) && Number(runsPerWin) > 0) ? Number(runsPerWin) : getDefenseLeagueRpw(lgForRpw);
@@ -5991,7 +5980,7 @@ async function checkAsianBuyoutOfferFor4A(prevTeamG, skipEvent = false) {
     teamKey: pickKey,
     salary: offerSal,
     years: 1,
-    contractYearsLeft: 0,
+    contractYearsLeft: 1,
     isIkusei: false,
     kboSlotType: (returnCalc4A.slotType && returnCalc4A.slotType !== "DOMESTIC") ? returnCalc4A.slotType : null,
     defaultKboForeignSlot: "FOREIGN",

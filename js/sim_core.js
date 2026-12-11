@@ -952,18 +952,6 @@ const WAR_LEAGUE_CONFIG = {
   CPBL: { baseGames: 120, rpw: 9.2,  lgOps: 0.705, lgEra: 3.65, repBatRunsPer600PA: 15.5, repSpEra: 4.80, repRpEra: 4.35 }
 };
 
-const WAR_FORMULA_VERSION = 2;
-
-/** UZRを0.75倍に縮小し、±14超はソフトキャップ（半減）して返す */
-function getAdjustedUzrRuns(rawUzr) {
-  const num = Number(rawUzr);
-  if (!Number.isFinite(num)) return 0;
-  const scaled = num * 0.75;
-  if (scaled > 14) return 14 + (scaled - 14) * 0.5;
-  if (scaled < -14) return -14 + (scaled + 14) * 0.5;
-  return scaled;
-}
-
 // 既存参照（sim_awards / ui 等）互換用：WAR_LEAGUE_CONFIG から導出
 const WAR_LEAGUE_CONSTANTS = {
   NPB:  { lgG: WAR_LEAGUE_CONFIG.NPB.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.NPB.lgOps,  lgERA: WAR_LEAGUE_CONFIG.NPB.lgEra,  fipC: 2.85, rpw: WAR_LEAGUE_CONFIG.NPB.rpw },
@@ -1008,11 +996,8 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   const slg = parseFloat(r.slg) || 0;
   const s = (p && (p.statsSnapshot || p.stats)) || {};
   const pos = (p && (p.posName || p.pos)) || "左翼手";
-  const normPosWar = typeof normalizeDefensePosKey === "function"
-    ? normalizeDefensePosKey(stats.posKey || (p && p.posKey) || "", stats.posName || (p && (p.posName || p.pos)) || "")
-    : "";
-  const isCatcherPos = normPosWar ? normPosWar === "C" : (pos === "捕手" || pos === "C");
-  const isDH = normPosWar ? normPosWar === "DH" : (pos === "指名打者" || pos === "DH");
+  const isCatcherPos = pos === "捕手" || pos === "C";
+  const isDH = pos === "指名打者" || pos === "DH";
 
   // 1) 打撃得点価値（wOBA近似：1.8*OBP+SLG）
   const lgBatIndex = (lgOps * 0.455 * 1.8) + (lgOps * 0.545);

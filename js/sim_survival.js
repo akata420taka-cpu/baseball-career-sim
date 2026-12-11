@@ -129,7 +129,7 @@ function checkSenryokugai() {
     if (foreignW0N !== null) {
       if (foreignW0N >= 2.0) npbForeignCutProb = 0;
       else if (foreignW0N >= 0.5) npbForeignCutProb = Math.min(npbForeignCutProb, 32);
-      else if (npbForeignCutProb > 0) npbForeignCutProb = Math.max(npbForeignCutProb, 78);
+      else npbForeignCutProb = Math.max(npbForeignCutProb, 78);
     }
     if (npbForeignCutProb > 0) npbForeignCutProb = Math.min(96, npbForeignCutProb + foreignAgePenalty + foreignDeclineCutBonus);
     else if (foreignDeclineCutBonus > 0 && Math.random() * 100 < foreignDeclineCutBonus) return true;
@@ -180,8 +180,8 @@ function checkSenryokugai() {
       ? getSeasonTotalWAR(player, player.calendarYear || null, "KBO", c1K)
       : null;
     if (foreignW0K !== null) {
-      if (foreignW0K >= 2.2) kboCutProb = 0;
-      else if (foreignW0K < 0.8 && kboCutProb > 0) kboCutProb = Math.max(kboCutProb, isAsiaSlot ? 72 : 80);
+      if (foreignW0K < 0.8) kboCutProb = Math.max(kboCutProb, isAsiaSlot ? 72 : 80);
+      else if (foreignW0K >= 2.2) kboCutProb = 0;
     }
     if (kboCutProb > 0) kboCutProb = Math.min(96, kboCutProb + foreignAgePenalty + foreignDeclineCutBonus);
     else if (foreignDeclineCutBonus > 0 && Math.random() * 100 < foreignDeclineCutBonus) return true;
@@ -209,8 +209,8 @@ function checkSenryokugai() {
       ? getSeasonTotalWAR(player, player.calendarYear || null, "CPBL", c1C)
       : null;
     if (foreignW0C !== null) {
-      if (foreignW0C >= 2.0) cpblCutProb = 0;
-      else if (foreignW0C < 0.5 && cpblCutProb > 0) cpblCutProb = Math.max(cpblCutProb, 76);
+      if (foreignW0C < 0.5) cpblCutProb = Math.max(cpblCutProb, 76);
+      else if (foreignW0C >= 2.0) cpblCutProb = 0;
     }
     if (cpblCutProb > 0) cpblCutProb = Math.min(96, cpblCutProb + foreignAgePenalty + foreignDeclineCutBonus);
     else if (foreignDeclineCutBonus > 0 && Math.random() * 100 < foreignDeclineCutBonus) return true;
@@ -1265,14 +1265,14 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
       const testTeamKey = availCampTeams[Math.floor(Math.random() * availCampTeams.length)];
       const testTeamName = teamsData[testTeamKey].name;
       const campIntroTxt = (!skipTryoutConfirm && npbCutPhaseInfo)
-        ? `【${npbCutPhaseInfo.waveLabel}】\n${npbCutPhaseInfo.leadText}${cutReasonText ? `\n\n【戦力外の主な理由】\n${cutReasonText}${npbCutPhaseInfo.extraReason ? `（${npbCutPhaseInfo.extraReason}）` : ""}` : ""}\n\nそんな中、11月の選手会主催 合同トライアウトを待たずに、`
-        : "戦力外通告を受けて現役続行を模索する中、11月の選手会主催 合同トライアウトを待たずに、";
+        ? `【${npbCutPhaseInfo.waveLabel}】\n${npbCutPhaseInfo.leadText}${cutReasonText ? `\n\n【戦力外の主な理由】\n${cutReasonText}${npbCutPhaseInfo.extraReason ? `（${npbCutPhaseInfo.extraReason}）` : ""}` : ""}\n\nそんな中、11月の12球団合同トライアウトを待たずに、`
+        : "戦力外通告を受けて現役続行を模索する中、11月の12球団合同トライアウトを待たずに、";
       const campChoice = await triggerEvent({
         title: "🏕️ 他球団・秋季キャンプ個別入団テストの打診",
         text: `${campIntroTxt}【${testTeamName}】の秋季キャンプでの個別入団テスト（紅白戦・実戦形式）への参加打診が届きました！\n\nテストに合格すれば合同トライアウトを待たずに入団が決まります（不合格の場合は合同トライアウトへ進みます）。`,
         choices: [
           { label: `🏕️ ${testTeamName}の秋季キャンプ個別入団テストを受験する`, value: "take_test" },
-          { label: "🔥 個別テストを辞退し、選手会主催 合同トライアウトへ進む", value: "to_tryout" },
+          { label: "🔥 個別テストを辞退し、12球団合同トライアウトへ進む", value: "to_tryout" },
           ...getSecondCareerModalChoices(player).choices
         ]
       });
@@ -1310,7 +1310,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
             "🎉 秋季キャンプ個別入団テスト合格！！",
             `${testTeamName}の秋季キャンプ（紅白戦・実戦テスト）で首脳陣の目に留まり、見事テスト合格を勝ち取りました！\n\n合同トライアウトを待たずに獲得オファーが提示されています。\n・契約球団：${testTeamName}（${campContractLabel} / 単年 年俸${formatMoney(campOfferedSal)}円）`,
             `✍️ ${testTeamName}へ入団する！`,
-            "🔥 辞退して選手会主催 合同トライアウトへ進む"
+            "🔥 辞退して12球団合同トライアウトへ進む"
           );
           if (acceptCampContract) {
             player.leagueMode = "NPB";
@@ -1363,7 +1363,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
         } else {
           await showAlertModal(
             "😢 秋季キャンプ個別入団テスト不合格",
-            `${testTeamName}の秋季キャンプ個別入団テストに参加し実戦形式でアピールしましたが、今回の獲得は見送り（不合格）となりました…。\n\n気持ちを切り替えて、11月の選手会主催 合同トライアウトでの再起を目指します。`,
+            `${testTeamName}の秋季キャンプ個別入団テストに参加し実戦形式でアピールしましたが、今回の獲得は見送り（不合格）となりました…。\n\n気持ちを切り替えて、11月の12球団合同トライアウトでの再起を目指します。`,
             "合同トライアウトへ"
           );
           if (npbCutPhaseInfo) npbCutPhaseInfo.testedAutumnCampFailed = true;
@@ -1959,15 +1959,15 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
         : `球団から来季の契約を結ばない旨を伝えられました。\n\n【戦力外の主な理由】\n${reasonLine}\n\n選手会トライアウト・球団入団テストを受験して他球団を探しますか？`));
   if (!isAsianMode && !isFreeAgentCut && cutPhaseInfo) {
     if (cutPhaseInfo.testedAutumnCampFailed) {
-      tryoutTitle = "🔥 選手会主催 合同トライアウト受験判断";
-      tryoutBody = "秋季キャンプ個別入団テストは惜しくも不合格となりましたが、現役続行を懸けた11月の選手会主催 合同トライアウトが控えています。\n\n選手会主催 合同トライアウトを受験して他球団へアピールしますか？";
+      tryoutTitle = "🔥 12球団合同トライアウト受験判断";
+      tryoutBody = "秋季キャンプ個別入団テストは惜しくも不合格となりましたが、現役続行を懸けた11月の12球団合同トライアウトが控えています。\n\n選手会・12球団合同トライアウトを受験して他球団へアピールしますか？";
     } else if (cutPhaseInfo.declinedCampPass || cutPhaseInfo.campOfferDeclined) {
-      tryoutTitle = "🔥 選手会主催 合同トライアウト受験判断";
-      tryoutBody = "他球団の秋季キャンプ個別入団テストを見送り、11月の選手会主催 合同トライアウトに臨みます。\n\n合同トライアウトを受験して他球団を探しますか？";
+      tryoutTitle = "🔥 12球団合同トライアウト受験判断";
+      tryoutBody = "他球団の秋季キャンプ個別入団テストを見送り、11月の12球団合同トライアウトに臨みます。\n\n合同トライアウトを受験して他球団を探しますか？";
     } else {
       tryoutTitle = `🚨 ${cutPhaseInfo.waveLabel}`;
       const extraNoteTry = cutPhaseInfo.extraReason ? `\n（編成背景：${cutPhaseInfo.extraReason}）` : "";
-      tryoutBody = `${cutPhaseInfo.leadText}\n\n【戦力外の主な理由】\n${reasonLine}${extraNoteTry}\n\n11月の選手会主催 合同トライアウトを受験して他球団を探しますか？`;
+      tryoutBody = `${cutPhaseInfo.leadText}\n\n【戦力外の主な理由】\n${reasonLine}${extraNoteTry}\n\n11月の選手会・12球団合同トライアウトを受験して他球団を探しますか？`;
     }
   }
   const confirmTryout = skipConfirm ? true : await showConfirmModal(
@@ -3949,12 +3949,12 @@ function evaluateNpbFarmExpRelease(p = player, c2 = {}, opts = {}) {
     }
   }
 
-  if (farmExpYearNo >= 2 && agePlayed >= 25) {
+  if (farmExpYearNo >= 2) {
     return {
       isReleased: true,
       isRetentionLine: false,
       cutProb: 1.0,
-      reason: `${agePlayed}歳でNPB2軍参入球団での在籍${farmExpYearNo}年目を迎え、NPB12球団入り・復帰には至らず構想外判断`
+      reason: `NPB2軍参入球団での在籍${farmExpYearNo}年目の契約上限を迎え、NPB入り・復帰には至らず退団判断`
     };
   }
   if (agePlayed >= 28 && !isRetentionLine) {

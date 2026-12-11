@@ -825,10 +825,8 @@ function loadGameState() {
       if (!["OVER", "THREE_QUARTER", "SIDE", "UNDER"].includes(p.pitchForm)) p.pitchForm = "THREE_QUARTER";
       if (typeof p.formSwitchAdaptYears !== "number") p.formSwitchAdaptYears = 0;
       if (Array.isArray(p.history) && typeof calculateHistoryRecordWAR === "function") {
-        const targetWarVer = typeof WAR_FORMULA_VERSION === "number" ? WAR_FORMULA_VERSION : 2;
-        const needWarRecalc = p.warFormulaVersion !== targetWarVer;
         p.history.forEach(h => {
-          if (h && (needWarRecalc || typeof h.war !== "number")) {
+          if (h && typeof h.war !== "number") {
             const wInfo = calculateHistoryRecordWAR(h, p);
             if (wInfo && typeof wInfo.war === "number") {
               h.war = wInfo.war;
@@ -837,7 +835,6 @@ function loadGameState() {
             }
           }
         });
-        p.warFormulaVersion = targetWarVer;
       }
       if (p.krMilitaryStatus && !p.militaryStatus) p.militaryStatus = p.krMilitaryStatus;
       if (p.militaryStatus === "SERVED") p.militaryStatus = "COMPLETED";
