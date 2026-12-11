@@ -979,7 +979,7 @@ function applyAsianImportContract(offer, opts = {}) {
     teamKey: offer.teamKey,
     salary: offer.salary,
     years: offer.years || 1,
-    contractYearsLeft: offer.years || 1,
+    contractYearsLeft: (offer.years || 1) > 1 ? (offer.years || 1) : 0,
     isIkusei: Boolean(offer.isIkusei),
     kboSlotType: offer.kboSlotType,
     defaultKboForeignSlot: "FOREIGN",
@@ -2942,7 +2942,7 @@ async function returnToNPBFromMLB(isFromDFA = false, opts = {}) {
   recordPlayerTeamMove(false, true);
   player.rivalRating = chosen.rivalRating || generateRivalRating(false);
   player.salary = chosen.annualSalary;
-  player.contractYearsLeft = chosen.years;
+  player.contractYearsLeft = chosen.years > 1 ? chosen.years : 0;
   player.contractAnnualSalary = chosen.annualSalary;
   player.isMultiYearContract = chosen.years >= 2;
   if (player.savedNpbFaState && typeof player.savedNpbFaState === "object") {

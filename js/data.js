@@ -4375,7 +4375,7 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     const isChamp = Boolean(h.isChamp || h.isJapanChamp || h.isWsChamp || h.wonChampionship);
     const wVal = typeof h.war === "number"
       ? h.war
-      : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, Boolean(p?.isPitcher)) : null);
+      : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, p)?.war ?? null) : null);
     pushBucket(yr, lg, s, h.titles, wVal, isChamp, true);
   });
 
@@ -4390,8 +4390,8 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     if (!isDuplicateSnap && leagues.includes(liveLg)) {
       chronologicalProLeagues.push(liveLg);
       const isSnapCompleted = Boolean(liveS._isSeasonSnapshot);
-      const liveWar = typeof getSeasonTotalWAR === "function"
-        ? getSeasonTotalWAR(liveS, Boolean(p?.isPitcher), liveLg)
+      const liveWar = typeof calculateHistoryRecordWAR === "function"
+        ? (calculateHistoryRecordWAR({ leagueMode: liveLg, teamKey: p?.teamKey, posName: p?.posName, posKey: p?.posKey, stats1: liveS }, p)?.war ?? null)
         : null;
       pushBucket(liveYear, liveLg, liveS, seasonTitles, liveWar, false, isSnapCompleted);
     }
@@ -4412,7 +4412,7 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
 
     const war = b.hasWar
       ? b.warSum
-      : (typeof getSeasonTotalWAR === "function" ? getSeasonTotalWAR(s, Boolean(p?.isPitcher), b.leagueMode) : 0);
+      : (typeof calculateHistoryRecordWAR === "function" ? (calculateHistoryRecordWAR({ leagueMode: b.leagueMode, teamKey: p?.teamKey, posName: p?.posName, posKey: p?.posKey, stats1: s }, p)?.war ?? 0) : 0);
     const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
     const avg = (s.ab || 0) > 0 ? (s.h || 0) / s.ab : 0;
     const obp = pa > 0 ? ((s.h || 0) + (s.bb || 0) + (s.hbp || 0)) / pa : 0;
@@ -4665,10 +4665,10 @@ function buildRareMilestoneEvalContext(p, seasonStats = null, seasonTitles = [])
   const calcEntryWar = (e) => {
     if (typeof e.war === "number") return e.war;
     if (e.rawHistory && typeof calculateHistoryRecordWAR === "function") {
-      return calculateHistoryRecordWAR(e.rawHistory, Boolean(p?.isPitcher));
+      return calculateHistoryRecordWAR(e.rawHistory, p)?.war ?? 0;
     }
-    if (typeof getSeasonTotalWAR === "function" && e.stats) {
-      return getSeasonTotalWAR(e.stats, Boolean(p?.isPitcher), e.leagueMode);
+    if (typeof calculateHistoryRecordWAR === "function" && e.stats) {
+      return calculateHistoryRecordWAR({ leagueMode: e.leagueMode, teamKey: p?.teamKey, posName: p?.posName, posKey: p?.posKey, stats1: e.stats }, p)?.war ?? 0;
     }
     return 0;
   };
