@@ -1,0 +1,1087 @@
+/**
+ * MLB複数球団からのオファーを提示し、移籍先を選択させてMLBモード（162試合）へ移行する。
+ * @param {string} routeLabel
+ * @returns {Promise<{moved: boolean, log: string}>}
+ */
+function getMlbAttentionProfile(p) {
+  if (!p) return { score: 40, tier: "低" };
+  const keys = getStatKeys(Boolean(p.isPitcher));
+  const avgStat = keys.reduce((acc, k) => acc + (p.stats?.[k] || 0), 0) / Math.max(1, keys.length);
+  const lg = p.leagueMode || "NPB";
+  let score = avgStat;
+
+  const lastHist = Array.isArray(p.history) && p.history.length > 0 ? p.history[p.history.length - 1] : null;
+  const refStats = (p.current1 && ((p.current1.g || 0) >= 10 || (p.current1.ipOuts || 0) >= 30))
+    ? p.current1
+    : (p.lastStats1 || (lastHist && lastHist.stats1) || null);
+  const refTitles = (Array.isArray(p.lastTitles) && p.lastTitles.length > 0)
+    ? p.lastTitles
+    : ((lastHist && Array.isArray(lastHist.titles)) ? lastHist.titles : []);
+
+  // リーグ格差補正：KBO・CPBLはMLBスカウトの評価基準が厳しく、突出した成績がないと注目が上がらない
+  if (lg === "KBO") score -= 9;
+  else if (lg === "CPBL") score -= 13;
+
+  if (refStats) {
+    if (p.isPitcher) {
+      const era = parseFloat(calcPitcherRates(refStats).era);
+      const ipOuts = refStats.ipOuts || 0;
+      const g = refStats.g || 0;
+      const sv = refStats.sv || 0;
+      if (!isNaN(era)) {
+        if (lg === "KBO" || lg === "CPBL") {
+          if ((ipOuts >= 360 && era <= 2.20) || (g >= 45 && era <= 1.80 && sv >= 28)) score += 9;
+          else if ((ipOuts >= 300 && era <= 2.75) || (g >= 40 && era <= 2.30 && sv >= 20)) score += 5;
+          else if (ipOuts >= 240 && era <= 3.20) score += 2;
+          else if (era >= 4.20) score -= 7;
+        } else {
+          if (ipOuts < 240 && g < 30) score -= 5;
+          if (era <= 2.20 && (ipOuts >= 330 || g >= 45)) score += 8;
+          else if (era <= 2.90 && (ipOuts >= 270 || g >= 35)) score += 4;
+          else if (era >= 4.60) score -= 10;
+          else if (era >= 3.80) score -= 5;
+        }
+      }
+    } else {
+      const ops = parseFloat(calcRates(refStats).ops) || 0;
+      const pa = (refStats.ab || 0) + (refStats.bb || 0) + (refStats.hbp || 0) + (refStats.sf || 0);
+      const hr = refStats.hr || 0;
+      if (lg === "KBO" || lg === "CPBL") {
+        if (pa >= 360 && (ops >= 0.980 || (ops >= 0.920 && hr >= 32))) score += 9;
+        else if (pa >= 320 && (ops >= 0.900 || hr >= 25)) score += 5;
+        else if (pa >= 280 && ops >= 0.840) score += 2;
+        else if (ops < 0.750) score -= 6;
+      } else {
+        if (pa < 250) score -= 5;
+        if (ops >= 0.900 && pa >= 360) score += 8;
+        else if (ops >= 0.820 && pa >= 320) score += 4;
+        else if (ops < 0.650) score -= 10;
+        else if (ops < 0.720) score -= 5;
+      }
+    }
+  }
+
+  const nonMonthlyTitles = refTitles.filter(t => t && !String(t.name).startsWith("月間MVP"));
+  const hasMvp = nonMonthlyTitles.some(t => String(t.name).startsWith("MVP"));
+  if (hasMvp) score += 5;
+  if (nonMonthlyTitles.length > 0) score += Math.min(5, nonMonthlyTitles.length * 2.5);
+  if (p.wbcProven) score += (lg === "KBO" || lg === "CPBL") ? 5 : 4;
+  if (p.isIkusei) score -= 15;
+  if ((p.age || 18) >= 34) score -= ((p.age - 33) * 2);
+
+  const rounded = Math.round(score);
+  const tier = rounded >= 76 ? "特" : (rounded >= 66 ? "高" : (rounded >= 55 ? "中" : "低"));
+  return { score: rounded, tier };
+}
+
+/**
+ * NPB→MLB 挑戦時の選手クラス・不成立率・契約形態割合を判定する（2026年基準）
+ */
+function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = []) {
+  const keys = getStatKeys(Boolean(p && p.isPitcher));
+  const ovr = keys.reduce((acc, k) => acc + (p?.stats?.[k] || 0), 0) / Math.max(1, keys.length);
+  const nonMonthlyTitles = Array.isArray(lastTitles)
+    ? lastTitles.filter(t => t && !String(t.name || "").startsWith("月間MVP"))
+    : [];
+  const titleCount = nonMonthlyTitles.length;
+  const s = lastSeasonStats || p?.current1 || null;
+  let seasonWar = 0;
+  if (typeof getSeasonTotalWAR === "function" && s) {
+    seasonWar = getSeasonTotalWAR(p, p?.calendarYear || null, "NPB", s);
+  }
+  let isSlump = false;
+  if (!s) {
+    isSlump = true;
+  } else if (p && p.isPitcher) {
+    const era = parseFloat(calcPitcherRates(s).era);
+    const ipO = s.ipOuts || 0;
+    const g = s.g || 0;
+    isSlump = (ipO < 150 && g < 25) || (!isNaN(era) && era >= 4.00);
+  } else {
+    const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
+    const ops = parseFloat(calcRates(s).ops) || 0;
+    isSlump = pa < 250 || ops < 0.700;
+  }
+  if (!isSlump && (titleCount >= 2 || seasonWar >= 5.0 || ovr >= 72)) {
+    return { tier: "ELITE", failProb: 0.03, majorProbGivenOffer: 0.93, splitProbGivenOffer: 0.07, ovr, seasonWar, titleCount, isSlump };
+  }
+  if (!isSlump && (seasonWar >= 3.0 || ovr >= 64)) {
+    return { tier: "CORE", failProb: 0.17, majorProbGivenOffer: 0.76, splitProbGivenOffer: 0.14, ovr, seasonWar, titleCount, isSlump };
+  }
+  if (!isSlump && (seasonWar >= 1.5 || ovr >= 58)) {
+    return { tier: "ROTATION", failProb: 0.40, majorProbGivenOffer: 0.33, splitProbGivenOffer: 0.17, ovr, seasonWar, titleCount, isSlump };
+  }
+  return { tier: "THIN_SLUMP", failProb: 0.68, majorProbGivenOffer: 0.06, splitProbGivenOffer: 0.14, ovr, seasonWar, titleCount, isSlump };
+}
+
+/**
+ * NPB・KBO・CPBL→MLB挑戦時の契約形態・契約金・年俸・契約年数算出（2026年基準）
+ */
+function calculateMlbChallengeOffer(p = player, opts = {}) {
+  const keys = getStatKeys(p.isPitcher);
+  const ovr = keys.reduce((acc, k) => acc + (p.stats?.[k] || 0), 0) / keys.length;
+  const age = p.age || 25;
+  const homeCountry = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(p) : "JP";
+  const isIntlAmateurSubject = homeCountry !== "US" && !p.hasPlayedMLB && p.mlbDraftRound == null;
+  // 独立リーグ・兵役行を除いた NPB / KBO / CPBL 実働完了年数でプロ年数を算出
+  const isMilTeamName = (tn) => {
+    const s = String(tn || "");
+    return s.includes("尚武") || s.includes("兵役") || s.includes("一般現役兵");
+  };
+  const proHistYearsSet = new Set();
+  if (Array.isArray(p.history)) {
+    p.history.forEach((h, idx) => {
+      if (!h || isMilTeamName(h.teamName)) return;
+      const lg = h.leagueMode || (h.isMLB ? "MLB" : "NPB");
+      if (lg === "NPB" || lg === "KBO" || lg === "CPBL") {
+        proHistYearsSet.add(h.year != null ? h.year : `idx_${idx}`);
+      }
+    });
+  }
+  const cubaDomesticProYrs = (homeCountry === "CU" && p.cuDefected) ? (p.cubaDomesticYears || 0) : 0;
+  const proYears = (proHistYearsSet.size > 0
+    ? proHistYearsSet.size
+    : ((p.leagueMode === "JP_INDIE" || p.leagueMode === "NPB_FARM_EXP") ? 0 : (p.proYears ?? p.proYear ?? p.kboYearsCount ?? p.cpblServiceYears ?? 0))) + cubaDomesticProYrs;
+  const originLeague = p.leagueMode === "KBO" ? "KBO" : (p.leagueMode === "CPBL" ? "CPBL" : "NPB");
+  const lastTitles = Array.isArray(opts.lastTitles) ? opts.lastTitles : [];
+  const hasTitles = lastTitles.length > 0 || (p.totalTitles || 0) > 0;
+  const isRestrictedIntlAmateur = isIntlAmateurSubject && ((age < 25) || (proYears < 6));
+  const agentMultCh = getAgentSalaryMultiplier(p);
+  const unprovenMlb3A = isNpbUnprovenForMlb3A(p, opts.lastSeasonStats || null);
+
+  if (unprovenMlb3A) {
+    const targetMinLvl = ovr >= 55 ? "2A" : "1A";
+    const minSalUnp = targetMinLvl === "2A" ? 480 : 400;
+    const bonusUnp = isRestrictedIntlAmateur ? Math.round((1500 + Math.max(0, ovr - 45) * 450) / 100) * 100 : 0;
+    return {
+      isRestrictedIntlAmateur,
+      originLeague,
+      contractType: "MINOR_INVITE",
+      contractCategory: "MINOR_NRI",
+      startStatus: "MINORS",
+      offeredMinorLevel: targetMinLvl,
+      years: 1,
+      minSal: minSalUnp,
+      maxSal: minSalUnp,
+      majorSalary: 12000,
+      minorSalary: minSalUnp,
+      signingBonus: bonusUnp,
+      minBonus: bonusUnp,
+      maxBonus: Math.max(bonusUnp, 6000),
+      hasOptOut: false,
+      optOutYear: 0,
+      mlbOptOutAfterYear1: false,
+      hasNTC: false,
+      contractBadge: `🌱 マイナー契約（${targetMinLvl || "3A"}）`,
+      salDisp: bonusUnp > 0
+        ? `1年 メジャー時${formatMoney(12000)}円 / ${targetMinLvl}時${formatMoney(minSalUnp)}円（契約金${formatMoney(bonusUnp)}円）`
+        : `1年 メジャー時${formatMoney(12000)}円 / ${targetMinLvl}時${formatMoney(minSalUnp)}円`
+    };
+  }
+
+  if (isRestrictedIntlAmateur) {
+    let signingBonus = 5000;
+    let minBonus = 1500;
+    let maxBonus = 15000;
+    if (ovr >= 72) {
+      minBonus = 60000;
+      maxBonus = 110000;
+      signingBonus = Math.max(minBonus, Math.min(maxBonus, Math.round(((60000 + Math.max(0, ovr - 72) * 5500 + (hasTitles ? 8000 : 0)) * agentMultCh) / 500) * 500));
+    } else if (ovr >= 63) {
+      minBonus = 15000;
+      maxBonus = 50000;
+      signingBonus = Math.max(minBonus, Math.min(maxBonus, Math.round(((15000 + Math.max(0, ovr - 63) * 3800 + (hasTitles ? 4000 : 0)) * agentMultCh) / 500) * 500));
+    } else {
+      minBonus = 1500;
+      maxBonus = 15000;
+      signingBonus = Math.max(minBonus, Math.min(maxBonus, Math.round(((1500 + Math.max(0, ovr - 45) * 750) * agentMultCh) / 100) * 100));
+    }
+    return {
+      isRestrictedIntlAmateur: true,
+      originLeague,
+      contractType: "MINOR_INVITE",
+      contractCategory: "MINOR_NRI",
+      startStatus: "MINORS",
+      offeredMinorLevel: "3A",
+      years: 1,
+      minSal: 560,
+      maxSal: 560,
+      majorSalary: 12000,
+      minorSalary: 560,
+      signingBonus,
+      minBonus,
+      maxBonus,
+      hasOptOut: false,
+      optOutYear: 0,
+      mlbOptOutAfterYear1: false,
+      hasNTC: false,
+      contractBadge: "🌱 マイナー契約（3A）",
+      salDisp: `1年 メジャー時1.2億円 / 3A時560万円（契約金${formatMoney(signingBonus)}円）`
+    };
+  }
+
+  // 満25歳以上 かつ プロ6年以上：リーグ別に契約形態（メジャー保証 / スプリット / マイナーNRI）を決定
+  const npbTierInfo = originLeague === "NPB" ? classifyNpbToMlbTier(p, opts.lastSeasonStats || null, lastTitles) : null;
+  let chosenCategory = opts.forcedContractTier || null;
+  if (!chosenCategory) {
+    if (originLeague === "CPBL") {
+      // CPBL旅外：75〜85%はマイナー(2A/3A)またはスプリット、メジャー完全保証は超特例（約15〜25%）のみ
+      const isCpblSuperException = (ovr >= 72 && hasTitles && age <= 31) || (ovr >= 75 && age <= 32);
+      const rCpbl = Math.random();
+      if (isCpblSuperException && rCpbl < 0.22) {
+        chosenCategory = "MAJOR";
+      } else if ((ovr >= 63 || hasTitles) && rCpbl < 0.52) {
+        chosenCategory = "SPLIT";
+      } else {
+        chosenCategory = "MINOR_NRI";
+      }
+    } else if (originLeague === "KBO") {
+      // KBOポスティング：超大物以外は年俸3〜12億円の2〜4年またはスプリット/マイナーNRI中心
+      const isKboMega = ovr >= 75 || (ovr >= 72 && hasTitles);
+      const rKbo = Math.random();
+      if (isKboMega) {
+        chosenCategory = rKbo < 0.90 ? "MAJOR" : "SPLIT";
+      } else if (ovr >= 66 && age <= 34) {
+        chosenCategory = rKbo < 0.62 ? "MAJOR" : (rKbo < 0.84 ? "SPLIT" : "MINOR_NRI");
+      } else if (ovr >= 61 && age <= 35) {
+        chosenCategory = rKbo < 0.24 ? "MAJOR" : (rKbo < 0.58 ? "SPLIT" : "MINOR_NRI");
+      } else {
+        chosenCategory = rKbo < 0.30 ? "SPLIT" : "MINOR_NRI";
+      }
+    } else {
+      // NPB：クラス別（ELITE/CORE/ROTATION/THIN_SLUMP）に応じた契約形態割合
+      const rNpb = Math.random();
+      if (rNpb < npbTierInfo.majorProbGivenOffer) {
+        chosenCategory = "MAJOR";
+      } else if (rNpb < npbTierInfo.majorProbGivenOffer + npbTierInfo.splitProbGivenOffer) {
+        chosenCategory = "SPLIT";
+      } else {
+        chosenCategory = "MINOR_NRI";
+      }
+    }
+  }
+
+  if (chosenCategory === "MAJOR") {
+    let minSal = 15000;
+    let maxSal = 45000;
+    let majorSalary = 25000;
+    let years = 1;
+
+    if (originLeague === "NPB") {
+      if (npbTierInfo.tier === "ELITE") {
+        minSal = 150000; maxSal = 450000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((180000 + Math.max(0, ovr - 72) * 26000 + (hasTitles ? 25000 : 0) + Math.max(0, npbTierInfo.seasonWar - 5.0) * 18000) * agentMultCh) / 1000) * 1000));
+        years = age <= 28 ? 7 : (age <= 30 ? 5 : 4);
+      } else if (npbTierInfo.tier === "CORE") {
+        minSal = 40000; maxSal = 160000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((55000 + Math.max(0, ovr - 64) * 11000 + (hasTitles ? 15000 : 0)) * agentMultCh) / 1000) * 1000));
+        years = (ovr >= 69 || npbTierInfo.seasonWar >= 4.2) ? (age <= 30 ? 4 : 3) : (ovr >= 66 ? 2 : 1);
+      } else if (npbTierInfo.tier === "ROTATION") {
+        minSal = 15000; maxSal = 45000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 58) * 4200) * agentMultCh) / 500) * 500));
+        years = 1;
+      } else {
+        minSal = 12000; maxSal = 20000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((13000 + Math.max(0, ovr - 54) * 1200) * agentMultCh) / 500) * 500));
+        years = 1;
+      }
+    } else if (originLeague === "KBO") {
+      if (ovr >= 75 || (ovr >= 72 && hasTitles)) {
+        minSal = 120000; maxSal = 240000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((130000 + Math.max(0, ovr - 72) * 18000 + (hasTitles ? 15000 : 0)) * agentMultCh) / 1000) * 1000));
+        years = age <= 29 ? 5 : (age <= 31 ? 4 : 3);
+      } else if (ovr >= 66) {
+        minSal = 30000; maxSal = 120000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((38000 + Math.max(0, ovr - 66) * 11000 + (hasTitles ? 12000 : 0)) * agentMultCh) / 500) * 500));
+        years = ovr >= 70 ? 4 : (ovr >= 68 ? 3 : 2);
+      } else {
+        minSal = 15000; maxSal = 38000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 60) * 3200) * agentMultCh) / 500) * 500));
+        years = 1;
+      }
+    } else {
+      minSal = 15000; maxSal = 45000;
+      majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 68) * 4500 + (hasTitles ? 4000 : 0)) * agentMultCh) / 500) * 500));
+      years = ovr >= 73 ? 2 : 1;
+    }
+
+    if (age >= 34) {
+      const vetAgeDisc = age === 34 ? 0.85 : (age === 35 ? 0.75 : 0.65);
+      majorSalary = Math.max(12000, Math.round((majorSalary * vetAgeDisc) / 500) * 500);
+      minSal = Math.max(12000, Math.round((minSal * vetAgeDisc) / 500) * 500);
+      maxSal = Math.max(minSal, Math.round((maxSal * vetAgeDisc) / 500) * 500);
+      years = age >= 36 ? 1 : Math.min(2, Math.max(1, years));
+    }
+
+    let hasOptOut = false;
+    let optOutYear = 0;
+    let mlbOptOutAfterYear1 = false;
+    if (years >= 3 && majorSalary >= 120000 && Math.random() < 0.70) {
+      hasOptOut = true;
+      optOutYear = Math.random() < 0.45 ? 1 : 2;
+      mlbOptOutAfterYear1 = optOutYear === 1;
+    }
+    const hasNTC = years >= 3 && majorSalary >= 250000;
+    const badge = "👑 メジャー保証";
+    return {
+      isRestrictedIntlAmateur: false,
+      originLeague,
+      contractType: "MAJOR_GUARANTEED",
+      contractCategory: "MAJOR",
+      startStatus: "MAJOR",
+      offeredMinorLevel: "3A",
+      years,
+      minSal,
+      maxSal,
+      majorSalary,
+      minorSalary: majorSalary,
+      signingBonus: 0,
+      minBonus: 0,
+      maxBonus: 0,
+      hasOptOut,
+      optOutYear,
+      mlbOptOutAfterYear1,
+      hasNTC,
+      contractBadge: badge,
+      salDisp: years >= 2
+        ? `${years}年 年俸${formatMoney(majorSalary)}円（総額${formatMoney(majorSalary * years)}円）`
+        : `単年 年俸${formatMoney(majorSalary)}円`
+    };
+  }
+
+  const vetPedCh = typeof getTopLeagueVeteranPedigree === "function" ? getTopLeagueVeteranPedigree(p) : null;
+  const legacyCh = typeof evaluatePreTransferNpbLegacy === "function" ? evaluatePreTransferNpbLegacy(p) : { tier: "C" };
+  const isStrongVetNriCh = Boolean(
+    (vetPedCh && (vetPedCh.hasStrongMlbPedigree || vetPedCh.hasStrongNpbPedigree || vetPedCh.isMlbLegendTier || vetPedCh.hasEliteTopLeaguePedigree))
+    || ["S", "A"].includes(legacyCh.tier)
+    || (p.career1?.g || 0) >= 60
+    || (p.mlbServiceDays || 0) >= 172
+  );
+
+  // B. スプリット契約（2026年基準：メジャー時1.2〜2.5億 / マイナー時 標準1,500〜2,500万・実績者2,500〜5,000万）
+  if (chosenCategory === "SPLIT") {
+    const minSal = 12000;
+    const maxSal = 25000;
+    const majorSalary = Math.max(minSal, Math.min(maxSal, Math.round((12000 + Math.max(0, ovr - 56) * 1400) / 500) * 500));
+    const minorSalary = isStrongVetNriCh
+      ? Math.max(2500, Math.min(5000, Math.round((2500 + Math.max(0, ovr - 58) * 250) / 100) * 100))
+      : Math.max(1500, Math.min(2500, Math.round((1500 + Math.max(0, ovr - 56) * 140) / 100) * 100));
+    return {
+      isRestrictedIntlAmateur: false,
+      originLeague,
+      contractType: "SPLIT_CONTRACT",
+      contractCategory: "SPLIT",
+      startStatus: "MINORS",
+      offeredMinorLevel: "3A",
+      years: 1,
+      minSal,
+      maxSal,
+      majorSalary,
+      minorSalary,
+      signingBonus: 0,
+      minBonus: 0,
+      maxBonus: 0,
+      hasOptOut: true,
+      optOutYear: 0,
+      mlbOptOutAfterYear1: false,
+      hasNTC: false,
+      contractBadge: "📝 スプリット（変動）",
+      salDisp: `1年 メジャー時${formatMoney(majorSalary)}円 / マイナー時${formatMoney(minorSalary)}円`
+    };
+  }
+
+  // C. マイナー契約・招待選手（NRI：CPBL下位・中堅は2Aスタートも混在、他は3Aスタート）
+  const offeredMinorLvlNri = (originLeague === "CPBL" && ovr < 62) ? "2A" : "3A";
+  const minSalNri = 12000;
+  const maxSalNri = 25000;
+  const majorSalaryNri = Math.max(minSalNri, Math.min(maxSalNri, Math.round((12000 + Math.max(0, ovr - 50) * (isStrongVetNriCh ? 800 : 500)) / 500) * 500));
+  const minorSalaryNri = offeredMinorLvlNri === "2A"
+    ? 480
+    : (isStrongVetNriCh
+      ? Math.max(2500, Math.min(5000, Math.round((2500 + Math.max(0, ovr - 54) * 220) / 100) * 100))
+      : Math.max(1500, Math.min(2500, Math.round((1500 + Math.max(0, ovr - 50) * 100) / 100) * 100)));
+  return {
+    isRestrictedIntlAmateur: false,
+    originLeague,
+    contractType: "MINOR_INVITE",
+    contractCategory: "MINOR_NRI",
+    startStatus: "MINORS",
+    offeredMinorLevel: offeredMinorLvlNri,
+    years: 1,
+    minSal: minSalNri,
+    maxSal: maxSalNri,
+    majorSalary: majorSalaryNri,
+    minorSalary: minorSalaryNri,
+    signingBonus: 0,
+    minBonus: 0,
+    maxBonus: 0,
+    hasOptOut: true,
+    optOutYear: 0,
+    mlbOptOutAfterYear1: false,
+    hasNTC: false,
+    contractBadge: `🌱 マイナー契約（${offeredMinorLvlNri}）`,
+    salDisp: `1年 メジャー時${formatMoney(majorSalaryNri)}円 / ${offeredMinorLvlNri}時${formatMoney(minorSalaryNri)}円`
+  };
+}
+
+function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, routeLabel = "", forcedContractTier = null) {
+  const keys = getStatKeys(player.isPitcher);
+  const avgAbility = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
+  const hasRecentTitles = Array.isArray(lastTitles) && lastTitles.length > 0;
+  let perfBonus = 0;
+  let lowOpsMlbMult = 1.0;
+  let hasSlumpOrLowSample = false;
+  let hasOverwhelmingCreds = hasRecentTitles;
+
+  if (lastSeasonStats) {
+    if (player.isPitcher) {
+      const eraNum = parseFloat(calcPitcherRates(lastSeasonStats).era);
+      const ipOutsLast = lastSeasonStats.ipOuts || 0;
+      const gLast = lastSeasonStats.g || 0;
+      if (!isNaN(eraNum)) perfBonus = Math.max(-9000, Math.round((3.20 - eraNum) * 7500));
+      const isRelieverLast = (player.pitcherRole || "SP") !== "SP";
+      if (isRelieverLast) {
+        if (gLast < 30 || (!isNaN(eraNum) && eraNum >= 3.85)) hasSlumpOrLowSample = true;
+        if (gLast >= 45 && !isNaN(eraNum) && eraNum <= 2.30 && ((player.stats?.velocity || 0) >= 75 || (lastSeasonStats.so || 0) >= 65)) {
+          hasOverwhelmingCreds = true;
+        }
+      } else {
+        if (ipOutsLast < 240 || (!isNaN(eraNum) && eraNum >= 3.85)) hasSlumpOrLowSample = true;
+        if (ipOutsLast >= 400 && !isNaN(eraNum) && eraNum <= 2.85 && ((player.stats?.velocity || 0) >= 75 || (lastSeasonStats.so || 0) >= 150)) {
+          hasOverwhelmingCreds = true;
+        }
+      }
+    } else {
+      const lastOps = parseFloat(calcRates(lastSeasonStats).ops) || 0;
+      const paLast = (lastSeasonStats.ab || 0) + (lastSeasonStats.bb || 0) + (lastSeasonStats.hbp || 0) + (lastSeasonStats.sf || 0);
+      perfBonus = Math.max(-15000, Math.round((lastOps - 0.780) * 80000));
+      if (lastOps < 0.650) lowOpsMlbMult = 0.65;
+      else if (lastOps < 0.700) lowOpsMlbMult = 0.82;
+      if (paLast < 320 || lastOps < 0.740) hasSlumpOrLowSample = true;
+      if (paLast >= 420 && (lastOps >= 0.835 || (lastSeasonStats.hr || 0) >= 25)) {
+        hasOverwhelmingCreds = true;
+      }
+    }
+  } else {
+    hasSlumpOrLowSample = true;
+  }
+
+  const hasRecentInjury = (player.seasonInjuryGames || 0) >= 45 || (player.injuryGamesLeft || 0) > 0;
+  const isNpbOriginMove = player.leagueMode === "NPB";
+  const isPostingMove = Boolean(routeLabel && routeLabel.includes("ポスティング"));
+  const isMinorFaMove = Boolean(routeLabel && routeLabel.includes("マイナーFA"));
+  const isNonTenderMove = Boolean(routeLabel && routeLabel.includes("ノンテンダー"));
+
+  const titleBonus = hasRecentTitles ? lastTitles.length * 8000 : 0;
+  const ageSalaryMult = player.age >= 36 ? Math.max(0.85, 1.0 - (player.age - 35) * 0.04) : 1.0;
+  const tierMult = ((avgAbility < 60 && !hasRecentTitles) ? 0.65 : (avgAbility < 65 && !hasRecentTitles ? 0.82 : 1.0)) * lowOpsMlbMult;
+  const wbcMult = (player.wbcProven && isNpbOriginMove) ? 1.20 : 1.0;
+  const isRelieverMlb = player.isPitcher && (player.pitcherRole || "SP") !== "SP";
+  const isStrongCloserCreds = isRelieverMlb && lastSeasonStats && ((lastSeasonStats.sv || 0) >= 25 || (player.pitcherRole === "CP" && (lastSeasonStats.g || 0) >= 40));
+  const npbRelieverMlbMult = isRelieverMlb ? (isStrongCloserCreds ? 0.68 : 0.50) : 1.0;
+  const isMlbFaMarket = player.leagueMode === "MLB" && !isMinorFaMove && lastSeasonStats && (lastSeasonStats.g || 0) >= 10;
+  const npbBaseAnnual = Math.max(
+    15000,
+    (22000 + Math.max(0, avgAbility - 52) * 3400 + (player.fanSupport * 85) + perfBonus + titleBonus) * ageSalaryMult * tierMult * wbcMult * npbRelieverMlbMult
+  );
+  const relieverFaMarketMult = (isMlbFaMarket && isRelieverMlb) ? (isStrongCloserCreds ? 0.82 : 0.68) : 1.0;
+  const baseAnnual = isMlbFaMarket
+    ? Math.max(15000, calcMlbMarketAnnualSalary(lastSeasonStats, lastTitles || []) * lowOpsMlbMult * relieverFaMarketMult)
+    : npbBaseAnnual;
+  const perfLevel = hasRecentTitles ? 3 : (perfBonus >= 6000 ? 2 : 1);
+  const isMlbStayOffer = routeLabel === "MLB残留";
+  // FA時はオファー方針（短期高額 / 長期安定 / 標準）で年数と金額にバリエーションを出す
+  const offerStyleRoll = isMlbStayOffer ? (Math.random() < 0.65 ? 0.85 : 0.5) : (customMult !== null ? 0.5 : Math.random());
+  const offerStyle = offerStyleRoll < 0.22 ? "SHORT_HIGH" : (offerStyleRoll > 0.62 ? "LONG_STABLE" : "BALANCED");
+  const styleSalMult = offerStyle === "SHORT_HIGH"
+    ? (1.16 + Math.random() * 0.22)
+    : (offerStyle === "LONG_STABLE" ? (0.86 + Math.random() * 0.16) : (0.92 + Math.random() * 0.32));
+  const mult = customMult !== null
+    ? (isMlbStayOffer ? customMult * (offerStyle === "LONG_STABLE" ? 1.04 : 1.08) : customMult)
+    : ((0.88 + Math.random() * 0.36) * styleSalMult);
+  let rawEstSalary = Math.round((baseAnnual * mult) / 100) * 100;
+  if (player.isPitcher && lastSeasonStats) {
+    const eraChk = parseFloat(calcPitcherRates(lastSeasonStats).era);
+    if (!isNaN(eraChk) && eraChk >= 4.00) rawEstSalary = Math.round((rawEstSalary * 0.72) / 100) * 100;
+  }
+  if (isNonTenderMove) {
+    const ntCap = Math.min(65000, Math.max(15000, Math.round(((player.salary || 35000) * (0.45 + Math.random() * 0.25)) / 100) * 100));
+    rawEstSalary = Math.min(rawEstSalary, ntCap);
+  }
+  if (isMlbStayOffer && isMlbFaMarket && player.mlbRosterStatus === "MAJOR" && !hasSlumpOrLowSample && !hasRecentInjury) {
+    const stayFloor = Math.round(((player.mlbMajorSalary || player.salary || 0) * (perfBonus >= 0 ? 1.03 : 0.85)) / 100) * 100;
+    rawEstSalary = Math.max(rawEstSalary, stayFloor);
+  }
+  const vetPedMlbOffer = getTopLeagueVeteranPedigree(player);
+  if (isMlbStayOffer && (player.age || 25) >= 33) {
+    const ageCurMlb = player.age || 33;
+    const isStrongMlbVetStay = vetPedMlbOffer.hasStrongMlbPedigree && ageCurMlb <= 38;
+    const vetDecay = isStrongMlbVetStay
+      ? (vetPedMlbOffer.isMlbLegendTier ? (ageCurMlb >= 36 ? 0.78 : 0.88) : (ageCurMlb >= 36 ? 0.68 : 0.80))
+      : (ageCurMlb >= 36
+        ? Math.max(0.45, 0.60 - (ageCurMlb - 36) * 0.05)
+        : Math.max(0.70, 0.80 - (ageCurMlb - 33) * 0.05));
+    rawEstSalary = Math.round((rawEstSalary * vetDecay) / 100) * 100;
+    const vetStayCap = isStrongMlbVetStay && vetPedMlbOffer.isMlbLegendTier
+      ? (ageCurMlb >= 36 ? 260000 : 380000)
+      : (ageCurMlb >= 36
+        ? (hasRecentTitles ? 280000 : (avgAbility >= 64 && !hasSlumpOrLowSample ? 180000 : 100000))
+        : (hasRecentTitles ? 420000 : (avgAbility >= 64 && !hasSlumpOrLowSample ? 280000 : 180000)));
+    const vetStayFloor = (isStrongMlbVetStay && avgAbility >= 52)
+      ? (vetPedMlbOffer.isMlbLegendTier ? (ageCurMlb <= 36 ? 80000 : 50000) : (ageCurMlb <= 36 ? 40000 : 28000))
+      : 15000;
+    rawEstSalary = Math.max(15000, vetStayFloor, Math.min(rawEstSalary, vetStayCap));
+  }
+
+  let contractType = "MINOR_INVITE";
+  let startStatus = "MINORS";
+  let years = 1;
+  let majorSalary = 12000;
+  let minorSalary = 1600;
+  let hasOptOut = false;
+  let optOutYear = 0;
+  let hasNTC = false;
+  let contractBadge = "🌱 マイナー契約（3A）";
+
+  // 25歳ルール（NPB・KBO・CPBLからMLB挑戦時は2026年基準算出関数を使用）
+  const isOverseasMlbEntry = player.leagueMode !== "MLB" && !isMinorFaMove && !isNonTenderMove;
+  if (isOverseasMlbEntry) {
+    const chOffer = calculateMlbChallengeOffer(player, { routeLabel, lastSeasonStats, lastTitles, forcedContractTier });
+    const teamVar = customMult !== null ? 1.0 : (0.95 + Math.random() * 0.10);
+    const majSal = chOffer.isRestrictedIntlAmateur
+      ? chOffer.majorSalary
+      : Math.max(chOffer.minSal, Math.min(chOffer.maxSal, Math.round((chOffer.majorSalary * teamVar) / 100) * 100));
+    const minSal = chOffer.minorSalary;
+    const bonusSal = chOffer.signingBonus > 0
+      ? Math.max(chOffer.minBonus, Math.min(chOffer.maxBonus, Math.round((chOffer.signingBonus * teamVar) / 100) * 100))
+      : 0;
+    const chMinorLvl = chOffer.offeredMinorLevel || "3A";
+    return {
+      contractType: chOffer.contractType,
+      startStatus: chOffer.startStatus,
+      years: chOffer.years,
+      annualSalary: chOffer.startStatus === "MAJOR" ? majSal : minSal,
+      majorSalary: majSal,
+      minorSalary: minSal,
+      signingBonus: bonusSal,
+      isUnder25Posting: chOffer.isRestrictedIntlAmateur,
+      hasOptOut: chOffer.hasOptOut,
+      optOutYear: chOffer.optOutYear,
+      mlbOptOutAfterYear1: chOffer.mlbOptOutAfterYear1,
+      hasNTC: chOffer.hasNTC,
+      offeredMinorLevel: chMinorLvl,
+      contractBadge: chOffer.contractBadge,
+      salDisp: chOffer.contractCategory === "MAJOR"
+        ? (chOffer.years >= 2
+          ? `${chOffer.years}年 年俸${formatMoney(majSal)}円（総額${formatMoney(majSal * chOffer.years)}円）`
+          : `単年 年俸${formatMoney(majSal)}円`)
+        : (chOffer.contractCategory === "SPLIT"
+          ? `${chOffer.years}年 メジャー時${formatMoney(majSal)}円 / マイナー時${formatMoney(minSal)}円`
+          : `${chOffer.years}年 メジャー時${formatMoney(majSal)}円 / ${chMinorLvl}時${formatMoney(minSal)}円${bonusSal > 0 ? `（契約金${formatMoney(bonusSal)}円）` : ""}`)
+    };
+  }
+
+  const proYearsForRule = player.leagueMode === "KBO"
+    ? Math.max(player.proYear || 1, player.kboYearsCount || 1)
+    : (player.leagueMode === "CPBL"
+      ? Math.max(player.proYear || 1, player.cpblServiceYears || 1)
+      : (player.proYear || 1));
+  const isUnder25Posting = isPostingMove && ((player.age || 25) < 25 || proYearsForRule < 6);
+
+  const isStrongVetNriTerms = Boolean(
+    (vetPedMlbOffer && (vetPedMlbOffer.hasStrongMlbPedigree || vetPedMlbOffer.hasStrongNpbPedigree || vetPedMlbOffer.isMlbLegendTier || vetPedMlbOffer.hasEliteTopLeaguePedigree))
+    || (player.career1?.g || 0) >= 60
+    || (player.mlbServiceDays || 0) >= 172
+  );
+
+  // マイナーFA時は原則92〜97%がマイナーNRI(3A招待)または2A/3Aマイナー契約
+  // メジャー完全保証は「3A圧巻成績＋高能力」または「元MLB主力」の上位3〜8%のみ
+  if (isMinorFaMove && player.leagueMode === "MLB") {
+    const dom3AMfa = typeof getMlb3ADominationInfo === "function" ? getMlb3ADominationInfo(player) : { is3ADominatingHighOvr: false };
+    const mlbSampleMfa = typeof getMlbSampleAndPriorWar === "function" ? getMlbSampleAndPriorWar(player, lastSeasonStats) : { isFormerMlbMainstay: false };
+    const isFormerMlbMainMfa = Boolean(
+      vetPedMlbOffer.hasStrongMlbPedigree || vetPedMlbOffer.isMlbLegendTier || mlbSampleMfa.isFormerMlbMainstay
+    ) && (player.age || 25) <= 37 && avgAbility >= 54;
+    if (dom3AMfa.is3ADominatingHighOvr || isFormerMlbMainMfa) {
+      const mfaMajorProb = (dom3AMfa.is3ADominatingHighOvr && isFormerMlbMainMfa)
+        ? 0.08
+        : ((dom3AMfa.is3ADominatingHighOvr || vetPedMlbOffer.isMlbLegendTier) ? 0.06 : 0.04);
+      if (Math.random() < mfaMajorProb) {
+        const teamVarMfa = customMult !== null ? 1.0 : (0.94 + Math.random() * 0.12);
+        const majSalMfa = Math.max(12000, Math.min(25000, Math.round(((13500 + Math.max(0, avgAbility - 56) * 1200) * teamVarMfa) / 500) * 500));
+        return {
+          contractType: "MAJOR_GUARANTEED",
+          startStatus: "MAJOR",
+          offeredMinorLevel: "3A",
+          years: 1,
+          annualSalary: majSalMfa,
+          majorSalary: majSalMfa,
+          minorSalary: majSalMfa,
+          signingBonus: 0,
+          isUnder25Posting: false,
+          hasOptOut: false,
+          optOutYear: 0,
+          hasNTC: false,
+          contractBadge: "👑 メジャー保証",
+          salDisp: `単年 年俸${formatMoney(majSalMfa)}円`
+        };
+      }
+    }
+  }
+
+  // マイナー・スプリット契約になりやすい要因（①25歳未満ルール / ②直近怪我・不振 / ③高齢挑戦 / ④ポスティング譲渡金抑止）
+  let minorRiskProb = 0;
+  let minorRiskTag = "";
+  if (isMinorFaMove) {
+    minorRiskProb = 1.0;
+  } else if (isUnder25Posting) {
+    minorRiskProb = 1.0;
+    minorRiskTag = "25歳未満ルール・国際枠マイナー契約";
+  } else if (isNpbOriginMove) {
+    if (hasRecentInjury || hasSlumpOrLowSample) {
+      minorRiskProb = hasOverwhelmingCreds ? 0.30 : 0.70;
+      minorRiskTag = hasRecentInjury ? "故障明けテスト" : "直近不振・様子見";
+    }
+    if (player.age >= 31 && !hasOverwhelmingCreds && avgAbility < 72) {
+      const ageRisk = player.age >= 33 ? 0.72 : 0.45;
+      if (ageRisk > minorRiskProb) {
+        minorRiskProb = ageRisk;
+        minorRiskTag = "年齢リスク・3Aテスト";
+      }
+    }
+    if (isPostingMove && !hasOverwhelmingCreds && avgAbility < 65 && minorRiskProb < 0.25) {
+      minorRiskProb = 0.25;
+      minorRiskTag = "譲渡金抑止";
+    }
+  }
+  const pushedToMinorOrSplit = minorRiskProb > 0 && Math.random() < minorRiskProb;
+
+  const isUtilityRole = !player.isPitcher && lowOpsMlbMult <= 0.65
+    && ((player.stats?.defense || 0) >= 65 || (player.stats?.speed || 0) >= 65);
+
+  if (isUnder25Posting) {
+    const intlBonus = Math.round((3500 + Math.max(0, avgAbility - 55) * 450 + (hasOverwhelmingCreds ? 2500 : 0)) / 100) * 100;
+    contractType = "MINOR_INVITE";
+    startStatus = "MINORS";
+    years = 1;
+    majorSalary = 12000;
+    minorSalary = 560;
+    contractBadge = "🌱 マイナー契約（3A）";
+    return {
+      contractType,
+      startStatus,
+      offeredMinorLevel: "3A",
+      years,
+      annualSalary: minorSalary,
+      majorSalary,
+      minorSalary,
+      signingBonus: intlBonus,
+      isUnder25Posting: true,
+      hasOptOut: false,
+      optOutYear: 0,
+      hasNTC: false,
+      contractBadge,
+      salDisp: `1年 メジャー時${formatMoney(majorSalary)}円 / 3A時${formatMoney(minorSalary)}円（契約金${formatMoney(intlBonus)}円）`
+    };
+  }
+
+  const isOverseasMlbChallenge = !isMinorFaMove && !isNonTenderMove && player.leagueMode !== "MLB";
+  const mlbAtt = isOverseasMlbChallenge ? getMlbAttentionProfile(player) : null;
+
+  // 直近MLB実績ゼロ／極少ガード（野手30打席未満・投手10回未満、前々年までの通算WAR2.5以上の大怪我明け元主力を除く）
+  if (player.leagueMode === "MLB" && !isMinorFaMove && !isNonTenderMove) {
+    const mlbSample = getMlbSampleAndPriorWar(player, lastSeasonStats);
+    if (mlbSample.isZeroOrMinimalCurMlb && !mlbSample.isFormerMlbMainstay) {
+      const dom3A = getMlb3ADominationInfo(player);
+      const teamVarLow = customMult !== null ? 1.0 : (0.94 + Math.random() * 0.12);
+      if (dom3A.is3ADominatingHighOvr) {
+        const rawMajDom = Math.round(((15500 + Math.max(0, avgAbility - 63) * 1400) * teamVarLow) / 500) * 500;
+        const majDomSal = Math.max(15000, Math.min(25000, rawMajDom));
+        return {
+          contractType: "MAJOR_GUARANTEED",
+          startStatus: "MAJOR",
+          offeredMinorLevel: "3A",
+          years: 1,
+          annualSalary: majDomSal,
+          majorSalary: majDomSal,
+          minorSalary: majDomSal,
+          signingBonus: 0,
+          isUnder25Posting: false,
+          hasOptOut: false,
+          optOutYear: 0,
+          hasNTC: false,
+          contractBadge: "👑 メジャー保証",
+          salDisp: `単年 年俸${formatMoney(majDomSal)}円`
+        };
+      }
+      const unprovenMlb3ALow = isNpbUnprovenForMlb3A(player, lastSeasonStats);
+      const splitProb = unprovenMlb3ALow ? 0 : (avgAbility >= 58 ? 0.72 : (avgAbility >= 52 ? 0.45 : 0.20));
+      const isSplitZero = Math.random() < splitProb;
+      if (isSplitZero) {
+        const minSalZ = isStrongVetNriTerms
+          ? Math.max(2500, Math.min(5000, Math.round(((2600 + Math.max(0, avgAbility - 54) * 240) * teamVarLow) / 100) * 100))
+          : Math.max(1500, Math.min(2500, Math.round(((1700 + Math.max(0, avgAbility - 52) * 100) * teamVarLow) / 100) * 100));
+        const majCapZ = avgAbility >= 65 ? 25000 : 22000;
+        const majSalZ = Math.max(12000, Math.min(majCapZ, Math.round(((13000 + Math.max(0, avgAbility - 54) * 1000) * teamVarLow) / 500) * 500));
+        return {
+          contractType: "SPLIT_CONTRACT",
+          startStatus: "MINORS",
+          years: 1,
+          annualSalary: minSalZ,
+          majorSalary: majSalZ,
+          minorSalary: minSalZ,
+          signingBonus: 0,
+          isUnder25Posting: false,
+          hasOptOut: true,
+          optOutYear: 0,
+          hasNTC: false,
+          offeredMinorLevel: "3A",
+          contractBadge: "📝 スプリット（変動）",
+          salDisp: `1年 メジャー時${formatMoney(majSalZ)}円 / マイナー時${formatMoney(minSalZ)}円`
+        };
+      }
+      const lowLvlTarget = unprovenMlb3ALow ? (avgAbility >= 55 ? "2A" : "1A") : "3A";
+      const minSalNriZ = unprovenMlb3ALow
+        ? (lowLvlTarget === "2A" ? 480 : 400)
+        : (isStrongVetNriTerms
+          ? Math.max(2500, Math.min(5000, Math.round(((2500 + Math.max(0, avgAbility - 52) * 200) * teamVarLow) / 100) * 100))
+          : Math.max(1500, Math.min(2500, Math.round(((1600 + Math.max(0, avgAbility - 50) * 90) * teamVarLow) / 100) * 100)));
+      const majSalNriZ = Math.max(12000, Math.min(25000, Math.round(((12500 + Math.max(0, avgAbility - 50) * 700) * teamVarLow) / 500) * 500));
+      return {
+        contractType: "MINOR_INVITE",
+        startStatus: "MINORS",
+        years: 1,
+        annualSalary: minSalNriZ,
+        majorSalary: majSalNriZ,
+        minorSalary: minSalNriZ,
+        signingBonus: 0,
+        isUnder25Posting: false,
+        hasOptOut: !unprovenMlb3ALow,
+        optOutYear: 0,
+        hasNTC: false,
+        offeredMinorLevel: lowLvlTarget,
+        contractBadge: `🌱 マイナー契約（${lowLvlTarget || "3A"}）`,
+        salDisp: `1年 メジャー時${formatMoney(majSalNriZ)}円 / ${lowLvlTarget}時${formatMoney(minSalNriZ)}円`
+      };
+    }
+  }
+
+  // 2026年基準 MLB FA 大型契約相場（役割・年齢・能力・WARに応じて1.5億〜70億+へ自然に分散）
+  if (isMlbFaMarket && !isMinorFaMove && !isNonTenderMove && player.leagueMode === "MLB") {
+    const faAgeM = player.age || 28;
+    const projWAR = getProjectedNextWAR(player, "MLB", lastSeasonStats, lastTitles || []);
+    const hasQoDeclined = Boolean(player._declinedQOThisOffseason || player.declinedMlbQOThisOffseason) && !isMlbStayOffer;
+    const mVar = customMult !== null ? 1.0 : (0.90 + Math.random() * 0.20);
+    if (player.agentPolicy !== "MONEY") player.hadNonMoneyAgent = true;
+    const agentFaMult = getAgentSalaryMultiplier(player);
+
+    if (projWAR <= 0.15 && avgAbility < 57 && !(vetPedMlbOffer.hasStrongMlbPedigree && faAgeM <= 38 && avgAbility >= 51)) {
+      const isSplitM = projWAR >= -0.25;
+      const majSalM = Math.max(12000, Math.min(25000, Math.round((14000 + Math.max(0, avgAbility - 50) * 1200) / 500) * 500));
+      const minSalM = isStrongVetNriTerms
+        ? Math.round((2500 + Math.random() * 1500) / 100) * 100
+        : (isSplitM ? 2200 : 1500);
+      return {
+        contractType: isSplitM ? "SPLIT_CONTRACT" : "MINOR_INVITE",
+        startStatus: "MINORS",
+        offeredMinorLevel: "3A",
+        years: 1,
+        annualSalary: minSalM,
+        majorSalary: majSalM,
+        minorSalary: minSalM,
+        signingBonus: 0,
+        isUnder25Posting: false,
+        hasOptOut: true,
+        optOutYear: 0,
+        hasNTC: false,
+        contractBadge: isSplitM ? "📝 スプリット（変動）" : "🌱 マイナー契約（3A）",
+        salDisp: isSplitM
+          ? `1年 メジャー時${formatMoney(majSalM)}円 / マイナー時${formatMoney(minSalM)}円`
+          : `1年 メジャー時${formatMoney(majSalM)}円 / 3A時${formatMoney(minSalM)}円`
+      };
+    }
+
+    const effWar = Math.max(0.2, projWAR);
+    const roleFactorFa = isRelieverMlb ? (isStrongCloserCreds ? 0.85 : 0.68) : 1.00;
+    const ageFaFactor = faAgeM >= 37 ? 0.64 : (faAgeM >= 35 ? 0.76 : (faAgeM >= 33 ? 0.88 : (faAgeM <= 28 ? 1.08 : 1.00)));
+    const ovrFactorFa = Math.max(0.75, Math.min(1.25, 0.92 + (avgAbility - 60) * 0.015));
+    const styleFaMult = offerStyle === "SHORT_HIGH" ? 1.12 : (offerStyle === "LONG_STABLE" ? 0.92 : 1.00);
+
+    let minAav = 15000, maxAav = 50000, minYrsFa = 1, maxYrsFa = 1, rawFaCenter = 30000;
+    if (effWar >= 4.8) {
+      minAav = 350000; maxAav = 800000;
+      rawFaCenter = 350000 + (effWar - 4.8) * 125000;
+      if (faAgeM <= 28) { minYrsFa = 9; maxYrsFa = 13; }
+      else if (faAgeM <= 31) { minYrsFa = 6; maxYrsFa = 9; }
+      else if (faAgeM <= 33) { minYrsFa = 4; maxYrsFa = 6; }
+      else if (faAgeM <= 35) { minYrsFa = 2; maxYrsFa = 3; }
+      else { minYrsFa = 1; maxYrsFa = 2; }
+    } else if (effWar >= 2.5) {
+      minAav = 150000; maxAav = 350000;
+      rawFaCenter = 150000 + ((effWar - 2.5) / 2.3) * 195000;
+      if (faAgeM <= 28) { minYrsFa = 4; maxYrsFa = 6; }
+      else if (faAgeM <= 31) { minYrsFa = 3; maxYrsFa = 5; }
+      else if (faAgeM <= 33) { minYrsFa = 2; maxYrsFa = 4; }
+      else if (faAgeM <= 35) { minYrsFa = 2; maxYrsFa = 3; }
+      else { minYrsFa = 1; maxYrsFa = 2; }
+    } else if (effWar >= 1.1 || (isRelieverMlb && effWar >= 0.70)) {
+      minAav = 50000; maxAav = 150000;
+      const semiRatio = Math.max(0, Math.min(1, (effWar - 0.70) / 1.80));
+      rawFaCenter = 50000 + semiRatio * 95000;
+      if (faAgeM <= 29) { minYrsFa = 2; maxYrsFa = 4; }
+      else if (faAgeM <= 33) { minYrsFa = 2; maxYrsFa = 3; }
+      else { minYrsFa = 1; maxYrsFa = 2; }
+    } else {
+      minAav = 15000; maxAav = 50000;
+      const benchRatio = Math.max(0, Math.min(1, (effWar - 0.15) / 0.95));
+      rawFaCenter = 15000 + benchRatio * 34000;
+      minYrsFa = 1; maxYrsFa = faAgeM <= 30 && avgAbility >= 58 ? 2 : 1;
+    }
+
+    let qoAavMult = 1.00;
+    let qoYearMod = 0;
+    if (hasQoDeclined) {
+      if (effWar >= 4.5) { qoAavMult = 1.00; qoYearMod = 0; }
+      else if (effWar >= 3.0) { qoAavMult = 0.97; qoYearMod = 0; }
+      else { qoAavMult = 0.88; qoYearMod = -1; }
+    }
+
+    const computedFa = rawFaCenter * roleFactorFa * ageFaFactor * ovrFactorFa * lowOpsMlbMult * mVar * styleFaMult * qoAavMult * agentFaMult;
+    let faAav = Math.max(minAav, Math.min(maxAav, Math.round(computedFa / 1000) * 1000));
+    let faYears = Math.max(1, minYrsFa + Math.floor(Math.random() * (maxYrsFa - minYrsFa + 1)) + qoYearMod);
+
+    if (vetPedMlbOffer.hasStrongMlbPedigree && faAgeM <= 38 && avgAbility >= 51) {
+      const relVetScale = isRelieverMlb ? 0.75 : 1.00;
+      const rawPedFloorAav = vetPedMlbOffer.isMlbLegendTier
+        ? (faAgeM <= 35 ? 110000 : (faAgeM <= 37 ? 75000 : 50000))
+        : (faAgeM <= 35 ? 60000 : (faAgeM <= 37 ? 40000 : 28000));
+      const pedFloorAav = Math.round((rawPedFloorAav * relVetScale * mVar) / 1000) * 1000;
+      if (pedFloorAav > faAav) {
+        faAav = Math.min(maxAav > pedFloorAav ? maxAav : Math.max(150000, pedFloorAav), pedFloorAav);
+      }
+      if (vetPedMlbOffer.isMlbLegendTier && faAgeM <= 36 && faYears < 2 && offerStyle !== "SHORT_HIGH" && Math.random() < 0.45) {
+        faYears = 2;
+      }
+    }
+
+    let faHasOptOut = false;
+    let faOptOutYr = 0;
+    let faOptOutYr1 = false;
+    let faHasNTC = false;
+    if (((hasQoDeclined && projWAR < 4.5) || hasRecentInjury) && faYears <= 3 && Math.random() < 0.35) {
+      faYears = Math.min(2, faYears);
+      faAav = Math.min(maxAav, Math.round((faAav * 1.12) / 1000) * 1000);
+      faHasOptOut = true;
+      faOptOutYr = 1;
+      faOptOutYr1 = true;
+    } else if (faYears >= 5 && faAav >= 300000) {
+      if (Math.random() < 0.40) {
+        faHasOptOut = true;
+        faOptOutYr = Math.random() < 0.5 ? 3 : 4;
+      }
+      if (Math.random() < 0.60) faHasNTC = true;
+    }
+
+    return {
+      contractType: "MAJOR_GUARANTEED",
+      startStatus: "MAJOR",
+      offeredMinorLevel: "3A",
+      years: faYears,
+      annualSalary: faAav,
+      majorSalary: faAav,
+      minorSalary: faAav,
+      signingBonus: 0,
+      isUnder25Posting: false,
+      hasOptOut: faHasOptOut,
+      optOutYear: faOptOutYr,
+      mlbOptOutAfterYear1: faOptOutYr1,
+      hasNTC: faHasNTC,
+      contractBadge: "👑 メジャー保証",
+      salDisp: faYears >= 2
+        ? `${faYears}年 年俸${formatMoney(faAav)}円（総額${formatMoney(faAav * faYears)}円）`
+        : `単年 年俸${formatMoney(faAav)}円`
+    };
+  }
+
+  if (!pushedToMinorOrSplit && isUtilityRole && rawEstSalary < 65000 && (!mlbAtt || mlbAtt.tier === "高" || mlbAtt.tier === "特")) {
+    contractType = "MAJOR_GUARANTEED";
+    startStatus = "MAJOR";
+    years = Math.random() < 0.35 ? 2 : 1;
+    majorSalary = Math.max(20000, Math.min(48000, Math.round((rawEstSalary * 0.85) / 100) * 100));
+    minorSalary = majorSalary;
+    contractBadge = "👑 メジャー保証";
+  } else if (mlbAtt && mlbAtt.tier === "中") {
+    // MLB注目「中」：マイナーオファー中心＋スプリット契約も混ざる
+    if (Math.random() < 0.32) {
+      contractType = "SPLIT_CONTRACT";
+      years = 1;
+      majorSalary = Math.max(12000, Math.min(25000, rawEstSalary));
+      minorSalary = isStrongVetNriTerms
+        ? Math.round((2500 + Math.random() * 2000) / 100) * 100
+        : Math.round((1500 + Math.random() * 1000) / 100) * 100;
+      startStatus = "MINORS";
+      contractBadge = "📝 スプリット（変動）";
+    } else {
+      contractType = "MINOR_INVITE";
+      startStatus = "MINORS";
+    }
+  } else if (mlbAtt && mlbAtt.tier === "高") {
+    // MLB注目「高」：ほどほどの規模のメジャー契約またはスプリット契約
+    if (!pushedToMinorOrSplit && Math.random() < 0.58) {
+      contractType = "MAJOR_GUARANTEED";
+      startStatus = "MAJOR";
+      years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel: Math.min(2, perfLevel), minYears: 1, maxYears: 3 });
+      majorSalary = Math.max(18000, Math.min(48000, Math.round((rawEstSalary * 0.72) / 100) * 100));
+      minorSalary = majorSalary;
+      contractBadge = "👑 メジャー保証";
+    } else {
+      contractType = "SPLIT_CONTRACT";
+      years = 1;
+      majorSalary = Math.max(14000, Math.min(25000, rawEstSalary));
+      minorSalary = isStrongVetNriTerms
+        ? Math.round((2500 + Math.random() * 2500) / 100) * 100
+        : Math.round((1600 + Math.random() * 900) / 100) * 100;
+      startStatus = Math.random() < 0.40 ? "MAJOR" : "MINORS";
+      contractBadge = "📝 スプリット（変動）";
+    }
+  } else if (mlbAtt && mlbAtt.tier === "特" && (!pushedToMinorOrSplit || Math.random() < 0.92)) {
+    // MLB注目「特」：ほぼメジャー契約が来る
+    contractType = "MAJOR_GUARANTEED";
+    startStatus = "MAJOR";
+    const maxMlbYrs = (player.age <= 28 && avgAbility >= 74) ? 10 : ((player.age <= 30 && avgAbility >= 68) ? 8 : 6);
+    years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel: Math.max(2, perfLevel), minYears: 2, maxYears: Math.min(7, maxMlbYrs) });
+    const mlbMaxSalaryCap = isRelieverMlb ? (isStrongCloserCreds ? 220000 : 120000) : 600000;
+    majorSalary = Math.max(45000, Math.min(mlbMaxSalaryCap, rawEstSalary));
+    minorSalary = majorSalary;
+    if (years >= 3 && majorSalary >= 220000) {
+      hasOptOut = true;
+      optOutYear = years >= 8 ? 4 : (years >= 5 ? 3 : 2);
+    }
+    if (years >= 3 && majorSalary >= 280000) hasNTC = true;
+    contractBadge = "👑 メジャー保証";
+  } else if (!pushedToMinorOrSplit && (isNonTenderMove ? rawEstSalary >= 32000 : (rawEstSalary >= 60000 || (!hasSlumpOrLowSample && avgAbility >= 68 && perfLevel >= 3) || (hasOverwhelmingCreds && avgAbility >= 66)))) {
+    contractType = "MAJOR_GUARANTEED";
+    startStatus = "MAJOR";
+    if (isNonTenderMove || hasSlumpOrLowSample) {
+      years = isNonTenderMove ? 1 : calcOfferContractYears({ age: player.age, avgAbility, perfLevel: 0, minYears: 1, maxYears: 2 });
+    } else {
+      const maxMlbYrs = (player.age <= 28 && avgAbility >= 74) ? 10 : ((player.age <= 30 && avgAbility >= 68) ? 8 : 6);
+      const balancedMinYrs = (avgAbility >= 66 && perfLevel >= 2 && player.age <= 34) ? 2 : 1;
+      if (offerStyle === "SHORT_HIGH") {
+        years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel, minYears: 1, maxYears: 2 });
+      } else if (offerStyle === "LONG_STABLE") {
+        years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel, minYears: (player.age <= 33 && perfLevel >= 2) ? 3 : 2, maxYears: maxMlbYrs });
+      } else {
+        years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel, minYears: balancedMinYrs, maxYears: Math.min(7, maxMlbYrs) });
+      }
+    }
+    const mlbMaxSalaryCap = isRelieverMlb ? (isStrongCloserCreds ? 220000 : 120000) : 600000;
+    majorSalary = isNonTenderMove ? Math.max(15000, Math.min(65000, rawEstSalary)) : Math.max(35000, Math.min(mlbMaxSalaryCap, rawEstSalary));
+    minorSalary = majorSalary;
+    if (years >= 3 && majorSalary >= 220000) {
+      hasOptOut = true;
+      optOutYear = years >= 8 ? 4 : (years >= 5 ? 3 : 2);
+    }
+    if (years >= 3 && majorSalary >= 280000) {
+      hasNTC = true;
+    }
+    contractBadge = "👑 メジャー保証";
+  } else if (!isMinorFaMove && (rawEstSalary >= 22000 || avgAbility >= 62) && (!pushedToMinorOrSplit || Math.random() < 0.45)) {
+    contractType = "SPLIT_CONTRACT";
+    years = (avgAbility >= 64 && Math.random() < 0.20) ? 2 : 1;
+    majorSalary = Math.max(14000, Math.min(25000, rawEstSalary));
+    minorSalary = isStrongVetNriTerms
+      ? Math.round((2500 + Math.random() * 2500) / 100) * 100
+      : Math.round((1500 + Math.random() * 1000) / 100) * 100;
+    startStatus = pushedToMinorOrSplit ? "MINORS" : (Math.random() < 0.55 ? "MAJOR" : "MINORS");
+    contractBadge = "📝 スプリット（変動）";
+  }
+  let offeredMinorLevel = "3A";
+  const unprovenNonMlbFor3A = isNpbUnprovenForMlb3A(player, lastSeasonStats);
+  if (unprovenNonMlbFor3A) {
+    contractType = "MINOR_INVITE";
+    startStatus = "MINORS";
+    offeredMinorLevel = avgAbility >= 55 ? "2A" : "1A";
+  } else if (contractType === "MINOR_INVITE" || startStatus === "MINORS") {
+    if (isMinorFaMove && player.leagueMode === "MLB") {
+      const curMinLvl = player.mlbRosterStatus === "MINORS" ? getMlbMinorLevel(player) : "3A";
+      const usMktProf = typeof evaluateUsMinorMarketOfferProfile === "function"
+        ? evaluateUsMinorMarketOfferProfile(player)
+        : { isUsHome: false, perfTier: "AVERAGE" };
+      if (curMinLvl === "DSL") offeredMinorLevel = (avgAbility >= 43 && Math.random() < 0.45) ? "R" : "DSL";
+      else if (curMinLvl === "R") offeredMinorLevel = (avgAbility >= 46 && Math.random() < 0.45) ? "1A" : "R";
+      else if (curMinLvl === "1A") offeredMinorLevel = (avgAbility >= 51 && Math.random() < 0.55) ? "2A" : "1A";
+      else if (curMinLvl === "2A") {
+        if (usMktProf.perfTier === "GOOD") {
+          offeredMinorLevel = Math.random() < 0.50 ? "3A" : "2A";
+        } else if (usMktProf.perfTier === "AVERAGE") {
+          offeredMinorLevel = Math.random() < 0.25 ? "3A" : "2A";
+        } else {
+          offeredMinorLevel = (usMktProf.isUsHome || Math.random() < 0.80) ? "2A" : "1A";
+        }
+      } else {
+        if (usMktProf.perfTier === "GOOD") {
+          offeredMinorLevel = Math.random() < 0.90 ? "3A" : "2A";
+        } else if (usMktProf.perfTier === "AVERAGE") {
+          offeredMinorLevel = Math.random() < 0.72 ? "3A" : "2A";
+        } else {
+          offeredMinorLevel = Math.random() < 0.45 ? "3A" : "2A";
+        }
+      }
+    }
+  }
+  if (contractType === "MINOR_INVITE") {
+    years = 1;
+    const isNri3AInvite = offeredMinorLevel === "3A" && (
+      (player.age || 25) >= 25
+      || (player.mlbYearsCount || 1) >= 7
+      || (player.mlbServiceDays || 0) >= 1
+      || (player.career1?.g || 0) >= 1
+      || (player.mlbOutrightedCount || 0) >= 1
+      || Boolean(player.npbLastTeamKey || player.hasPlayedNPB || player.hasPlayedKBO || player.hasPlayedCPBL)
+    );
+    if (isNri3AInvite) {
+      majorSalary = isStrongVetNriTerms
+        ? Math.max(12000, Math.min(25000, Math.round((13000 + Math.max(0, avgAbility - 54) * 900 + Math.random() * 2000) / 500) * 500))
+        : Math.max(12000, Math.min(22000, Math.round((12000 + Math.max(0, avgAbility - 50) * 600 + Math.random() * 2000) / 500) * 500));
+      minorSalary = isStrongVetNriTerms
+        ? Math.max(2500, Math.min(5000, Math.round((2500 + Math.max(0, avgAbility - 54) * 240 + Math.random() * 500) / 100) * 100))
+        : Math.max(1500, Math.min(2500, Math.round((1500 + Math.max(0, avgAbility - 50) * 80 + Math.random() * 400) / 100) * 100));
+      if (isMinorFaMove && (isStrongVetNriTerms || (perfBonus >= 3000 && Math.random() < 0.35))) {
+        contractType = "SPLIT_CONTRACT";
+        hasOptOut = true;
+        contractBadge = "📝 スプリット（変動）";
+      } else {
+        contractBadge = "🌱 マイナー契約（3A）";
+      }
+    } else {
+      majorSalary = Math.round((12000 + Math.random() * 4000) / 500) * 500;
+      minorSalary = offeredMinorLevel === "DSL" ? 120 : (offeredMinorLevel === "R" ? 300 : (offeredMinorLevel === "1A" ? 400 : (offeredMinorLevel === "2A" ? 480 : 560)));
+      contractBadge = `🌱 マイナー契約（${offeredMinorLevel || "3A"}）`;
+    }
+    startStatus = "MINORS";
+  }
+
+  const annualSalary = startStatus === "MAJOR" ? majorSalary : minorSalary;
+  const salDisp = contractType === "MAJOR_GUARANTEED"
+    ? (years >= 2
+      ? `${years}年 年俸${formatMoney(majorSalary)}円（総額${formatMoney(majorSalary * years)}円）`
+      : `単年 年俸${formatMoney(majorSalary)}円`)
+    : `${years}年 メジャー時${formatMoney(majorSalary)}円 / ${contractType === "SPLIT_CONTRACT" ? "マイナー" : offeredMinorLevel}時${formatMoney(minorSalary)}円`;
+
+  return {
+    years,
+    annualSalary,
+    majorSalary,
+    minorSalary,
+    signingBonus: 0,
+    hasOptOut,
+    optOutYear,
+    hasNTC,
+    contractType,
+    startStatus,
+    offeredMinorLevel,
+    contractBadge,
+    salDisp
+  };
+}

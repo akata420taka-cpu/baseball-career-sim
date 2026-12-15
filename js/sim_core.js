@@ -119,19 +119,25 @@ function computeRawPlayerRankScore(p = player, latestStats1 = null, latestTitles
     ? (isP ? ((latestStats1.ipOuts || 0) >= 30 || (latestStats1.g || 0) >= 10) : ((latestStats1.ab || 0) >= 40 || (latestStats1.g || 0) >= 20))
     : false;
 
+  const scoreHistSeason = (entry, checkTeamName) => {
+    if (!entry) return 0;
+    const isMlbEntry = entry.leagueMode === "MLB"
+      || (checkTeamName && (entry.teamName || "").includes("MLB"))
+      || (entry.stats1?.teamG || 143) >= 155;
+    return scoreSingleSeasonForRank(p, entry.stats1, entry.titles, isMlbEntry, entry.leagueMode || null);
+  };
+  const prev1 = hist.length >= 1 ? hist[hist.length - 1] : null;
+  const prev2 = hist.length >= 2 ? hist[hist.length - 2] : null;
+  const prev3 = hist.length >= 3 ? hist[hist.length - 3] : null;
+
   if (hasCurSample) {
     s0Pts = scoreSingleSeasonForRank(p, latestStats1, latestTitles || [], p.leagueMode === "MLB", p.leagueMode || "NPB");
-    const prev1 = hist.length >= 1 ? hist[hist.length - 1] : null;
-    const prev2 = hist.length >= 2 ? hist[hist.length - 2] : null;
-    if (prev1) s1Pts = scoreSingleSeasonForRank(p, prev1.stats1, prev1.titles, prev1.leagueMode === "MLB" || (prev1.teamName || "").includes("MLB") || (prev1.stats1?.teamG || 143) >= 155, prev1.leagueMode || null);
-    if (prev2) s2Pts = scoreSingleSeasonForRank(p, prev2.stats1, prev2.titles, prev2.leagueMode === "MLB" || (prev2.teamName || "").includes("MLB") || (prev2.stats1?.teamG || 143) >= 155, prev2.leagueMode || null);
+    s1Pts = scoreHistSeason(prev1, true);
+    s2Pts = scoreHistSeason(prev2, true);
   } else {
-    const prev1 = hist.length >= 1 ? hist[hist.length - 1] : null;
-    const prev2 = hist.length >= 2 ? hist[hist.length - 2] : null;
-    const prev3 = hist.length >= 3 ? hist[hist.length - 3] : null;
-    if (prev1) s0Pts = scoreSingleSeasonForRank(p, prev1.stats1, prev1.titles, prev1.leagueMode === "MLB" || (prev1.stats1?.teamG || 143) >= 155, prev1.leagueMode || null);
-    if (prev2) s1Pts = scoreSingleSeasonForRank(p, prev2.stats1, prev2.titles, prev2.leagueMode === "MLB" || (prev2.stats1?.teamG || 143) >= 155, prev2.leagueMode || null);
-    if (prev3) s2Pts = scoreSingleSeasonForRank(p, prev3.stats1, prev3.titles, prev3.leagueMode === "MLB" || (prev3.stats1?.teamG || 143) >= 155, prev3.leagueMode || null);
+    s0Pts = scoreHistSeason(prev1, false);
+    s1Pts = scoreHistSeason(prev2, false);
+    s2Pts = scoreHistSeason(prev3, false);
   }
 
   let recentPerfPts = s0Pts;
@@ -215,19 +221,23 @@ function computeRawPlayerRankScore(p = player, latestStats1 = null, latestTitles
   }
   // プロ1年目（入団初期値）のドラフト順位に応じた格の初期レンジ補正
   if (proYr === 1 && hist.length === 0 && !hasCurSample) {
-    if (p.isIkusei || p.draftRank === "IKUSEI") {
-      total = Math.min(23, Math.max(10, total - 4));
-    } else if (p.draftRank === 1) {
-      total = Math.max(46, Math.min(68, total + 10));
-    } else if (p.draftRank === 2) {
-      total = Math.max(38, Math.min(56, total + 6));
-    } else if (p.draftRank === 3) {
-      total = Math.max(30, Math.min(48, total + 2));
-    } else if (p.draftRank === 4) {
-      total = Math.max(24, Math.min(41, total - 2));
-    } else if (p.draftRank >= 5 && p.draftRank <= 8) {
-      const lowPen = p.draftRank >= 8 ? 11 : (p.draftRank === 7 ? 9 : (p.draftRank === 6 ? 7 : 5));
-      total = Math.max(14, Math.min(34, total - lowPen));
+    const rookieRangeTable = {
+      IKUSEI: { min: 10, max: 23, delta: -4 },
+      1: { min: 46, max: 68, delta: 10 },
+      2: { min: 38, max: 56, delta: 6 },
+      3: { min: 30, max: 48, delta: 2 },
+      4: { min: 24, max: 41, delta: -2 },
+      5: { min: 14, max: 34, delta: -5 },
+      6: { min: 14, max: 34, delta: -7 },
+      7: { min: 14, max: 34, delta: -9 },
+      8: { min: 14, max: 34, delta: -11 }
+    };
+    const rangeKey = (p.isIkusei || p.draftRank === "IKUSEI")
+      ? "IKUSEI"
+      : (typeof p.draftRank === "number" && p.draftRank >= 1 && p.draftRank <= 8 ? p.draftRank : null);
+    const cfg = rangeKey !== null ? rookieRangeTable[rangeKey] : null;
+    if (cfg) {
+      total = Math.max(cfg.min, Math.min(cfg.max, total + cfg.delta));
     }
   }
   if (p.isIkusei) {
@@ -288,12 +298,15 @@ function getPlayerFARankInfo(p = player) {
     };
   }
 
+  const isRankA = rankInfo.tier === "SS" || (rankInfo.score >= 82 && sal >= 18000) || sal >= 25000;
+  const isRankB = rankInfo.tier === "S" || (rankInfo.tier === "A" && sal >= 9500) || sal >= 11000;
+
   // 2027年オフ以降：人的補償を完全撤廃し、ドラフト指名権または金銭補償のみへ移行
   if (curCalYear >= 2027) {
-    if (rankInfo.tier === "SS" || (rankInfo.score >= 82 && sal >= 18000) || sal >= 25000) {
+    if (isRankA) {
       return { faRank: "A", hasCompensation: true, compText: "2027年新規定：Aランク・人的補償なし（ドラフト2巡目指名権/金銭80〜130%）" };
     }
-    if (rankInfo.tier === "S" || (rankInfo.tier === "A" && sal >= 9500) || sal >= 11000) {
+    if (isRankB) {
       return { faRank: "B", hasCompensation: true, compText: "2027年新規定：Bランク・人的補償なし（ドラフト3巡目指名権/金銭60〜100%）" };
     }
     if (rankInfo.tier === "A" || sal >= 8000) {
@@ -303,14 +316,14 @@ function getPlayerFARankInfo(p = player) {
   }
 
   // 2026年オフ：A(1〜3位) / B(4〜10位) / C(11位以下)、再FA時は金銭割合半減
-  if (rankInfo.tier === "SS" || (rankInfo.score >= 82 && sal >= 18000) || sal >= 25000) {
+  if (isRankA) {
     return {
       faRank: "A",
       hasCompensation: true,
       compText: isReFa ? "2026年規定：Aランク（人的28人外＋金銭半減）" : "2026年規定：Aランク（人的28人外＋50% or 金銭80%）"
     };
   }
-  if (rankInfo.tier === "S" || (rankInfo.tier === "A" && sal >= 9500) || sal >= 11000) {
+  if (isRankB) {
     return {
       faRank: "B",
       hasCompensation: true,
@@ -525,11 +538,17 @@ function assignRealisticUniformNumber(p = player, options = {}) {
   return pickFromPools([resolvePosPool(GENERAL_MOVE_POOLS), makeRange(25, 68)]);
 }
 
+function isDemotedVeteranIkuseiType(type) {
+  return type === "DEMOTED_VETERAN" || type === "DEMOTED";
+}
+
 function ensureIkuseiState(p = player) {
   if (!p) return p;
   if (typeof p.isIkusei !== "boolean") p.isIkusei = false;
   if (typeof p.ikuseiYears !== "number") p.ikuseiYears = 0;
-  if (!p.ikuseiType) p.ikuseiType = p.isIkusei ? "DRAFT" : "NONE";
+  if (!p.ikuseiType || (p.isIkusei && p.ikuseiType === "NONE")) {
+    p.ikuseiType = p.isIkusei ? "DRAFT" : "NONE";
+  }
   if (p.uniformNumber === undefined || p.uniformNumber === null || p.uniformNumber === "") {
     p.uniformNumber = assignRealisticUniformNumber(p, {
       teamKey: p.teamKey,
@@ -537,8 +556,25 @@ function ensureIkuseiState(p = player) {
       isIkusei: p.isIkusei
     });
   }
-  if (typeof p.previousUniformNumber !== "number") {
+  if (typeof p.previousUniformNumber !== "number" || !Number.isFinite(p.previousUniformNumber) || p.previousUniformNumber < 0 || p.previousUniformNumber >= 100) {
+    const parsedPrev = (p.previousUniformNumber !== null && p.previousUniformNumber !== undefined && p.previousUniformNumber !== "")
+      ? Number(p.previousUniformNumber)
+      : NaN;
+    p.previousUniformNumber = (Number.isFinite(parsedPrev) && parsedPrev >= 0 && parsedPrev < 100)
+      ? parsedPrev
+      : null;
+  }
+  if (p.ikuseiType === "TRANSFER") {
     p.previousUniformNumber = null;
+  }
+  if (typeof p.ikuseiDemotionCount !== "number" || !Number.isFinite(p.ikuseiDemotionCount) || p.ikuseiDemotionCount < 0) {
+    p.ikuseiDemotionCount = (p.isIkusei && ["REHAB", "DEMOTED", "DEMOTED_VETERAN", "LAST_CHANCE"].includes(p.ikuseiType)) ? 1 : 0;
+  }
+  if (typeof p.wasShihaika !== "boolean") {
+    p.wasShihaika = Boolean(p.isIkusei && ["REHAB", "DEMOTED", "DEMOTED_VETERAN", "LAST_CHANCE"].includes(p.ikuseiType));
+  }
+  if (typeof p.totalIkuseiYears !== "number" || !Number.isFinite(p.totalIkuseiYears) || p.totalIkuseiYears < 0) {
+    p.totalIkuseiYears = p.ikuseiYears || 0;
   }
   if (typeof p.lowFirstTeamStreak !== "number") {
     p.lowFirstTeamStreak = 0;
@@ -548,26 +584,34 @@ function ensureIkuseiState(p = player) {
 
 function calcProposedIkuseiDemotionSalary(p = player, route = "SLUMP_DEMOTE") {
   const curSal = p.salary || 800;
-  if (route === "REHAB_RESIGN") {
-    // 育成枠への再契約となるため、高年俸ベテランでも上限5,000万円（減額制限・育成枠相応）に収める
-    const keepRate = curSal >= 8000 ? 0.45 : (curSal >= 3000 ? 0.65 : 0.85);
+  if (route === "REHAB_RESIGN" || route === "REHAB") {
+    // 自由契約経由のため減額制限外だが、戦力構想外ではないため前年比70〜85%程度を維持する
+    const keepRate = curSal >= 10000 ? 0.70 : (curSal >= 3000 ? 0.75 : 0.85);
     const raw = Math.round((curSal * keepRate) / 50) * 50;
-    return Math.min(5000, Math.max(420, raw));
+    return Math.max(450, raw);
   }
-  if (route === "SLUMP_DEMOTE") {
-    const cutRate = curSal >= 1200 ? 0.60 : 0.72;
-    return Math.max(380, Math.min(650, Math.round((curSal * cutRate) / 50) * 50));
+  if (route === "DEMOTED_VETERAN" || route === "SLUMP_DEMOTE") {
+    // 不振・枠整理は前年比45〜65%程度の大幅ダウン（下限は育成相場の400〜600万円帯）
+    const keepRate = curSal >= 3000 ? 0.45 : (curSal >= 1200 ? 0.55 : 0.65);
+    const raw = Math.round((curSal * keepRate) / 50) * 50;
+    return Math.max(400, raw);
   }
   if (route === "RELEASE_RESIGN") {
-    return Math.min(500, Math.max(350, Math.round(curSal * 0.4)));
+    const raw = Math.round((curSal * 0.45) / 50) * 50;
+    return Math.max(400, Math.min(600, raw));
   }
-  return 350;
+  return 400;
 }
 
 function assignIkuseiContract(p = player, route = "DRAFT", grantBonus = true) {
   ensureIkuseiState(p);
-  if (!p.isIkusei && p.uniformNumber < 100) {
+  const wasShihaikaBefore = !p.isIkusei;
+  if (wasShihaikaBefore && typeof p.uniformNumber === "number" && p.uniformNumber >= 0 && p.uniformNumber < 100) {
     p.previousUniformNumber = p.uniformNumber;
+  }
+  if (wasShihaikaBefore && route !== "DRAFT" && route !== "TRANSFER") {
+    p.wasShihaika = true;
+    p.ikuseiDemotionCount = (p.ikuseiDemotionCount || 0) + 1;
   }
   p.isIkusei = true;
   p.ikuseiYears = 1;
@@ -595,18 +639,31 @@ function assignIkuseiContract(p = player, route = "DRAFT", grantBonus = true) {
     }
     p.managerTrust = 30;
     return `育成ドラフトで${teamName}に入団（背番号${p.uniformNumber}・年俸${formatMoney(entrySalary)}円・支度金300万円）。まずは支配下登録（2桁背番号）を目指します！`;
-  } else if (route === "REHAB_RESIGN") {
+  } else if (route === "REHAB_RESIGN" || route === "REHAB") {
     p.ikuseiType = "REHAB";
     const rehabSalary = calcProposedIkuseiDemotionSalary(p, "REHAB_RESIGN");
     p.salary = rehabSalary;
     p.managerTrust = Math.max(45, (p.managerTrust || 50) - 5);
     return `長期離脱に伴う支配下枠調整のため一度自由契約となり、${teamName}と育成再契約（背番号${p.uniformNumber}・年俸${formatMoney(rehabSalary)}円）。完治後の支配下復帰を目指します。`;
+  } else if (route === "DEMOTED_VETERAN") {
+    p.ikuseiType = "DEMOTED_VETERAN";
+    const demoteSalary = calcProposedIkuseiDemotionSalary(p, "DEMOTED_VETERAN");
+    p.salary = demoteSalary;
+    p.managerTrust = Math.max(30, (p.managerTrust || 45) - 10);
+    return `実績や再起への期待を踏まえ、一度自由契約を経て${teamName}と育成再契約（背番号${p.uniformNumber}・年俸${formatMoney(demoteSalary)}円）。元の背番号と支配下復帰を目指します！`;
   } else if (route === "SLUMP_DEMOTE") {
     p.ikuseiType = "DEMOTED";
     const demoteSalary = calcProposedIkuseiDemotionSalary(p, "SLUMP_DEMOTE");
     p.salary = demoteSalary;
     p.managerTrust = Math.max(30, (p.managerTrust || 45) - 10);
     return `一軍出場機会の減少と編成上の枠調整により、${teamName}と育成選手として再契約（背番号${p.uniformNumber}・年俸${formatMoney(demoteSalary)}円）。2軍での結果次第でいつでも2桁背番号への返り咲きを狙えます！`;
+  } else if (route === "TRANSFER") {
+    p.ikuseiType = "TRANSFER";
+    p.previousUniformNumber = null;
+    const transferSalary = calcProposedIkuseiDemotionSalary(p, "RELEASE_RESIGN");
+    p.salary = transferSalary;
+    p.managerTrust = 35;
+    return `新天地となる${teamName}と育成選手契約を締結（背番号${p.uniformNumber}・年俸${formatMoney(transferSalary)}円）。支配下枠を勝ち取る再挑戦が始まります！`;
   } else if (route === "RELEASE_RESIGN") {
     p.ikuseiType = "LAST_CHANCE";
     const lastChanceSalary = calcProposedIkuseiDemotionSalary(p, "RELEASE_RESIGN");
@@ -615,10 +672,112 @@ function assignIkuseiContract(p = player, route = "DRAFT", grantBonus = true) {
     return `${teamName}と育成選手として再契約（背番号${p.uniformNumber}・年俸${formatMoney(lastChanceSalary)}円）。来季7月31日の期限までに支配下復帰できなければ再び戦力外となる背水の陣です。`;
   } else {
     p.ikuseiType = "LAST_CHANCE";
-    p.salary = 350;
+    p.salary = 400;
     p.managerTrust = 35;
-    return `${teamName}と育成選手契約を締結（背番号${p.uniformNumber}・年俸350万円）。春のキャンプ・オープン戦から支配下昇格を狙います！`;
+    return `${teamName}と育成選手契約を締結（背番号${p.uniformNumber}・年俸400万円）。春のキャンプ・オープン戦から支配下昇格を狙います！`;
   }
+}
+
+/**
+ * NPB入団・移籍・育成再契約・支配下昇格時の選手状態を共通更新する。
+ * @param {object} p
+ * @param {object} opts
+ */
+function applyNpbSigningState(p = player, opts = {}) {
+  if (!p) return p;
+  ensureIkuseiState(p);
+  const {
+    teamKey = p.teamKey,
+    salary = p.salary,
+    isIkusei = false,
+    ikuseiType = null,
+    isSameTeam = false,
+    isPromotion = false,
+    incrementIkuseiYears = false,
+    managerTrust = null,
+    rivalRating = null,
+    resetSeasonStats = false,
+    contractYears = 1
+  } = opts;
+
+  const wasIkusei = Boolean(p.isIkusei);
+  const prevUniform = p.uniformNumber;
+
+  p.leagueMode = "NPB";
+  if (teamKey) p.teamKey = teamKey;
+  if (!isSameTeam) {
+    recordPlayerTeamMove(false, true);
+    p.rivalRating = rivalRating !== null ? rivalRating : generateRivalRating(false);
+  }
+  if (typeof salary === "number" && Number.isFinite(salary)) {
+    p.salary = salary;
+  }
+  p.contractYearsLeft = contractYears > 1 ? contractYears : 0;
+  p.contractAnnualSalary = contractYears > 1 ? (p.salary || 0) : 0;
+  p.isMultiYearContract = contractYears >= 2;
+
+  if (isIkusei) {
+    if (!wasIkusei && typeof prevUniform === "number" && prevUniform >= 0 && prevUniform < 100) {
+      p.previousUniformNumber = prevUniform;
+    }
+    if (!wasIkusei && ikuseiType !== "DRAFT" && ikuseiType !== "TRANSFER") {
+      p.wasShihaika = true;
+      p.ikuseiDemotionCount = (p.ikuseiDemotionCount || 0) + 1;
+    }
+    p.isIkusei = true;
+    p.ikuseiType = ikuseiType || (isSameTeam ? (p.ikuseiType || "DRAFT") : "TRANSFER");
+    if (!isSameTeam) {
+      p.ikuseiYears = 1;
+      p.totalIkuseiYears = (p.totalIkuseiYears || 0) + 1;
+      p.previousUniformNumber = null;
+      p.uniformNumber = assignRealisticUniformNumber(p, {
+        teamKey: p.teamKey,
+        leagueMode: "NPB",
+        isIkusei: true
+      });
+    } else if (incrementIkuseiYears) {
+      p.ikuseiYears = (p.ikuseiYears || 1) + 1;
+      p.totalIkuseiYears = Math.max(p.ikuseiYears, (p.totalIkuseiYears || 0) + 1);
+    }
+    if (p.ikuseiType === "TRANSFER") p.previousUniformNumber = null;
+    if (typeof managerTrust === "number") {
+      p.managerTrust = managerTrust;
+    } else if (!isSameTeam) {
+      p.managerTrust = 44;
+    }
+  } else {
+    const preferredNum = (isSameTeam || isPromotion || wasIkusei) ? p.previousUniformNumber : undefined;
+    p.isIkusei = false;
+    p.wasShihaika = true;
+    p.ikuseiYears = 0;
+    p.ikuseiType = "NONE";
+    if (p.draftRank === "IKUSEI") {
+      if (p.initialDraftRank === undefined || p.initialDraftRank === null) p.initialDraftRank = "IKUSEI";
+      p.wasDraftedIkusei = true;
+      p.draftRank = null;
+    }
+    p.uniformNumber = assignRealisticUniformNumber(p, {
+      teamKey: p.teamKey,
+      leagueMode: "NPB",
+      isIkusei: false,
+      isPromotion: Boolean(isPromotion || wasIkusei),
+      preferredNumber: preferredNum,
+      isMajorMove: false
+    });
+    p.previousUniformNumber = null;
+    p.lowFirstTeamStreak = 0;
+    if (wasIkusei) {
+      p.lastPromotedProYear = (p.proYear || 1) + 1;
+    }
+    p.managerTrust = typeof managerTrust === "number" ? managerTrust : (isSameTeam ? 50 : 56);
+  }
+
+  if (resetSeasonStats) {
+    p.current1 = createStatObject(p.isPitcher);
+    p.current2 = createStatObject(p.isPitcher);
+    p.currentMonthlyStats = [];
+  }
+  return p;
 }
 
 function checkSpecialistTrait(p = player) {
@@ -813,6 +972,9 @@ function recordPlayerTeamMove(isTradeOrActiveDraft = false, isOffseason = false)
   if (isTradeOrActiveDraft) {
     player.tradeOrActiveDraftCount = (player.tradeOrActiveDraftCount || 0) + 1;
   }
+  if (player.seasonSlump) {
+    player.slumpEnvBoostPending = true;
+  }
 }
 
 /**
@@ -946,13 +1108,14 @@ function hasStintActivity(stint1, stint2) {
 
 // リーグ別WAR基準（NPB DELTA / MLB fWAR・bWAR 分布に整合）
 const WAR_LEAGUE_CONFIG = {
-  NPB:  { baseGames: 143, rpw: 8.8,  lgOps: 0.680, lgEra: 3.15, repBatRunsPer600PA: 17.5, repSpEra: 4.35, repRpEra: 3.95 },
-  MLB:  { baseGames: 162, rpw: 9.8,  lgOps: 0.720, lgEra: 4.05, repBatRunsPer600PA: 20.0, repSpEra: 5.15, repRpEra: 4.70 },
-  KBO:  { baseGames: 144, rpw: 10.6, lgOps: 0.765, lgEra: 4.55, repBatRunsPer600PA: 19.0, repSpEra: 5.75, repRpEra: 5.25 },
-  CPBL: { baseGames: 120, rpw: 9.2,  lgOps: 0.705, lgEra: 3.65, repBatRunsPer600PA: 15.5, repSpEra: 4.80, repRpEra: 4.35 }
+  NPB:  { baseGames: 143, rpw: 9.0,  lgOps: 0.675, lgEra: 3.10, repBatRunsPer600PA: 14.5, repSpEra: 4.08, repRpEra: 3.75 },
+  MLB:  { baseGames: 162, rpw: 9.8,  lgOps: 0.720, lgEra: 4.05, repBatRunsPer600PA: 17.5, repSpEra: 5.00, repRpEra: 4.60 },
+  KBO:  { baseGames: 144, rpw: 10.6, lgOps: 0.765, lgEra: 4.55, repBatRunsPer600PA: 17.0, repSpEra: 5.45, repRpEra: 5.00 },
+  CPBL: { baseGames: 120, rpw: 9.4,  lgOps: 0.705, lgEra: 3.65, repBatRunsPer600PA: 14.0, repSpEra: 4.55, repRpEra: 4.15 }
 };
 
 // 既存参照（sim_awards / ui 等）互換用：WAR_LEAGUE_CONFIG から導出
+const WAR_FORMULA_VERSION = 2;
 const WAR_LEAGUE_CONSTANTS = {
   NPB:  { lgG: WAR_LEAGUE_CONFIG.NPB.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.NPB.lgOps,  lgERA: WAR_LEAGUE_CONFIG.NPB.lgEra,  fipC: 2.85, rpw: WAR_LEAGUE_CONFIG.NPB.rpw },
   MLB:  { lgG: WAR_LEAGUE_CONFIG.MLB.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.MLB.lgOps,  lgERA: WAR_LEAGUE_CONFIG.MLB.lgEra,  fipC: 3.15, rpw: WAR_LEAGUE_CONFIG.MLB.rpw },
@@ -969,18 +1132,38 @@ function getWarEnvScale(stats, p) {
 }
 
 const WAR_POS_ADJ = {
-  "捕手": 10.0, "C": 10.0,
-  "遊撃手": 6.0, "SS": 6.0,
-  "二塁手": 2.0, "2B": 2.0, "三塁手": 2.0, "3B": 2.0, "中堅手": 2.0, "CF": 2.0,
-  "外野手": -2.0,
-  "左翼手": -6.0, "LF": -6.0, "右翼手": -6.0, "RF": -6.0,
-  "一塁手": -10.0, "1B": -10.0,
-  "指名打者": -14.0, "DH": -14.0
+  "捕手": 8.5, "C": 8.5,
+  "遊撃手": 4.5, "SS": 4.5,
+  "二塁手": 1.5, "2B": 1.5, "三塁手": 1.5, "3B": 1.5, "中堅手": 1.5, "CF": 1.5,
+  "外野手": -2.5,
+  "左翼手": -5.0, "LF": -5.0, "右翼手": -5.0, "RF": -5.0,
+  "一塁手": -8.5, "1B": -8.5,
+  "指名打者": -12.5, "DH": -12.5
 };
+
+/** UZR得点価値をソフトキャップ付きでスケーリングする */
+function getAdjustedUzrRuns(rawUzr) {
+  const num = Number(rawUzr);
+  if (!Number.isFinite(num)) return 0;
+  const scaled = num * 0.52;
+  if (scaled > 9) return 9 + (scaled - 9) * 0.35;
+  if (scaled < -9) return -9 + (scaled + 9) * 0.35;
+  return scaled;
+}
 
 function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   const cfg = WAR_LEAGUE_CONFIG[leagueMode];
   if (!stats || !cfg) return null;
+  const posKeyUpper = String((p && p.posKey) || "").toUpperCase();
+  const posNameStr = String((p && p.posName) || "");
+  const isPitcherStat = (stats.ab === undefined && stats.ipOuts !== undefined)
+    || ((stats.ab || 0) <= 0 && (
+      (stats.ipOuts || 0) > 0
+      || (p && p.isPitcher && stats.ab === undefined)
+      || ["P", "SP", "RP", "CP"].includes(posKeyUpper)
+      || posNameStr.includes("投手")
+    ));
+  if (isPitcherStat) return null;
   const pa = (stats.ab || 0) + (stats.bb || 0) + (stats.hbp || 0) + (stats.sf || 0);
   const g = stats.g || 0;
   if (pa <= 0 && g <= 0) return null;
@@ -995,14 +1178,21 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   const obp = parseFloat(r.obp) || 0;
   const slg = parseFloat(r.slg) || 0;
   const s = (p && (p.statsSnapshot || p.stats)) || {};
-  const pos = (p && (p.posName || p.pos)) || "左翼手";
-  const isCatcherPos = pos === "捕手" || pos === "C";
-  const isDH = pos === "指名打者" || pos === "DH";
+  const rawPosKey = stats.posKey || (p && p.posKey) || "";
+  const rawPosName = stats.posName || (p && (p.posName || p.pos)) || "";
+  const normPos = typeof normalizeDefensePosKey === "function"
+    ? normalizeDefensePosKey(rawPosKey, rawPosName)
+    : (String(rawPosKey).toUpperCase() === "DH" || String(rawPosName).includes("指名")
+      ? "DH"
+      : (String(rawPosKey).toUpperCase() === "C" || String(rawPosName).includes("捕手") ? "C" : "OF"));
+  const pos = rawPosName || rawPosKey || "左翼手";
+  const isCatcherPos = normPos === "C";
+  const isDH = normPos === "DH";
 
   // 1) 打撃得点価値（wOBA近似：1.8*OBP+SLG）
   const lgBatIndex = (lgOps * 0.455 * 1.8) + (lgOps * 0.545);
   const playerBatIndex = (obp * 1.8) + slg;
-  let battingRuns = pa > 0 ? (playerBatIndex - lgBatIndex) * (pa / 4.2) : 0;
+  let battingRuns = pa > 0 ? (playerBatIndex - lgBatIndex) * (pa / 5.0) : 0;
   const tInfo = p && p.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(p.teamKey) : null;
   if (tInfo && typeof tInfo.pfHR === "number" && tInfo.pfHR > 0 && pa > 0) {
     // 打者有利球場は微減点、投手有利球場は微加点（最大±4点）
@@ -1013,12 +1203,12 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   // 2) 走塁得点価値
   const sb = stats.sb || 0;
   const cs = typeof stats.batterCs === "number" ? stats.batterCs : (isCatcherPos ? 0 : (stats.cs || 0));
-  const sbRuns = (sb * 0.20) - (cs * 0.42);
+  const sbRuns = (sb * 0.18) - (cs * 0.42);
   let gdpRuns = 0;
   if (pa >= 100) {
-    gdpRuns = Math.max(-3.5, Math.min(3.5, ((pa / 600) * 11.5 - (stats.gdp || 0)) * 0.35));
+    gdpRuns = Math.max(-2.0, Math.min(2.0, ((pa / 600) * 8.5 - (stats.gdp || 0)) * 0.25));
   }
-  const ubrRuns = Math.max(-5, Math.min(5, (((s.speed || 50) - 50) * 0.11) * (g / baseGames)));
+  const ubrRuns = Math.max(-2.5, Math.min(2.5, (((s.speed || 50) - 55) * 0.06) * (g / baseGames)));
   const baseRunningRuns = sbRuns + gdpRuns + ubrRuns;
 
   // 3) 守備＋位置補正（DHはuzr=0＋DH位置補正）
@@ -1029,14 +1219,15 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
     fieldingAndPosRuns = calcDefensiveWAR(stats, p, leagueMode, cfg.rpw) * cfg.rpw;
   } else {
     const statFld = (((fielding + arm) / 2) - 50) * 0.18 * (g / baseGames);
+    const uzrRuns = typeof stats.uzr === "number" ? getAdjustedUzrRuns(stats.uzr) : statFld;
     const posRuns = typeof calcDefenseSeasonPosAdjustment === "function"
       ? calcDefenseSeasonPosAdjustment(stats, p, leagueMode)
-      : (WAR_POS_ADJ[pos] ?? 0) * (g / baseGames);
-    fieldingAndPosRuns = (isDH ? 0 : statFld) + posRuns;
+      : (WAR_POS_ADJ[normPos] ?? WAR_POS_ADJ[pos] ?? 0) * (g / baseGames);
+    fieldingAndPosRuns = (isDH ? 0 : uzrRuns) + posRuns;
   }
 
   // 4) 代替水準（代走・守備固めの最低保証つき）
-  const replacementRuns = cfg.repBatRunsPer600PA * Math.max(pa / 600, (g / baseGames) * 0.25);
+  const replacementRuns = cfg.repBatRunsPer600PA * Math.max(pa / 600, (g / baseGames) * 0.15);
 
   const clampWar = (v) => Math.max(-4.0, Math.min(14.0, v));
   const round1 = (v) => (Math.round(clampWar(v) * 10) / 10) || 0;
@@ -1085,26 +1276,25 @@ function calculatePitcherWAR(stats, p = player, leagueMode = "NPB") {
   const round1 = (v) => (Math.round(Math.max(-4.0, Math.min(14.0, v)) * 10) / 10) || 0;
 
   if (isStarter) {
-    const runsAboveRep = (cfg.repSpEra - effRunsPer9) * (ip / 9);
-    const dynRpw = Math.max(cfg.rpw * 0.80, Math.min(cfg.rpw * 1.15, (lgEra + effRunsPer9) * 1.15 + 1.8));
-    return round1(runsAboveRep / dynRpw);
+    const runsAboveRep = (cfg.repSpEra - effRunsPer9) * 1.08 * (ip / 9);
+    return round1(runsAboveRep / cfg.rpw);
   }
 
   const sv = stats.sv || 0;
   const hld = stats.hld || 0;
   const isCloser = sv >= 20 || ((p && p.pitcherRole === "CP") && sv >= 10);
   let levMult;
-  if (isCloser) levMult = sv >= 35 ? 1.65 : 1.55;
-  else if (hld >= 20 || (hld + sv) >= 22) levMult = 1.38;
-  else if (hld >= 8) levMult = 1.18;
+  if (isCloser) levMult = sv >= 35 ? 1.35 : 1.28;
+  else if (hld >= 20 || (hld + sv) >= 22) levMult = 1.20;
+  else if (hld >= 8) levMult = 1.08;
   else levMult = 0.90;
 
-  const runsAboveRep = (cfg.repRpEra - effRunsPer9) * (ip / 9);
+  const runsAboveRep = (cfg.repRpEra - effRunsPer9) * 1.08 * (ip / 9);
   let appliedLev = levMult;
   if (runsAboveRep < 0) {
-    appliedLev = levMult >= 1.38 ? Math.min(levMult, 1.35) : (levMult <= 0.90 ? 0.85 : levMult);
+    appliedLev = levMult >= 1.20 ? Math.min(levMult, 1.15) : (levMult <= 0.90 ? 0.85 : levMult);
   }
-  return round1((runsAboveRep * appliedLev) / (cfg.rpw * 0.92));
+  return round1((runsAboveRep * appliedLev) / cfg.rpw);
 }
 
 function calculateHistoryRecordWAR(h, p = player) {
@@ -1119,7 +1309,9 @@ function calculateHistoryRecordWAR(h, p = player) {
     stats: h.statsSnapshot || (p && p.stats),
     teamKey: h.teamKey || (p && p.teamKey)
   };
-  const batWar = calculateBatterWAR(s1, ctxP, lg);
+  const isPitcherRec = (s1.ab === undefined && (s1.ipOuts !== undefined || Boolean(p && p.isPitcher)))
+    || ((["P", "SP", "RP", "CP"].includes(String(ctxP.posKey || "").toUpperCase()) || String(ctxP.posName || "").includes("投手")) && (s1.ab || 0) <= 0);
+  const batWar = isPitcherRec ? null : calculateBatterWAR(s1, ctxP, lg);
   const pitWar = calculatePitcherWAR(s1, ctxP, lg);
   if (batWar === null && pitWar === null) return null;
   const total = Math.round(((batWar || 0) + (pitWar || 0)) * 10) / 10;
@@ -1393,7 +1585,7 @@ function getMlbPedigreeForNpb(p = player) {
     mlbYearMap[curYr].pa += (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
     mlbYearMap[curYr].ipOuts += s1.ipOuts || 0;
     if (typeof calculateHistoryRecordWAR === "function") {
-      const curCalc = calculateHistoryRecordWAR({ leagueMode: "MLB", posName: p.posName, stats1: s1 }, p);
+      const curCalc = calculateHistoryRecordWAR({ leagueMode: "MLB", posName: p.posName, posKey: p.posKey, stats1: s1 }, p);
       if (curCalc && typeof curCalc.war === "number") mlbYearMap[curYr].war += curCalc.war;
     }
     if ((s1.g || 0) > 0 || (s1.ab || 0) > 0 || (s1.ipOuts || 0) > 0) {
@@ -1865,7 +2057,8 @@ function createStatObject(isPitcher = false) {
     teamG: 0, g: 0, ab: 0, h: 0, double: 0, triple: 0, hr: 0, rbi: 0,
     bb: 0, hbp: 0, so: 0, gdp: 0, sf: 0, tb: 0, sb: 0, batterCs: 0,
     rispAb: 0, rispH: 0, e: 0, uzr: 0, sba: 0, cs: 0,
-    dhG: 0 
+    dhG: 0,
+    gC: 0, g1B: 0, g2B: 0, g3B: 0, gSS: 0, gOF: 0, gPH: 0
   };
 }
 
@@ -2175,10 +2368,146 @@ function swapMainAndSubPositionOnConvert(oldPosKey, newPosKey, p = player) {
   }
 }
 
+const BATTER_POS_GAME_META = [
+  { key: "C",  field: "gC",  short: "捕", label: "捕手" },
+  { key: "1B", field: "g1B", short: "一", label: "一塁" },
+  { key: "2B", field: "g2B", short: "二", label: "二塁" },
+  { key: "3B", field: "g3B", short: "三", label: "三塁" },
+  { key: "SS", field: "gSS", short: "遊", label: "遊撃" },
+  { key: "OF", field: "gOF", short: "外", label: "外野" },
+  { key: "DH", field: "dhG", short: "DH", label: "DH" },
+  { key: "PH", field: "gPH", short: "打/走", label: "代打・代走" }
+];
+
+function normalizeBatterPosGameKey(posKey, posName = "") {
+  const key = String(posKey || "").trim().toUpperCase();
+  const name = String(posName || "").trim();
+  if (key === "PH" || name.includes("代打") || name.includes("代走")) return "PH";
+  if (key === "DH" || key === "指" || name.includes("指名")) return "DH";
+  if (key === "C" || key === "捕" || name.includes("捕手")) return "C";
+  if (key === "1B" || key === "一" || name.includes("一塁")) return "1B";
+  if (key === "2B" || key === "二" || name.includes("二塁")) return "2B";
+  if (key === "3B" || key === "三" || name.includes("三塁")) return "3B";
+  if (key === "SS" || key === "遊" || name.includes("遊撃")) return "SS";
+  if (["OF", "LF", "CF", "RF", "外", "左", "中", "右"].includes(key) || name.includes("外野") || name.includes("左翼") || name.includes("中堅") || name.includes("右翼")) return "OF";
+  return "OF";
+}
+
+function recordBatterPosGame(targetStats, posKey, posName = "") {
+  if (!targetStats || typeof targetStats !== "object") return;
+  const norm = normalizeBatterPosGameKey(posKey, posName);
+  const meta = BATTER_POS_GAME_META.find(m => m.key === norm);
+  if (!meta) return;
+  targetStats[meta.field] = (Number(targetStats[meta.field]) || 0) + 1;
+}
+
+function getBatterPosGamesMap(statsObj, fallbackPosKey = "", fallbackPosName = "") {
+  const out = { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 };
+  if (!statsObj || typeof statsObj !== "object") return out;
+  let explicitFieldSum = 0;
+  BATTER_POS_GAME_META.forEach(m => {
+    const val = Math.max(0, Math.round(Number(statsObj[m.field]) || 0));
+    out[m.key] = val;
+    if (m.key !== "DH") explicitFieldSum += val;
+  });
+  const totalG = Math.max(0, Math.round(Number(statsObj.g) || 0));
+  if (totalG > 0 && explicitFieldSum === 0) {
+    const fb = normalizeBatterPosGameKey(fallbackPosKey || statsObj.posKey, fallbackPosName || statsObj.posName);
+    const dh = Math.min(totalG, out.DH);
+    if (fb === "DH") {
+      out.DH = totalG;
+    } else {
+      out.DH = dh;
+      out[fb] = Math.max(0, totalG - dh);
+    }
+  }
+  return out;
+}
+
+function mergeBatterPosGamesMaps(dst, src) {
+  const target = dst || { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 };
+  if (!src) return target;
+  BATTER_POS_GAME_META.forEach(m => {
+    target[m.key] = (target[m.key] || 0) + (src[m.key] || 0);
+  });
+  return target;
+}
+
+function getBatterPosGamesEntries(posMap) {
+  if (!posMap || typeof posMap !== "object") return [];
+  return BATTER_POS_GAME_META
+    .map((m, idx) => ({ ...m, count: Math.max(0, Math.round(Number(posMap[m.key]) || 0)), order: idx }))
+    .filter(item => item.count > 0)
+    .sort((a, b) => (b.count - a.count) || (a.order - b.order));
+}
+
+function formatBatterPosGamesText(posMapOrStats, fallbackPosKey = "", fallbackPosName = "", options = {}) {
+  const isAlreadyMap = posMapOrStats && typeof posMapOrStats === "object"
+    && posMapOrStats.g === undefined && posMapOrStats.ab === undefined
+    && (posMapOrStats["2B"] !== undefined || posMapOrStats.SS !== undefined || posMapOrStats.DH !== undefined);
+  const map = isAlreadyMap
+    ? posMapOrStats
+    : getBatterPosGamesMap(posMapOrStats, fallbackPosKey, fallbackPosName);
+  const entries = getBatterPosGamesEntries(map);
+  if (entries.length === 0) return "";
+  const compact = Boolean(options.compact);
+  const sep = options.sep || " / ";
+  if (compact) {
+    return entries.map(e => `${e.short}${e.count}`).join(sep);
+  }
+  const unit = options.unit !== undefined ? options.unit : "試合";
+  return entries.map(e => `${e.label} ${e.count}${unit}`).join(sep);
+}
+
+function getCareerBatterPosGamesMap(p = (typeof player !== "undefined" ? player : null), options = {}) {
+  const acc = { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 };
+  if (!p || p.isPitcher) return acc;
+  const leagueFilter = options.leagueFilter || null;
+  const includeCurrent = options.includeCurrent !== false;
+  const resolveLg = (row) => {
+    const tn = String((row && row.teamName) || "");
+    if (typeof mlbTeamsData !== "undefined" && mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === tn) || tn === "MLB") return "MLB";
+    if (typeof kboTeamsData !== "undefined" && kboTeamsData && Object.values(kboTeamsData).some(m => m.name === tn)) return "KBO";
+    if (typeof cpblTeamsData !== "undefined" && cpblTeamsData && Object.values(cpblTeamsData).some(m => m.name === tn)) return "CPBL";
+    return (row && row.leagueMode) || "NPB";
+  };
+
+  (Array.isArray(p.history) ? p.history : []).forEach(h => {
+    if (!h || h.isSeasonTotalRow || h.isSeasonTotal) return;
+    const tn = String(h.teamName || "");
+    if (tn.includes("兵役") || tn.includes("尚武")) return;
+    if (leagueFilter && resolveLg(h) !== leagueFilter) return;
+    const s1 = h.stats1 || h.s1 || {};
+    if ((s1.g || 0) <= 0) return;
+    mergeBatterPosGamesMaps(acc, getBatterPosGamesMap(s1, h.posKey || "", h.posName || h.pos || ""));
+  });
+
+  if (includeCurrent && !p.isRetired && !p._inOffseasonWrap) {
+    const curLg = p.leagueMode || "NPB";
+    if (!leagueFilter || curLg === leagueFilter) {
+      const stints = Array.isArray(p.currentSeasonStints) ? p.currentSeasonStints : [];
+      if (stints.length > 0 && typeof diffStatObjects === "function") {
+        stints.forEach(st => {
+          if (!st || !st.stats1 || (st.stats1.g || 0) <= 0) return;
+          if (leagueFilter && (st.leagueMode || curLg) !== leagueFilter) return;
+          mergeBatterPosGamesMaps(acc, getBatterPosGamesMap(st.stats1, st.posKey || p.posKey, st.posName || p.posName));
+        });
+        const curStint1 = diffStatObjects(p.current1, p.stintBase1);
+        if ((curStint1.g || 0) > 0) {
+          mergeBatterPosGamesMaps(acc, getBatterPosGamesMap(curStint1, p.posKey, p.posName));
+        }
+      } else if (p.current1 && (p.current1.g || 0) > 0) {
+        mergeBatterPosGamesMaps(acc, getBatterPosGamesMap(p.current1, p.posKey, p.posName));
+      }
+    }
+  }
+  return acc;
+}
+
 /**
  * KBO外国人・アジアクオーター枠の規定年俸上限（万円）を返す。
- * - アジア枠: 初年度20万ドル(約3,100万円)、再契約ごとに+10万ドル(約1,550万円)
- * - 通常外国人枠: 初年度100万ドル(約1億5,500万円)、再契約ごとに+10万ドル(約1,550万円)
+ * - アジア枠: 初年度20万ドル(約3,000万円)、再契約ごとに+10万ドル(約1,500万円)
+ * - 通常外国人枠: 初年度100万ドル(1.5億円)、2年目以降1.2〜2.2億円（エース・タイトル級で最大3.0億円＝200万ドル）
  */
 function getKboSalaryCap(p = player) {
   if (!p || p.leagueMode !== "KBO") return 100000;
@@ -2187,7 +2516,7 @@ function getKboSalaryCap(p = player) {
   }
   const years = Math.max(1, p.kboYearsCount || 1);
   if (p.kboSlotType === "FOREIGN") {
-    return Math.min(30000, 15000 + (years - 1) * 1500);
+    return years === 1 ? 15000 : Math.min(30000, 20000 + (years - 2) * 5000);
   }
   return 3000 + (years - 1) * 1500;
 }
@@ -2310,24 +2639,40 @@ function getMlbMinorLevelRank(level) {
 }
 
 function getMlbMinorSalaryByLevel(level, cType, p = player) {
-  // 新CBA準拠4段階：
-  // 1. ベテラン招待選手(NRI): 1,500〜3,000万
-  // 2. MLB経験あり40人枠マイナー: 1,900万 ($127,100)
-  // 3. 初回40人枠マイナー: 950万 ($63,600)
-  // 4. 非40人枠マイナー: DSL 260 / R 300 / 1A 420 / 2A 500 / 3A 600万円
+  // 2026年CBA水準準拠：
+  // 1. ベテラン招待選手(NRI: MINOR_INVITE / SPLIT_CONTRACT の3A招待組):
+  //    標準デプス 1,500〜2,500万 / 元MLB実績者・元NPB主力 2,500〜5,000万
+  // 2. 40人枠マイナー: 初年度かつMLB出場歴なし 950万($63,600) / MLB出場歴ありまたは2年目以降 1,900万($127,100)
+  // 3. 非40人枠マイナー: DSL 120 / R 300 / 1A 400 / 2A 480 / 3A 560万円
   const has40Man = Boolean(p && p.mlbHasReached40Man);
-  const hasMlbExp = Boolean(p && ((p.career1?.g || 0) > 0 || (p.mlbServiceDays || 0) > 0));
-  if (cType === "MINOR_INVITE" && p && ((p.age || 25) >= 26 || hasMlbExp || p.npbLastTeamKey)) {
-    return Math.max(1500, Math.min(3000, p.mlbMinorSalary || 1800));
+  const hasMlbExp = Boolean(p && ((p.career1?.g || 0) >= 1 || (p.mlbServiceDays || 0) >= 1));
+  const yearsOn40 = (p && typeof p.mlb40ManYearsCount === "number") ? p.mlb40ManYearsCount : 1;
+  const cba40Sal = (hasMlbExp || yearsOn40 >= 2) ? 1900 : 950;
+
+  const isVeteranNriType = (cType === "MINOR_INVITE" || cType === "SPLIT_CONTRACT")
+    && level === "3A"
+    && p
+    && ((p.age || 25) >= 26 || hasMlbExp || Boolean(p.npbLastTeamKey || p.kboPostedFromTeamKey || p.cpblOriginTeam || p.hasPlayedNPB || p.hasPlayedKBO || p.hasPlayedCPBL));
+  if (isVeteranNriType) {
+    const vetPed = typeof getTopLeagueVeteranPedigree === "function" ? getTopLeagueVeteranPedigree(p) : null;
+    const isStrongVetNri = Boolean(
+      (vetPed && (vetPed.hasStrongMlbPedigree || vetPed.hasStrongNpbPedigree || vetPed.isMlbLegendTier || vetPed.hasEliteTopLeaguePedigree))
+      || (p.career1?.g || 0) >= 60
+      || (p.mlbServiceDays || 0) >= 172
+    );
+    const nriBase = isStrongVetNri
+      ? Math.max(2500, Math.min(5000, p.mlbMinorSalary || 3000))
+      : Math.max(1500, Math.min(2500, p.mlbMinorSalary || 1800));
+    return has40Man ? Math.max(cba40Sal, nriBase) : nriBase;
   }
   if (has40Man) {
-    return hasMlbExp ? 1900 : 950;
+    return cba40Sal;
   }
-  if (level === "DSL") return 260;
+  if (level === "DSL") return 120;
   if (level === "R") return 300;
-  if (level === "1A") return 420;
-  if (level === "2A") return 500;
-  return 600;
+  if (level === "1A") return 400;
+  if (level === "2A") return 480;
+  return 560;
 }
 
 function ensureMlbMinorByLevelMap(p = player) {
@@ -2365,8 +2710,15 @@ function addMinorLevelStatDelta(beforeSnap, afterObj) {
 
 function updateMLBSplitEffectiveSalary() {
   if (!player || player.leagueMode !== "MLB") return;
+  if (player.mlbHasReached40Man) {
+    if (typeof player.mlb40ManYearsCount !== "number" || player.mlb40ManYearsCount < 1) {
+      player.mlb40ManYearsCount = 1;
+    }
+  } else {
+    player.mlb40ManYearsCount = 0;
+  }
   const cType = player.mlbContractType || "MAJOR_GUARANTEED";
-  const isVariable = cType === "SPLIT_CONTRACT" || cType === "MINOR_INVITE" || (cType === "UNDER_25_RULE" && getMlbServiceYears(player) < 3);
+  const isVariable = cType === "SPLIT_CONTRACT" || cType === "MINOR_INVITE" || (cType === "UNDER_25_RULE" && getMlbServiceYears(player) < 3) || (player.mlbRosterStatus === "MINORS" && cType !== "MAJOR_GUARANTEED");
   if (!isVariable) {
     if (player.mlbRosterStatus === "MAJOR") {
       player.mlbMajorSalary = Math.max(12000, player.mlbMajorSalary || player.contractAnnualSalary || player.salary || 12000);
@@ -2748,7 +3100,9 @@ function clearForeignLeagueTransientState(targetLeague = "NPB") {
     player.mlbRosterStatus = null;
     player.mlbIlStatus = null;
     player.mlbMinorLevel = null;
+    player.mlbYearsAtCurrentLevel = 0;
     player.mlbContractType = null;
+    player.mlbSignedAsMinorFAOrReleased = false;
     player.isRule5PickThisYear = false;
     player._mlbOptionUsedThisSeason = false;
     player.mlbOptionUsedThisYear = false;
@@ -2914,6 +3268,7 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
   player.contractYearsLeft = opts.contractYearsLeft !== undefined ? opts.contractYearsLeft : (years >= 2 ? years : 0);
   player.contractAnnualSalary = player.contractYearsLeft > 0 ? player.salary : 0;
   player.isMultiYearContract = years >= 2;
+  if (targetLg === "MLB") player.mlbContractElapsedYears = 0;
 
   if (opts.isIkusei && (targetLg === "NPB" || targetLg === "CPBL")) {
     if (typeof ensureIkuseiState === "function") ensureIkuseiState(player);
@@ -2992,21 +3347,27 @@ function calculateCareerScore() {
 }
 
 function calcRates(s) {
-  const avgNum = s.ab > 0 ? (s.h / s.ab) : 0;
-  const rispAvgNum = s.rispAb > 0 ? (s.rispH / s.rispAb) : 0;
-  const denomOBP = s.ab + s.bb + (s.hbp || 0) + (s.sf || 0);
-  const obpNum = denomOBP > 0 ? ((s.h + s.bb + (s.hbp || 0)) / denomOBP) : 0;
-  const slgNum = s.ab > 0 ? (s.tb / s.ab) : 0;
+  const ab = s.ab || 0;
+  const h = s.h || 0;
+  const bb = s.bb || 0;
+  const hbp = s.hbp || 0;
+  const sf = s.sf || 0;
+  const tb = s.tb ?? (h + (s.double || 0) + (s.triple || 0) * 2 + (s.hr || 0) * 3);
+  const avgNum = ab > 0 ? (h / ab) : 0;
+  const rispAvgNum = (s.rispAb || 0) > 0 ? ((s.rispH || 0) / s.rispAb) : 0;
+  const denomOBP = ab + bb + hbp + sf;
+  const obpNum = denomOBP > 0 ? ((h + bb + hbp) / denomOBP) : 0;
+  const slgNum = ab > 0 ? (tb / ab) : 0;
   const formatRate = (num) => num.toFixed(3).replace(/^0/, '');
   const sbAtt = (s.sb || 0) + (s.batterCs || 0);
 
   return { 
-    avg: s.ab > 0 ? formatRate(avgNum) : ".000", 
-    risp: s.rispAb > 0 ? formatRate(rispAvgNum) : ".000",
+    avg: ab > 0 ? formatRate(avgNum) : ".000", 
+    risp: (s.rispAb || 0) > 0 ? formatRate(rispAvgNum) : ".000",
     obp: denomOBP > 0 ? formatRate(obpNum) : ".000",
-    slg: s.ab > 0 ? formatRate(slgNum) : ".000",
+    slg: ab > 0 ? formatRate(slgNum) : ".000",
     ops: denomOBP > 0 ? (obpNum + slgNum).toFixed(3).replace(/^0/, '') : ".000",
-    csPct: s.sba > 0 ? formatRate(s.cs / s.sba) : ".000",
+    csPct: (s.sba || 0) > 0 ? formatRate((s.cs || 0) / s.sba) : ".000",
     sbPct: sbAtt > 0 ? `${Math.round(((s.sb || 0) / sbAtt) * 100)}%` : "-"
   };
 }

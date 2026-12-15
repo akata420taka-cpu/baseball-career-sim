@@ -129,6 +129,7 @@ function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trus
   player._mlbOptionDemotionsThisSeason = 0;
   player._mlbMinorMonthsThisSeason = 0;
   player.mlbSameTeamYears = 0;
+  player.mlbMajorSeasonsCount = 0;
   if ((player.rehabGamesLeft || 0) > 0) {
     player.rehabStartStats = player.isPitcher
       ? { g: 0, ipOuts: 0, er: 0, so: 0 }
@@ -330,7 +331,9 @@ async function enterUsProMlb({ bgLabel, startAge, teamKey, signBonus, round, ove
   player.mlbYearsCount = 1;
   if (player.current1) player.current1.teamG = 102;
   player.mlbRosterStatus = "MINORS";
+  player.mlbMajorSeasonsCount = 0;
   player.mlbMinorLevel = startMinorLevel;
+  player.mlbYearsAtCurrentLevel = 1;
   player.mlbMinorSeasonHistory = [startMinorLevel];
   player.mlbContractType = "UNDER_25_RULE";
   player.mlbMajorSalary = 12000;
@@ -350,6 +353,7 @@ async function enterUsProMlb({ bgLabel, startAge, teamKey, signBonus, round, ove
   player.isRule5PickThisYear = false;
   player.hasMlbOptOut = false;
   player.mlbOptOutYear = 0;
+  player.mlbContractElapsedYears = 0;
   player.hasMlbNoTradeClause = false;
   player.hasReceivedMlbQO = false;
   player.hasWonMlbRookie = false;
@@ -442,7 +446,7 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
       : (startAge <= 19
         ? ((pt >= 94 && avgStat >= 62) ? "2A" : ((pt < 90 && avgStat < 58) ? "R" : "1A"))
         : ((pt >= 93 && avgStat >= 64) ? "3A" : "2A"));
-    const minorSal = intlStartLevel === "R" ? 300 : (intlStartLevel === "1A" ? 420 : (intlStartLevel === "2A" ? 500 : 600));
+    const minorSal = intlStartLevel === "R" ? 300 : (intlStartLevel === "1A" ? 400 : (intlStartLevel === "2A" ? 480 : 560));
     const majorSal = 12000;
     const poolBase = isLowEvalStudy
       ? Math.max(180, Math.min(2200, 180 + Math.max(0, avgStat - 40) * 65 + Math.max(0, pt - 35) * 20))
@@ -508,7 +512,9 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
     player.mlbIsLowStudyRoute = isLowEvalStudy;
     player.mlbStudyAbroad = false;
     player.mlbRosterStatus = "MINORS";
+    player.mlbMajorSeasonsCount = 0;
     player.mlbMinorLevel = intlStartLevel;
+    player.mlbYearsAtCurrentLevel = 1;
     player.mlbMinorSeasonHistory = [intlStartLevel];
     player.mlbContractType = isUnder25Rule ? "UNDER_25_RULE" : "SPLIT_CONTRACT";
     player.mlbMajorSalary = majorSal;
@@ -528,6 +534,7 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
     player.isRule5PickThisYear = false;
     player.hasMlbOptOut = false;
     player.mlbOptOutYear = 0;
+    player.mlbContractElapsedYears = 0;
     player.hasMlbNoTradeClause = false;
     player.hasReceivedMlbQO = false;
     player.hasWonMlbRookie = false;
@@ -623,7 +630,7 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
 
     isUnder25Rule = true; // MLBドラフト指名選手は年齢に関わらずサービスタイム6年まで球団保有権（ルーキー契約）対象
     startMinorLevel = (round === 1 && avgStat >= 64) ? "2A" : ((round >= 5 && avgStat < 55) ? "R" : "1A");
-    minorSal = startMinorLevel === "R" ? 300 : (startMinorLevel === "1A" ? 420 : (startMinorLevel === "2A" ? 500 : 600));
+    minorSal = startMinorLevel === "R" ? 300 : (startMinorLevel === "1A" ? 400 : (startMinorLevel === "2A" ? 480 : 560));
     majorSal = 12000;
 
     const choices = [
@@ -688,7 +695,9 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
   player.mlbYearsCount = 1;
   if (player.current1) player.current1.teamG = 102;
   player.mlbRosterStatus = "MINORS";
+  player.mlbMajorSeasonsCount = 0;
   player.mlbMinorLevel = startMinorLevel;
+  player.mlbYearsAtCurrentLevel = 1;
   player.mlbMinorSeasonHistory = [startMinorLevel];
   player.mlbContractType = isUnder25Rule ? "UNDER_25_RULE" : "SPLIT_CONTRACT";
   player.mlbMajorSalary = majorSal;
@@ -708,6 +717,7 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
   player.isRule5PickThisYear = false;
   player.hasMlbOptOut = false;
   player.mlbOptOutYear = 0;
+  player.mlbContractElapsedYears = 0;
   player.hasMlbNoTradeClause = false;
   player.hasReceivedMlbQO = false;
   player.hasWonMlbRookie = false;

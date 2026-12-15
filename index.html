@@ -952,9 +952,10 @@
     <div class="brand-wrap">
       <span class="brand-emblem">⚾</span>
       <div class="brand-titles">
-        <h1 style="margin-bottom: 0;">
+        <h1 style="margin-bottom: 0; display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
           <span class="brand-title-full">GLOBAL BASEBALL CAREER</span>
           <span class="brand-title-short" aria-hidden="true">GBC</span>
+          <button type="button" class="app-version-badge app-version-badge--header js-app-version-badge" onclick="openChangelogModal()" title="クリックで更新履歴を表示">Ver 3.00</button>
         </h1>
         <span class="brand-sub">グローバル・ベースボール・キャリア（GBC）｜プロ野球人生シミュレーター</span>
       </div>
@@ -976,7 +977,20 @@
         <h2>⚾ 新規選手作成（高校野球編スタート）</h2>
         <p>高校・大学・社会人・独立リーグからプロ入り、そしてFAやメジャー挑戦まで。あなただけの野球人生を刻もう！</p>
       </div>
-      <button type="button" id="randomizeCreateBtn" class="btn-randomize-create" onclick="randomizeCreatePlayer()">🎲 おまかせ</button>
+      <div class="create-hero-actions">
+        <button type="button" id="randomizeCreateBtn" class="btn-randomize-create" onclick="randomizeCreatePlayer()">🎲 おまかせ</button>
+        <button type="button" id="toggleRandomTargetsBtn" class="btn-random-targets-toggle" onclick="toggleRandomTargetsPanel()" aria-expanded="false" aria-controls="randomTargetsPanel">⚙️ 抽選対象</button>
+      </div>
+    </div>
+    <div id="randomTargetsPanel" class="random-targets-panel" style="display: none;">
+      <div class="random-targets-head">
+        <span class="random-targets-title">🎲 ランダム対象（ON＝抽選 / 🔒＝固定）</span>
+        <div class="random-targets-bulk">
+          <button type="button" class="random-bulk-btn" onclick="setAllRandomTargets(true)">全選択</button>
+          <button type="button" class="random-bulk-btn" onclick="setAllRandomTargets(false)">全解除</button>
+        </div>
+      </div>
+      <div id="randomTargetChips" class="random-target-chips"></div>
     </div>
 
     <div class="create-layout">
@@ -1082,6 +1096,9 @@
         <div id="createPreviewBars" class="preview-bars"></div>
         <div class="create-cta-wrap">
           <button id="startCareerBtn" class="btn-primary-hero" onclick="startHighSchool()">🏫 高校に入学して野球人生を始める</button>
+          <div class="create-reset-row">
+            <button type="button" id="resetStartSettingsBtn" class="btn-reset-start-settings" onclick="resetCreateStartSettingsToDefault()">↺ 初期設定に戻す（リセット）</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1102,6 +1119,12 @@
               <option value="rareCount">レア称号数順</option>
               <option value="totalMilestones">総称号数順</option>
               <option value="score">キャリアスコア順</option>
+            </select>
+          </label>
+          <label style="font-size:12px; font-weight:700; color:#334155; display:inline-flex; align-items:center; gap:4px; margin:0;">
+            Ver:
+            <select id="archiveVersionSelect" onchange="onArchiveControlsChange()" style="width:auto; padding:4px 8px; font-size:12px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; margin:0;">
+              <option value="all" selected>全バージョン</option>
             </select>
           </label>
           <span id="archiveFilterCount" class="archive-count-pill"></span>
@@ -1130,6 +1153,9 @@
       </div>
       <div id="archiveHighlightSummary" style="display:none; margin: 6px 0 8px; padding: 7px 10px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; color: #1e293b;"></div>
       <div id="archiveCardList" style="display:flex; flex-direction:column; gap:10px; margin-top:8px;"></div>
+    </div>
+    <div class="create-version-footer">
+      <button type="button" class="app-version-badge app-version-badge--light js-app-version-badge" onclick="openChangelogModal()" title="クリックで更新履歴を表示">Ver 3.00</button>
     </div>
   </div>
 
@@ -1203,6 +1229,8 @@
               <span id="conditionBadge" class="condition-badge">調子: 普通</span>
               <span id="injuryBadge" class="condition-badge" style="background: #dc2626; color: white; display: none;">ケガ離脱中</span>
               <span id="careBadge" class="condition-badge" style="background: #0d9488; color: white; display: none;">医療チーム帯同</span>
+              <span id="slumpBadge" class="condition-badge" style="background: #9f1239; color: white; display: none;"></span>
+              <span id="ikuseiBadge" class="condition-badge" style="display: none;"></span>
             </div>
           </div>
           <button type="button" id="proHeaderToggleBtn" class="header-details-toggle-btn" onclick="toggleProHeaderDetails()" aria-expanded="false" aria-controls="proHeaderDetails">▾ FA・評価詳細</button>
@@ -1357,6 +1385,7 @@
 
       <div id="tableTeam1" class="stat-table-wrap">
         <h3>1軍 年度別・通算成績</h3>
+        <div id="batterPosGamesSummary" class="pos-games-summary" style="display:none;"></div>
         <table>
           <thead>
             <tr>
@@ -1534,6 +1563,7 @@
 
       <div id="tablePitcher1" class="stat-table-wrap" style="display: none;">
         <h3>1軍 年度別・通算成績（投手）</h3>
+        <div id="pitcherRoleGamesSummary" class="pos-games-summary" style="display:none;"></div>
         <table>
           <thead>
             <tr>
@@ -1765,13 +1795,34 @@
     </div>
   </div>
 
+  <div id="changelogModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="changelogModalTitle" onclick="if (event.target === this) closeChangelogModal()">
+    <div class="modal-content changelog-modal-content">
+      <div class="modal-header-strip changelog-modal-header">
+        <div class="changelog-header-top">
+          <span class="event-phase-badge">📋 RELEASE NOTES</span>
+          <button type="button" class="changelog-close-x" onclick="closeChangelogModal()" aria-label="更新履歴を閉じる">✕</button>
+        </div>
+        <h3 id="changelogModalTitle">更新履歴（チェンジログ）</h3>
+      </div>
+      <div class="modal-body-wrap changelog-modal-body">
+        <div id="changelogList" class="changelog-list"></div>
+        <div class="changelog-modal-footer">
+          <button type="button" class="changelog-close-btn" onclick="closeChangelogModal()">閉じる</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="js/data.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/sim_core.js"></script>
   <script src="js/sim_amateur.js"></script>
   <script src="js/sim_draft.js"></script>
   <script src="js/sim_season.js"></script>
+  <script src="js/sim_contract_market.js"></script>
   <script src="js/sim_contract.js"></script>
+  <script src="js/sim_contract_mlb.js"></script>
+  <script src="js/sim_contract_crossleague.js"></script>
   <script src="js/sim_awards.js"></script>
   <script src="js/sim_survival.js"></script>
   <script src="js/sim_transfer.js"></script>

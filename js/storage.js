@@ -727,6 +727,22 @@ function ensureBatterPlatoonProfile(p) {
   return p.platoonProfile;
 }
 
+const SEASON_SLUMP_KINDS = ["BAT_CONTACT", "BAT_POWER", "PIT_COMMAND", "PIT_STUFF", "INJURY_AFTEREFFECT"];
+
+/**
+ * player.seasonSlump の互換補完・正規化を行う。
+ * @param {*} raw
+ * @returns {{ kind: string, streak: number, stickiness: number }|null}
+ */
+function normalizeSeasonSlump(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (!SEASON_SLUMP_KINDS.includes(raw.kind)) return null;
+  const streak = Math.max(1, Math.round(Number(raw.streak) || 1));
+  const rawStick = Number(raw.stickiness);
+  const stickiness = Number.isFinite(rawStick) ? Math.max(0.05, Math.min(0.95, rawStick)) : 0.45;
+  return { kind: raw.kind, streak, stickiness };
+}
+
 /**
  * localStorage からセーブデータを読み込む。
  * @returns {object|null}
@@ -781,6 +797,11 @@ function loadGameState() {
         p.managerTenure = 1;
       }
       if (typeof p.hadMajorInjuryForComeback !== "boolean") p.hadMajorInjuryForComeback = false;
+      if (typeof p.rpHighWorkloadStreak !== "number") {
+        p.rpHighWorkloadStreak = typeof p.reliefOveruseStreak === "number" ? p.reliefOveruseStreak : 0;
+      }
+      if (typeof p._rpConsecutiveGames !== "number") p._rpConsecutiveGames = 0;
+      if (typeof p._rpLastPitchTeamG !== "number") p._rpLastPitchTeamG = -10;
       if (typeof p.pendingTJRehabBonus !== "boolean") p.pendingTJRehabBonus = false;
       if (typeof p.rehabGamesLeft !== "number") p.rehabGamesLeft = 0;
       if (typeof p.pendingRehabGames !== "number") p.pendingRehabGames = 0;
@@ -824,9 +845,12 @@ function loadGameState() {
       ensureBatterPlatoonProfile(p);
       if (!["OVER", "THREE_QUARTER", "SIDE", "UNDER"].includes(p.pitchForm)) p.pitchForm = "THREE_QUARTER";
       if (typeof p.formSwitchAdaptYears !== "number") p.formSwitchAdaptYears = 0;
+      p.seasonSlump = normalizeSeasonSlump(p.seasonSlump);
+      const targetWarVer = typeof WAR_FORMULA_VERSION === "number" ? WAR_FORMULA_VERSION : 2;
       if (Array.isArray(p.history) && typeof calculateHistoryRecordWAR === "function") {
+        const needsWarRecalc = p.warFormulaVersion !== targetWarVer;
         p.history.forEach(h => {
-          if (h && typeof h.war !== "number") {
+          if (h && (needsWarRecalc || typeof h.war !== "number")) {
             const wInfo = calculateHistoryRecordWAR(h, p);
             if (wInfo && typeof wInfo.war === "number") {
               h.war = wInfo.war;
@@ -835,6 +859,7 @@ function loadGameState() {
             }
           }
         });
+        p.warFormulaVersion = targetWarVer;
       }
       if (p.krMilitaryStatus && !p.militaryStatus) p.militaryStatus = p.krMilitaryStatus;
       if (p.militaryStatus === "SERVED") p.militaryStatus = "COMPLETED";
@@ -885,7 +910,15 @@ function loadGameState() {
     if (p && p.leagueMode === "MLB") {
       if (p.mlbRosterStatus === "MAJORS") p.mlbRosterStatus = "MAJOR";
       if (typeof p.mlbMajorSalary !== "number") p.mlbMajorSalary = p.contractAnnualSalary || p.salary || 12000;
-      if (typeof p.mlbMinorSalary !== "number") p.mlbMinorSalary = p.mlbContractType === "MAJOR_GUARANTEED" ? p.mlbMajorSalary : 3500;
+      if (typeof p.mlbMinorSalary !== "number") {
+        if (p.mlbContractType === "MAJOR_GUARANTEED") {
+          p.mlbMinorSalary = p.mlbMajorSalary;
+        } else if (typeof getMlbMinorSalaryByLevel === "function" && typeof getMlbMinorLevel === "function") {
+          p.mlbMinorSalary = getMlbMinorSalaryByLevel(getMlbMinorLevel(p), p.mlbContractType, p);
+        } else {
+          p.mlbMinorSalary = p.mlbMinorLevel === "DSL" ? 120 : (p.mlbMinorLevel === "R" ? 300 : (p.mlbMinorLevel === "1A" ? 400 : (p.mlbMinorLevel === "2A" ? 480 : 560)));
+        }
+      }
       if (typeof p.mlbMajorGamesThisYear !== "number") p.mlbMajorGamesThisYear = 0;
       if (typeof p.mlbServiceDays !== "number") p.mlbServiceDays = Math.max(0, ((p.mlbYearsCount || 1) - 1) * 172);
       if (typeof p.mlbSeasonServiceDays !== "number") p.mlbSeasonServiceDays = 0;
@@ -901,9 +934,18 @@ function loadGameState() {
       if (typeof p.mlbHasMinorOptOut !== "boolean") p.mlbHasMinorOptOut = (p.mlbContractType === "MINOR_INVITE");
       if (typeof p.mlbLastSeasonServiceDays !== "number") p.mlbLastSeasonServiceDays = 0;
       if (typeof p.mlbArbCount !== "number") p.mlbArbCount = 0;
+      if (typeof p.mlbYearsAtCurrentLevel !== "number" || p.mlbYearsAtCurrentLevel < 1) {
+        p.mlbYearsAtCurrentLevel = Math.max(1, Math.min(p.mlbYearsCount || 1, 2));
+      }
+      if (typeof p.mlbSignedAsMinorFAOrReleased !== "boolean") p.mlbSignedAsMinorFAOrReleased = false;
       if (typeof p.mlbSameTeamYears !== "number") p.mlbSameTeamYears = 0;
       if (typeof p.mlbHasReached40Man !== "boolean") {
         p.mlbHasReached40Man = (p.mlbRosterStatus === "MAJOR" || p.mlbContractType === "MAJOR_GUARANTEED");
+      }
+      if (typeof p.mlb40ManYearsCount !== "number") {
+        p.mlb40ManYearsCount = p.mlbHasReached40Man
+          ? (((p.mlbLastSeasonServiceDays || 0) > 0 || (p.career1?.g || 0) >= 1 || (p.mlbServiceDays || 0) >= 1 || (p.mlbConsecutiveMinorYears || 0) >= 2) ? 2 : 1)
+          : 0;
       }
     }
     if (p) {
@@ -969,6 +1011,22 @@ function loadGameState() {
       if (!p.declineProfile && typeof generateDeclineProfile === "function") {
         p.declineProfile = generateDeclineProfile(Boolean(p.isPitcher));
       }
+      if (typeof ensureIkuseiState === "function") {
+        ensureIkuseiState(p);
+      } else {
+        if (typeof p.isIkusei !== "boolean") p.isIkusei = false;
+        if (typeof p.ikuseiYears !== "number") p.ikuseiYears = 0;
+        if (!p.ikuseiType || (p.isIkusei && p.ikuseiType === "NONE")) {
+          p.ikuseiType = p.isIkusei ? "DRAFT" : "NONE";
+        }
+        if (typeof p.ikuseiDemotionCount !== "number" || !Number.isFinite(p.ikuseiDemotionCount) || p.ikuseiDemotionCount < 0) {
+          p.ikuseiDemotionCount = (p.isIkusei && ["REHAB", "DEMOTED", "DEMOTED_VETERAN", "LAST_CHANCE"].includes(p.ikuseiType)) ? 1 : 0;
+        }
+        if (typeof p.previousUniformNumber !== "number" || !Number.isFinite(p.previousUniformNumber) || p.previousUniformNumber < 0 || p.previousUniformNumber >= 100) {
+          p.previousUniformNumber = null;
+        }
+        if (p.ikuseiType === "TRANSFER") p.previousUniformNumber = null;
+      }
     }
     if (data.phase === "pro" && p) {
       delete p._inOffseasonWrap;
@@ -991,6 +1049,164 @@ function clearSaveData() {
     }
   } catch (err) {
     console.warn("セーブデータの削除に失敗しました:", err);
+  }
+}
+
+const LAST_START_SETTINGS_STORAGE_KEY = "baseballSim_lastStartSettings";
+
+const DEFAULT_START_RANDOM_TARGETS = {
+  nationality: true,
+  name: true,
+  throws: true,
+  bats: true,
+  position: true,
+  pitchForm: true,
+  type: true,
+  weakness: true,
+  agentPolicy: false,
+  challenge: false
+};
+
+function getDefaultStartSettings() {
+  return {
+    version: 1,
+    nationality: "JPN",
+    name: "",
+    throws: "R",
+    bats: "R",
+    position: "SS",
+    pitchForm: "THREE_QUARTER",
+    type: "slugger",
+    weakness: "none",
+    agentPolicy: "BALANCED",
+    challengeMode: false,
+    challengeTargetId: "CH01_WORLD_TRAVELER",
+    randomTargets: { ...DEFAULT_START_RANDOM_TARGETS },
+    randomTargetsOpen: false
+  };
+}
+
+function sanitizeStartSettings(raw) {
+  const def = getDefaultStartSettings();
+  if (!raw || typeof raw !== "object") return def;
+
+  const allowLatam = typeof isLatamCareerRoutesEnabled === "function" && isLatamCareerRoutesEnabled();
+  const natNormMap = { DO: "DOM", VE: "VEN", CU: "CUB" };
+  const rawNat = natNormMap[raw.nationality] || raw.nationality;
+  const allowedNats = allowLatam
+    ? ["JPN", "KOR", "TWN", "USA", "DOM", "VEN", "CUB"]
+    : ["JPN", "KOR", "TWN", "USA"];
+  const nationality = allowedNats.includes(rawNat) ? rawNat : def.nationality;
+
+  const name = typeof raw.name === "string" ? raw.name.slice(0, 40) : def.name;
+  const throws = raw.throws === "L" ? "L" : "R";
+  const bats = (raw.bats === "L" || raw.bats === "S" || raw.bats === "R") ? raw.bats : def.bats;
+
+  const validPositions = (typeof posData !== "undefined" && posData && typeof posData === "object")
+    ? Object.keys(posData)
+    : ["C", "1B", "2B", "3B", "SS", "OF", "SP", "RP"];
+  let position = validPositions.includes(raw.position) ? raw.position : def.position;
+  if (throws === "L" && ["C", "2B", "3B", "SS"].includes(position)) {
+    position = "1B";
+  }
+
+  const isPitcher = (typeof posData !== "undefined" && posData && posData[position])
+    ? Boolean(posData[position].isPitcher)
+    : (position === "SP" || position === "RP");
+
+  const pitchForm = ["OVER", "THREE_QUARTER", "SIDE", "UNDER"].includes(raw.pitchForm)
+    ? raw.pitchForm
+    : def.pitchForm;
+
+  const fallbackPitcherTypes = ["powerPitcher", "controlPitcher", "sinkerAce", "ironman", "doctorK", "allRoundPitcher", "groundballer", "trickster"];
+  const fallbackBatterTypes = ["slugger", "contact", "speedstar", "defender", "athlete", "allRounder", "obpMaster", "powerSpeed"];
+  const validTypes = isPitcher
+    ? (typeof pitcherTypeData !== "undefined" && pitcherTypeData ? Object.keys(pitcherTypeData) : fallbackPitcherTypes)
+    : (typeof typeData !== "undefined" && typeData ? Object.keys(typeData) : fallbackBatterTypes);
+  const type = validTypes.includes(raw.type) ? raw.type : (validTypes[0] || (isPitcher ? "powerPitcher" : "slugger"));
+
+  let weakness = def.weakness;
+  if (typeof raw.weakness === "string") {
+    if (typeof weaknessData !== "undefined" && weaknessData) {
+      const wEntry = weaknessData[raw.weakness];
+      if (wEntry && (wEntry.isPitcher === null || wEntry.isPitcher === isPitcher)) {
+        weakness = raw.weakness;
+      }
+    } else if (raw.weakness === "none") {
+      weakness = "none";
+    }
+  }
+
+  const agentPolicy = ["BALANCED", "MONEY", "LOYAL"].includes(raw.agentPolicy) ? raw.agentPolicy : def.agentPolicy;
+  const challengeMode = Boolean(raw.challengeMode);
+
+  const challengeCatalog = typeof getActiveChallengesCatalog === "function"
+    ? getActiveChallengesCatalog()
+    : (typeof CHALLENGES_CATALOG !== "undefined" && Array.isArray(CHALLENGES_CATALOG) ? CHALLENGES_CATALOG : []);
+  const validChallengeIds = challengeCatalog.map(c => c && c.id).filter(Boolean);
+  const challengeTargetId = (typeof raw.challengeTargetId === "string" && (validChallengeIds.length === 0 || validChallengeIds.includes(raw.challengeTargetId)))
+    ? raw.challengeTargetId
+    : (validChallengeIds[0] || def.challengeTargetId);
+
+  const randomTargets = { ...DEFAULT_START_RANDOM_TARGETS };
+  if (raw.randomTargets && typeof raw.randomTargets === "object") {
+    Object.keys(DEFAULT_START_RANDOM_TARGETS).forEach(k => {
+      if (typeof raw.randomTargets[k] === "boolean") {
+        randomTargets[k] = raw.randomTargets[k];
+      }
+    });
+  }
+
+  return {
+    version: 1,
+    nationality,
+    name,
+    throws,
+    bats,
+    position,
+    pitchForm,
+    type,
+    weakness,
+    agentPolicy,
+    challengeMode,
+    challengeTargetId,
+    randomTargets,
+    randomTargetsOpen: Boolean(raw.randomTargetsOpen)
+  };
+}
+
+function loadLastStartSettings() {
+  try {
+    const raw = localStorage.getItem(LAST_START_SETTINGS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    return sanitizeStartSettings(parsed);
+  } catch (err) {
+    console.warn("前回スタート設定の読み込みに失敗しました:", err);
+    return null;
+  }
+}
+
+function saveLastStartSettings(settings) {
+  try {
+    const clean = sanitizeStartSettings(settings);
+    clean.updatedAt = new Date().toISOString();
+    localStorage.setItem(LAST_START_SETTINGS_STORAGE_KEY, JSON.stringify(clean));
+    return true;
+  } catch (err) {
+    console.warn("前回スタート設定の保存に失敗しました:", err);
+    return false;
+  }
+}
+
+function clearLastStartSettings() {
+  try {
+    localStorage.removeItem(LAST_START_SETTINGS_STORAGE_KEY);
+    return true;
+  } catch (err) {
+    console.warn("前回スタート設定の削除に失敗しました:", err);
+    return false;
   }
 }
 
@@ -1043,7 +1259,8 @@ const ARCHIVE_KEEP_ZERO_OR_FALSE_KEYS = new Set([
 ]);
 
 const ARCHIVE_BATTER_STAT_KEYS = [
-  "g", "ab", "h", "double", "triple", "hr", "rbi", "bb", "hbp", "sf", "sb", "cs", "so", "gdp", "tb", "e", "rispAb", "rispH"
+  "g", "ab", "h", "double", "triple", "hr", "rbi", "bb", "hbp", "sf", "sb", "cs", "so", "gdp", "tb", "e", "rispAb", "rispH",
+  "dhG", "gC", "g1B", "g2B", "g3B", "gSS", "gOF", "gPH"
 ];
 
 const ARCHIVE_PITCHER_STAT_KEYS = [
@@ -1318,6 +1535,14 @@ function sanitizeArchiveEntry(entry) {
           }
         });
         if (Object.keys(mapOut).length > 0) out.careerWarByLeague = mapOut;
+      }
+      return;
+    }
+
+    if (key === "appVersion" || key === "createdVersion") {
+      if (typeof val === "string") {
+        const cleanVer = val.trim().slice(0, 32);
+        if (cleanVer) out[key] = cleanVer;
       }
       return;
     }

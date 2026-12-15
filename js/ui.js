@@ -167,7 +167,7 @@ function safeFormatEventMoney(val) {
 
 function detectEventPhaseInfo(evData) {
   const ev = evData && typeof evData === "object" ? evData : {};
-  const explicitTone = ["neutral", "positive", "warning", "special"].includes(ev.tone) ? ev.tone : "";
+  const explicitTone = ["neutral", "positive", "warning", "special", "gold", "danger", "teal"].includes(ev.tone) ? ev.tone : "";
   if (ev.phaseLabel && typeof ev.phaseLabel === "string") {
     return {
       key: ev.phase || "custom",
@@ -1416,7 +1416,7 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     /自由契約|リリース|復帰|移籍|海外挑戦|アジア|独立|再起|トライアウト/.test(rawLabel)
   );
   let tone = "neutral";
-  if (["neutral", "positive", "warning", "special", "exit"].includes(c.tone)) {
+  if (["neutral", "positive", "warning", "special", "exit", "gold"].includes(c.tone)) {
     tone = c.tone;
   } else if (isExitChoice) {
     tone = "exit";
@@ -1528,7 +1528,7 @@ function triggerEvent(evData) {
     if (modalContent) {
       modalContent.classList.toggle("modal-wide", Boolean(evData.wide || useOfferGrid));
       modalContent.setAttribute("data-phase", phaseInfo.key || "event");
-      modalContent.classList.remove("event-tone-neutral", "event-tone-positive", "event-tone-warning", "event-tone-special");
+      modalContent.classList.remove("event-tone-neutral", "event-tone-positive", "event-tone-warning", "event-tone-special", "event-tone-gold", "event-tone-danger", "event-tone-teal");
       modalContent.classList.add(`event-tone-${phaseInfo.tone}`);
     }
 
@@ -1582,7 +1582,7 @@ function triggerEvent(evData) {
         const tagsHtml = summaryData.tags.length > 0
           ? `<div class="event-spec-tags">${summaryData.tags.map(tg => `<span class="event-spec-tag ${tg.cls || ""}">${escapeEventModalHtml(tg.text)}</span>`).join("")}</div>`
           : "";
-        summaryEl.innerHTML = `<div class="event-spec-summary-head"><span>📋 状況・条件サマリー</span></div>${kpiHtml}${gridHtml}${tagsHtml}`;
+        summaryEl.innerHTML = `<div class="event-spec-summary-head"><span>${escapeEventModalHtml(evData.summaryTitle || "📋 状況・条件サマリー")}</span></div>${kpiHtml}${gridHtml}${tagsHtml}`;
         summaryEl.style.display = "block";
       } else {
         summaryEl.innerHTML = "";
@@ -1819,28 +1819,35 @@ function triggerEvent(evData) {
   });
 }
 
-function showAlertModal(title, text, btnLabel = "OK") {
+function showAlertModal(title, text, btnLabel = "OK", extraOpts = null) {
+  const opts = (extraOpts && typeof extraOpts === "object") ? extraOpts : {};
   return triggerEvent({
+    ...opts,
     title,
     text,
     choices: [{ label: btnLabel, value: true }]
   });
 }
 
-function showConfirmModal(title, text, okLabel = "はい", cancelLabel = "いいえ") {
+function showConfirmModal(title, text, okLabel = "はい", cancelLabel = "いいえ", extraOpts = null) {
+  const opts = (extraOpts && typeof extraOpts === "object") ? extraOpts : {};
+  const okChoice = opts.okChoiceOpts && typeof opts.okChoiceOpts === "object"
+    ? { ...opts.okChoiceOpts, label: okLabel, value: true }
+    : { label: okLabel, value: true };
+  const cancelChoice = opts.cancelChoiceOpts && typeof opts.cancelChoiceOpts === "object"
+    ? { ...opts.cancelChoiceOpts, label: cancelLabel, value: false }
+    : { label: cancelLabel, value: false };
   return triggerEvent({
+    ...opts,
     title,
     text,
-    choices: [
-      { label: okLabel, value: true },
-      { label: cancelLabel, value: false }
-    ]
+    choices: [okChoice, cancelChoice]
   });
 }
 
 let activeDraftBroadcastCleanup = null;
 
-function showDraftBroadcastModal(steps, titleText = "📺 プロ野球ドラフト会議 中継") {
+function showDraftBroadcastModal(steps, titleText = "📺 プロ野球ドラフト会議 中継", options = {}) {
   if (typeof isFastForwardMode !== "undefined" && isFastForwardMode) {
     return Promise.resolve();
   }
@@ -1851,15 +1858,17 @@ function showDraftBroadcastModal(steps, titleText = "📺 プロ野球ドラフ�
             const txt = item.trim();
             if (!txt) return null;
             const isDecision = /🎊|🔥\s*【外れ1位】|🌱\s*【育成ドラフト/.test(txt);
-            const isHighlight = isDecision || /📢|✉️|📩|🌱\s*支配下での指名はなし|全12球団が支配下/.test(txt);
-            return { text: txt, isDecision, isHighlight };
+            const isSnubEnd = /全12球団の選択を終了|指名はなし|指名なし/.test(txt);
+            const isHighlight = isDecision || isSnubEnd || /📢|✉️|📩|🌱\s*支配下での指名はなし|全12球団が支配下|全球団、支配下選手の選択を終了/.test(txt);
+            return { text: txt, isDecision, isSnubEnd, isHighlight };
           }
           if (item && typeof item === "object" && item.text) {
             const txt = String(item.text).trim();
             if (!txt) return null;
             const isDecision = Boolean(item.isDecision || item.decision);
-            const isHighlight = Boolean(isDecision || item.highlight || item.isHighlight);
-            return { text: txt, isDecision, isHighlight };
+            const isSnubEnd = Boolean(item.isSnubEnd || item.snubEnd);
+            const isHighlight = Boolean(isDecision || isSnubEnd || item.highlight || item.isHighlight);
+            return { text: txt, isDecision, isSnubEnd, isHighlight };
           }
           return null;
         })
@@ -1911,7 +1920,7 @@ function showDraftBroadcastModal(steps, titleText = "📺 プロ野球ドラフ�
     if (modalContent) {
       modalContent.classList.remove("modal-wide");
       modalContent.setAttribute("data-phase", "draft");
-      modalContent.classList.remove("event-tone-neutral", "event-tone-positive", "event-tone-warning", "event-tone-special");
+      modalContent.classList.remove("event-tone-neutral", "event-tone-positive", "event-tone-warning", "event-tone-special", "event-tone-gold", "event-tone-danger", "event-tone-teal");
       modalContent.classList.add("event-tone-special");
     }
 
@@ -1974,7 +1983,9 @@ function showDraftBroadcastModal(steps, titleText = "📺 プロ野球ドラフ�
       if (!logListEl || !step) return;
       const row = document.createElement("div");
       const isIkuseiDecision = step.isDecision && /🌱/.test(step.text);
-      if (step.isDecision) {
+      if (step.isSnubEnd) {
+        row.style.cssText = "padding:8px 10px; border-radius:6px; background:rgba(239,68,68,0.16); border-left:4px solid #f87171; color:#fecaca; font-size:14px; font-weight:700; line-height:1.5;";
+      } else if (step.isDecision) {
         row.style.cssText = isIkuseiDecision
           ? "padding:8px 10px; border-radius:6px; background:rgba(16,185,129,0.16); border-left:4px solid #34d399; color:#6ee7b7; font-size:14px; font-weight:700; line-height:1.5;"
           : "padding:8px 10px; border-radius:6px; background:rgba(250,204,21,0.14); border-left:4px solid #fbbf24; color:#fde047; font-size:14px; font-weight:700; line-height:1.5;";
@@ -1994,16 +2005,16 @@ function showDraftBroadcastModal(steps, titleText = "📺 プロ野球ドラフ�
         timerId = null;
       }
       if (statusBadgeEl) {
-        statusBadgeEl.style.background = "rgba(16,185,129,0.18)";
-        statusBadgeEl.style.color = "#6ee7b7";
-        statusBadgeEl.textContent = "✅ 速報完了";
+        statusBadgeEl.style.background = options.isSnub ? "rgba(248,113,113,0.18)" : "rgba(16,185,129,0.18)";
+        statusBadgeEl.style.color = options.isSnub ? "#fca5a5" : "#6ee7b7";
+        statusBadgeEl.textContent = options.doneBadgeText || "✅ 速報完了";
       }
       if (phaseMeta) {
-        phaseMeta.textContent = "指名確定";
+        phaseMeta.textContent = options.doneMetaText || "指名確定";
       }
       if (actionBtn) {
-        actionBtn.className = "modal-choice-btn choice-tone-special";
-        actionBtn.textContent = "🎤 指名結果・交渉権を確認する";
+        actionBtn.className = options.isSnub ? "modal-choice-btn choice-tone-warning" : "modal-choice-btn choice-tone-special";
+        actionBtn.textContent = options.doneButtonText || "🎤 指名結果・交渉権を確認する";
       }
     };
 
@@ -2033,6 +2044,56 @@ function showDraftBroadcastModal(steps, titleText = "📺 プロ野球ドラフ�
       }, 600);
     }
   });
+}
+
+/**
+ * NPBドラフト「指名漏れ」時に、支配下1位〜選択終了→育成ドラフト→全日程終了までを
+ * ライブ中継風に段階表示する共通演出関数。
+ */
+async function playNpbDraftSnubBroadcast(opts = {}) {
+  if (typeof isFastForwardMode !== "undefined" && isFastForwardMode) {
+    return;
+  }
+  const stageLabel = opts.stageLabel || "候補";
+  const scoutPt = typeof opts.scoutPt === "number" ? opts.scoutPt : (typeof amateur !== "undefined" && amateur && typeof amateur.scoutPoint === "number" ? amateur.scoutPoint : 25);
+  const posLabel = opts.posName || (typeof player !== "undefined" && player ? (player.posName || (player.isPitcher ? "投手" : "野手")) : "選手");
+  const candName = (typeof player !== "undefined" && player && player.name) ? player.name : "候補者";
+
+  let qTeamNames = [];
+  if (Array.isArray(opts.qTeams) && opts.qTeams.length > 0) {
+    qTeamNames = opts.qTeams.map(q => (typeof q === "string" ? q : (q && q.name) || (q && q.teamKey && typeof teamsData !== "undefined" && teamsData[q.teamKey]?.name) || "")).filter(Boolean);
+  } else if (typeof amateur !== "undefined" && amateur && amateur.draftQuestionnaires && Array.isArray(amateur.draftQuestionnaires.teams) && typeof teamsData !== "undefined") {
+    qTeamNames = [...new Set(amateur.draftQuestionnaires.teams.map(qt => qt && qt.teamKey && teamsData[qt.teamKey]?.name).filter(Boolean))];
+  }
+
+  const steps = [
+    `🎙️ 【${stageLabel}】本年のNPBプロ野球ドラフト会議 生中継が始まりました。`,
+    scoutPt >= 50
+      ? `📸 中継カメラが${candName}の待機室をとらえる…事前評価は高く、上位〜中位での指名はなるか。`
+      : (scoutPt >= 32
+        ? `📋 ${qTeamNames.length > 0 ? `調査書のあった${qTeamNames.slice(0, 2).join("・")}などの` : "各球団の"}動向を見守りながら、支配下中位〜下位での指名を静かに待つ。`
+        : "⏳ 支配下下位〜育成枠でのサプライズ指名を信じ、緊張の面持ちでモニターを見つめる。"),
+    "📢 【支配下 1〜3巡目】12球団の1位入札・上位指名が確定。まだ名前は呼ばれない……",
+    qTeamNames.length > 0
+      ? `😰 【支配下 4巡目〜】他球団が次々と同ポジション（${posLabel}）を指名。調査書のあった${qTeamNames[0]}も別選手を選択……`
+      : `😰 【支配下 4巡目〜】同ポジション（${posLabel}）の指名が相次ぎ、各球団の残り枠が狭まっていく……`,
+    { text: "🔕 「全球団、支配下選手の選択を終了いたしました…」——支配下での名前は呼ばれず、舞台は育成ドラフトへ。", isHighlight: true },
+    opts.isLowIndie
+      ? "🌱 【育成ドラフト 1巡目〜最終巡目】育成指名が次々と進む中、下位リーグからの逆転指名を祈り待つが……"
+      : "🌱 【育成ドラフト 1巡目〜最終巡目】育成1巡目から順に名前が読み上げられていく中、選択終了を告げる球団が相次ぐ……",
+    { text: "📭 「これをもって、本年のプロ野球ドラフト会議・全12球団の選択を終了いたします」", isSnubEnd: true }
+  ];
+
+  await showDraftBroadcastModal(
+    steps,
+    opts.titleText || "📺 NPBプロ野球ドラフト会議 生中継",
+    {
+      isSnub: true,
+      doneMetaText: "全日程終了",
+      doneBadgeText: "📋 中継終了",
+      doneButtonText: "📋 指名結果・今後を確認する"
+    }
+  );
 }
 
 function isImportantEventResult(evTitle, resultText, explicitOutcome = null) {
@@ -2182,6 +2243,7 @@ function onPitchFormSelectChange() {
   noteEl.innerText = `特徴：${info.desc}`;
   renderCreatePitchFormCards();
   if (typeof renderCreatePreview === "function") renderCreatePreview();
+  if (typeof saveCurrentStartSettings === "function") saveCurrentStartSettings();
 }
 
 function onThrowsOrBatsChange() {
@@ -2211,6 +2273,7 @@ function onThrowsOrBatsChange() {
   }
   renderCreatePosCards();
   if (typeof renderCreatePreview === "function") renderCreatePreview();
+  if (typeof saveCurrentStartSettings === "function") saveCurrentStartSettings();
 }
 
 function renderCreatePosCards() {
@@ -2304,6 +2367,7 @@ function onWeaknessSelectChange() {
   const isP = Boolean(pData && pData.isPitcher);
   renderCreateWeaknessCards(isP);
   renderCreatePreview();
+  if (typeof saveCurrentStartSettings === "function") saveCurrentStartSettings();
 }
 
 function selectCreateType(typeCode) {
@@ -2319,6 +2383,7 @@ function onTypeSelectChange() {
   const isP = Boolean(pData && pData.isPitcher);
   renderCreateTypeCards(isP);
   renderCreatePreview();
+  if (typeof saveCurrentStartSettings === "function") saveCurrentStartSettings();
 }
 
 function renderCreatePreview() {
@@ -2457,8 +2522,249 @@ function ensureCreateScreenExtensions() {
   }
 }
 
+const START_RANDOM_TARGET_DEFS = [
+  { key: "nationality", label: "出身国" },
+  { key: "name", label: "選手名" },
+  { key: "throws", label: "投げ手" },
+  { key: "bats", label: "打ち手" },
+  { key: "position", label: "守備位置" },
+  { key: "pitchForm", label: "投球フォーム" },
+  { key: "type", label: "素質タイプ" },
+  { key: "weakness", label: "弱点・クセ" },
+  { key: "agentPolicy", label: "代理人方針" },
+  { key: "challenge", label: "チャレンジ" }
+];
+
+let createRandomTargets = typeof getDefaultStartSettings === "function"
+  ? { ...getDefaultStartSettings().randomTargets }
+  : {
+      nationality: true,
+      name: true,
+      throws: true,
+      bats: true,
+      position: true,
+      pitchForm: true,
+      type: true,
+      weakness: true,
+      agentPolicy: false,
+      challenge: false
+    };
+let isRandomTargetsPanelOpen = false;
+let _isRestoringStartSettings = false;
+
+function renderRandomTargetChips() {
+  const container = document.getElementById("randomTargetChips");
+  const toggleBtn = document.getElementById("toggleRandomTargetsBtn");
+  let onCount = 0;
+  START_RANDOM_TARGET_DEFS.forEach(def => {
+    if (createRandomTargets[def.key]) onCount++;
+  });
+  if (toggleBtn) {
+    toggleBtn.textContent = `⚙️ 抽選対象 (${onCount}/${START_RANDOM_TARGET_DEFS.length})`;
+    toggleBtn.classList.toggle("is-open", Boolean(isRandomTargetsPanelOpen));
+    toggleBtn.setAttribute("aria-expanded", isRandomTargetsPanelOpen ? "true" : "false");
+  }
+  if (!container) return;
+  container.innerHTML = START_RANDOM_TARGET_DEFS.map(def => {
+    const isOn = Boolean(createRandomTargets[def.key]);
+    return `<button type="button" class="random-target-chip ${isOn ? "is-on" : "is-off"}" aria-pressed="${isOn ? "true" : "false"}" onclick="toggleRandomTarget('${def.key}')">${isOn ? "✓" : "🔒"} ${def.label}</button>`;
+  }).join("");
+}
+
+function syncRandomTargetsPanelState() {
+  const panel = document.getElementById("randomTargetsPanel");
+  if (panel) {
+    panel.style.display = isRandomTargetsPanelOpen ? "block" : "none";
+  }
+  renderRandomTargetChips();
+}
+
+function toggleRandomTargetsPanel() {
+  isRandomTargetsPanelOpen = !isRandomTargetsPanelOpen;
+  syncRandomTargetsPanelState();
+  saveCurrentStartSettings();
+}
+
+function toggleRandomTarget(key) {
+  if (!Object.prototype.hasOwnProperty.call(createRandomTargets, key)) return;
+  createRandomTargets[key] = !createRandomTargets[key];
+  renderRandomTargetChips();
+  saveCurrentStartSettings();
+}
+
+function setAllRandomTargets(flag) {
+  const next = Boolean(flag);
+  START_RANDOM_TARGET_DEFS.forEach(def => {
+    createRandomTargets[def.key] = next;
+  });
+  renderRandomTargetChips();
+  saveCurrentStartSettings();
+}
+
+function collectStartSettingsFromUI() {
+  const natEl = document.getElementById("inputNationality");
+  const nameEl = document.getElementById("inputName");
+  const throwsEl = document.getElementById("inputThrows");
+  const batsEl = document.getElementById("inputBats");
+  const posEl = document.getElementById("inputPosition");
+  const pitchFormEl = document.getElementById("inputPitchForm");
+  const typeEl = document.getElementById("inputType");
+  const weakEl = document.getElementById("inputWeakness");
+  const agentEl = document.getElementById("inputAgentPolicy");
+  const chalModeEl = document.getElementById("inputChallengeMode");
+  const chalTargetEl = document.getElementById("inputChallengeTarget");
+
+  return {
+    version: 1,
+    nationality: natEl ? natEl.value : "JPN",
+    name: nameEl ? nameEl.value : "",
+    throws: throwsEl ? throwsEl.value : "R",
+    bats: batsEl ? batsEl.value : "R",
+    position: posEl ? posEl.value : "SS",
+    pitchForm: pitchFormEl ? pitchFormEl.value : "THREE_QUARTER",
+    type: typeEl ? typeEl.value : "slugger",
+    weakness: weakEl ? weakEl.value : "none",
+    agentPolicy: agentEl ? agentEl.value : "BALANCED",
+    challengeMode: Boolean(chalModeEl && chalModeEl.checked),
+    challengeTargetId: chalTargetEl ? chalTargetEl.value : "CH01_WORLD_TRAVELER",
+    randomTargets: { ...createRandomTargets },
+    randomTargetsOpen: Boolean(isRandomTargetsPanelOpen)
+  };
+}
+
+function saveCurrentStartSettings() {
+  if (_isRestoringStartSettings) return false;
+  if (typeof saveLastStartSettings !== "function") return false;
+  return saveLastStartSettings(collectStartSettingsFromUI());
+}
+
+function applyStartSettingsToUI(rawSettings, options = {}) {
+  const safe = typeof sanitizeStartSettings === "function"
+    ? sanitizeStartSettings(rawSettings)
+    : (rawSettings || {});
+  _isRestoringStartSettings = true;
+  try {
+    ensureCreateScreenExtensions();
+
+    const natEl = document.getElementById("inputNationality");
+    if (natEl && Array.from(natEl.options).some(o => o.value === safe.nationality)) {
+      natEl.value = safe.nationality;
+    }
+    if (typeof onNationalitySelectChange === "function") onNationalitySelectChange();
+
+    const nameEl = document.getElementById("inputName");
+    if (nameEl) nameEl.value = typeof safe.name === "string" ? safe.name : "";
+
+    const throwsEl = document.getElementById("inputThrows");
+    if (throwsEl && (safe.throws === "R" || safe.throws === "L")) throwsEl.value = safe.throws;
+
+    const batsEl = document.getElementById("inputBats");
+    if (batsEl && ["R", "L", "S"].includes(safe.bats)) batsEl.value = safe.bats;
+
+    const posEl = document.getElementById("inputPosition");
+    if (posEl && Array.from(posEl.options).some(o => o.value === safe.position)) {
+      posEl.value = safe.position;
+    }
+    if (typeof onPositionSelectChange === "function") onPositionSelectChange();
+    if (typeof onThrowsOrBatsChange === "function") onThrowsOrBatsChange();
+
+    const pitchFormEl = document.getElementById("inputPitchForm");
+    if (pitchFormEl && Array.from(pitchFormEl.options).some(o => o.value === safe.pitchForm)) {
+      pitchFormEl.value = safe.pitchForm;
+    }
+    if (typeof onPitchFormSelectChange === "function") onPitchFormSelectChange();
+
+    const typeEl = document.getElementById("inputType");
+    if (typeEl && Array.from(typeEl.options).some(o => o.value === safe.type)) {
+      typeEl.value = safe.type;
+    }
+    if (typeof onTypeSelectChange === "function") onTypeSelectChange();
+
+    const weakEl = document.getElementById("inputWeakness");
+    if (weakEl && Array.from(weakEl.options).some(o => o.value === safe.weakness)) {
+      weakEl.value = safe.weakness;
+    }
+    if (typeof onWeaknessSelectChange === "function") onWeaknessSelectChange();
+
+    const agentEl = document.getElementById("inputAgentPolicy");
+    if (agentEl && Array.from(agentEl.options).some(o => o.value === safe.agentPolicy)) {
+      agentEl.value = safe.agentPolicy;
+    }
+
+    const chalTargetEl = document.getElementById("inputChallengeTarget");
+    if (chalTargetEl && Array.from(chalTargetEl.options).some(o => o.value === safe.challengeTargetId)) {
+      chalTargetEl.value = safe.challengeTargetId;
+    }
+    const chalModeEl = document.getElementById("inputChallengeMode");
+    if (chalModeEl) {
+      chalModeEl.checked = Boolean(safe.challengeMode);
+      chalModeEl.dispatchEvent(new Event("change"));
+    }
+
+    if (safe.randomTargets && typeof safe.randomTargets === "object") {
+      START_RANDOM_TARGET_DEFS.forEach(def => {
+        if (typeof safe.randomTargets[def.key] === "boolean") {
+          createRandomTargets[def.key] = safe.randomTargets[def.key];
+        }
+      });
+    }
+    isRandomTargetsPanelOpen = Boolean(safe.randomTargetsOpen);
+    syncRandomTargetsPanelState();
+    renderCreatePreview();
+  } catch (err) {
+    console.warn("スタート設定の反映中にエラーが発生しました:", err);
+  } finally {
+    _isRestoringStartSettings = false;
+  }
+  if (options && options.save) {
+    saveCurrentStartSettings();
+  }
+}
+
+function restoreLastStartSettingsToUI() {
+  try {
+    const saved = typeof loadLastStartSettings === "function" ? loadLastStartSettings() : null;
+    if (saved) {
+      applyStartSettingsToUI(saved, { save: false });
+      return true;
+    }
+    const def = typeof getDefaultStartSettings === "function" ? getDefaultStartSettings() : null;
+    if (def) {
+      applyStartSettingsToUI(def, { save: false });
+    }
+  } catch (err) {
+    console.warn("前回スタート設定の復元に失敗しました:", err);
+  }
+  return false;
+}
+
+function resetCreateStartSettingsToDefault() {
+  if (typeof clearLastStartSettings === "function") clearLastStartSettings();
+  const def = typeof getDefaultStartSettings === "function" ? getDefaultStartSettings() : {};
+  applyStartSettingsToUI(def, { save: false });
+  if (typeof pushGameToast === "function") {
+    pushGameToast("↺ 初期設定に戻しました", "選手作成フォームと抽選対象を初期状態へリセットしました。");
+  }
+}
+
+function bindCreateStartSettingsListeners() {
+  const nameEl = document.getElementById("inputName");
+  if (nameEl && !nameEl.dataset.startPersistBound) {
+    nameEl.dataset.startPersistBound = "1";
+    nameEl.addEventListener("input", () => saveCurrentStartSettings());
+  }
+  ["inputAgentPolicy", "inputChallengeMode", "inputChallengeTarget"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !el.dataset.startPersistBound) {
+      el.dataset.startPersistBound = "1";
+      el.addEventListener("change", () => saveCurrentStartSettings());
+    }
+  });
+}
+
 function initCreateScreenCards() {
   ensureCreateScreenExtensions();
+  bindCreateStartSettingsListeners();
   renderCreatePosCards();
   renderCreatePitchFormCards();
   const posSelect = document.getElementById("inputPosition");
@@ -2466,6 +2772,7 @@ function initCreateScreenCards() {
   const isP = Boolean(pData && pData.isPitcher);
   renderCreateTypeCards(isP);
   renderCreateWeaknessCards(isP);
+  syncRandomTargetsPanelState();
   renderCreatePreview();
 }
 
@@ -2473,59 +2780,107 @@ function randomizeCreatePlayer() {
   const natSelect = document.getElementById("inputNationality");
   const nameInput = document.getElementById("inputName");
   const posSelect = document.getElementById("inputPosition");
+  const throwsSelect = document.getElementById("inputThrows");
+  const batsSelect = document.getElementById("inputBats");
+  const formSelect = document.getElementById("inputPitchForm");
   const typeSelect = document.getElementById("inputType");
   const weakSelect = document.getElementById("inputWeakness");
+  const agentSelect = document.getElementById("inputAgentPolicy");
+  const chalModeEl = document.getElementById("inputChallengeMode");
+  const chalTargetEl = document.getElementById("inputChallengeTarget");
 
-  if (natSelect && natSelect.options.length > 0) {
-    const natIdx = Math.floor(Math.random() * natSelect.options.length);
-    natSelect.selectedIndex = natIdx;
-    if (typeof onNationalitySelectChange === "function") onNationalitySelectChange();
-  }
-  const natVal = natSelect ? natSelect.value : "JPN";
-  if (nameInput) {
-    if (natVal === "DOM" || natVal === "VEN" || natVal === "CUB") {
-      const latamFirst = ["フアン", "フリオ", "カルロス", "ルイス", "ミゲル", "ロナルド", "ホセ", "ラファエル", "フェルナンド", "エリアス", "ヨルダン", "アロルディス"];
-      const latamLast = ["ソト", "ロドリゲス", "コレア", "アクーニャ", "タティス", "ゲレーロ", "マルティネス", "アルトゥーベ", "ペレス", "カブレラ", "アルバレス", "チャップマン"];
-      nameInput.value = `${latamFirst[Math.floor(Math.random() * latamFirst.length)]}・${latamLast[Math.floor(Math.random() * latamLast.length)]}`;
-    } else {
-      nameInput.value = typeof generateRandomPlayerName === "function" ? generateRandomPlayerName(natVal) : "";
+  const t = createRandomTargets || {};
+  const anyEnabled = START_RANDOM_TARGET_DEFS.some(def => Boolean(t[def.key]));
+  if (!anyEnabled) {
+    if (typeof pushGameToast === "function") {
+      pushGameToast("🔒 すべて固定中", "抽選対象がすべてOFFのため、現在の設定を維持しました。");
     }
+    return;
   }
-  if (posSelect && posSelect.options.length > 0) {
-    const posIdx = Math.floor(Math.random() * posSelect.options.length);
-    posSelect.selectedIndex = posIdx;
-    onPositionSelectChange();
+
+  _isRestoringStartSettings = true;
+  try {
+    if (t.nationality && natSelect && natSelect.options.length > 0) {
+      const natIdx = Math.floor(Math.random() * natSelect.options.length);
+      natSelect.selectedIndex = natIdx;
+      if (typeof onNationalitySelectChange === "function") onNationalitySelectChange();
+    }
+    const natVal = natSelect ? natSelect.value : "JPN";
+
+    if (t.name && nameInput) {
+      if (natVal === "DOM" || natVal === "VEN" || natVal === "CUB") {
+        const latamFirst = ["フアン", "フリオ", "カルロス", "ルイス", "ミゲル", "ロナルド", "ホセ", "ラファエル", "フェルナンド", "エリアス", "ヨルダン", "アロルディス"];
+        const latamLast = ["ソト", "ロドリゲス", "コレア", "アクーニャ", "タティス", "ゲレーロ", "マルティネス", "アルトゥーベ", "ペレス", "カブレラ", "アルバレス", "チャップマン"];
+        nameInput.value = `${latamFirst[Math.floor(Math.random() * latamFirst.length)]}・${latamLast[Math.floor(Math.random() * latamLast.length)]}`;
+      } else {
+        nameInput.value = typeof generateRandomPlayerName === "function" ? generateRandomPlayerName(natVal) : "";
+      }
+    }
+
+    const restrictedForLeft = ["C", "2B", "3B", "SS"];
+    if (t.throws && throwsSelect) {
+      const curPosFixed = !t.position && posSelect ? posSelect.value : "";
+      if (curPosFixed && restrictedForLeft.includes(curPosFixed)) {
+        throwsSelect.value = "R";
+      } else {
+        throwsSelect.value = Math.random() < 0.28 ? "L" : "R";
+      }
+    }
+
+    const isLeftThrowNow = throwsSelect && throwsSelect.value === "L";
+    if (t.position && posSelect && posSelect.options.length > 0) {
+      const allPosOpts = Array.from(posSelect.options).map(o => o.value);
+      const validPosOpts = isLeftThrowNow
+        ? allPosOpts.filter(v => !restrictedForLeft.includes(v))
+        : allPosOpts;
+      const pool = validPosOpts.length > 0 ? validPosOpts : allPosOpts;
+      posSelect.value = pool[Math.floor(Math.random() * pool.length)];
+    }
+
+    if (typeof onPositionSelectChange === "function") onPositionSelectChange();
+    if (typeof onThrowsOrBatsChange === "function") onThrowsOrBatsChange();
+
+    if (t.bats && batsSelect) {
+      const rBat = Math.random();
+      batsSelect.value = isLeftThrowNow
+        ? (rBat < 0.78 ? "L" : (rBat < 0.90 ? "S" : "R"))
+        : (rBat < 0.56 ? "R" : (rBat < 0.88 ? "L" : "S"));
+    }
+
+    if (t.pitchForm && formSelect) {
+      const rForm = Math.random();
+      formSelect.value = rForm < 0.45 ? "THREE_QUARTER" : (rForm < 0.80 ? "OVER" : (rForm < 0.94 ? "SIDE" : "UNDER"));
+    }
+    if (typeof onPitchFormSelectChange === "function") onPitchFormSelectChange();
+
+    if (t.type && typeSelect && typeSelect.options.length > 0) {
+      typeSelect.selectedIndex = Math.floor(Math.random() * typeSelect.options.length);
+    }
+    if (t.weakness && weakSelect && weakSelect.options.length > 0) {
+      weakSelect.selectedIndex = Math.floor(Math.random() * weakSelect.options.length);
+    }
+
+    if (t.agentPolicy && agentSelect && agentSelect.options.length > 0) {
+      agentSelect.selectedIndex = Math.floor(Math.random() * agentSelect.options.length);
+    }
+    if (t.challenge && chalModeEl && chalTargetEl) {
+      const enableChallenge = Math.random() < 0.5;
+      chalModeEl.checked = enableChallenge;
+      if (chalTargetEl.options.length > 0) {
+        chalTargetEl.selectedIndex = Math.floor(Math.random() * chalTargetEl.options.length);
+      }
+      chalModeEl.dispatchEvent(new Event("change"));
+    }
+
+    const pData = posSelect ? posData[posSelect.value] : null;
+    const isP = Boolean(pData && pData.isPitcher);
+    renderCreateTypeCards(isP);
+    renderCreateWeaknessCards(isP);
+    renderCreatePreview();
+  } finally {
+    _isRestoringStartSettings = false;
   }
-  const throwsSelect = document.getElementById("inputThrows");
-  if (throwsSelect) {
-    throwsSelect.value = Math.random() < 0.28 ? "L" : "R";
-  }
-  const batsSelect = document.getElementById("inputBats");
-  if (batsSelect) {
-    const isLeftThrow = throwsSelect && throwsSelect.value === "L";
-    const rBat = Math.random();
-    batsSelect.value = isLeftThrow
-      ? (rBat < 0.78 ? "L" : (rBat < 0.90 ? "S" : "R"))
-      : (rBat < 0.56 ? "R" : (rBat < 0.88 ? "L" : "S"));
-  }
-  const formSelect = document.getElementById("inputPitchForm");
-  if (formSelect) {
-    const rForm = Math.random();
-    formSelect.value = rForm < 0.45 ? "THREE_QUARTER" : (rForm < 0.80 ? "OVER" : (rForm < 0.94 ? "SIDE" : "UNDER"));
-  }
-  if (typeof onThrowsOrBatsChange === "function") onThrowsOrBatsChange();
-  if (typeof onPitchFormSelectChange === "function") onPitchFormSelectChange();
-  if (typeSelect && typeSelect.options.length > 0) {
-    typeSelect.selectedIndex = Math.floor(Math.random() * typeSelect.options.length);
-  }
-  if (weakSelect && weakSelect.options.length > 0) {
-    weakSelect.selectedIndex = Math.floor(Math.random() * weakSelect.options.length);
-  }
-  const pData = posSelect ? posData[posSelect.value] : null;
-  const isP = Boolean(pData && pData.isPitcher);
-  renderCreateTypeCards(isP);
-  renderCreateWeaknessCards(isP);
-  renderCreatePreview();
+  saveCurrentStartSettings();
 }
 
 function onPositionSelectChange() {
@@ -2571,6 +2926,7 @@ function onPositionSelectChange() {
   renderCreateTypeCards(isP);
   renderCreateWeaknessCards(isP);
   renderCreatePreview();
+  if (typeof saveCurrentStartSettings === "function") saveCurrentStartSettings();
 }
 
 function renderNpbStandingsHtml(standingsObj, collapsible = false) {
@@ -2987,7 +3343,8 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   if (isP) {
     const pr1 = calcPitcherRates(stats1);
     if (stats1.g > 0) {
-      html += `${majorLabel}登板: <b>${stats1.g}試合</b>（先発${stats1.gs || 0}） / <b>${stats1.w}勝${stats1.l}敗</b> ${stats1.hld}H ${stats1.sv}S / <b>${formatInnings(stats1.ipOuts)}回</b> <b>${stats1.so}奪三振</b><br>`;
+      const reliefG1 = Math.max(0, (stats1.g || 0) - (stats1.gs || 0));
+      html += `${majorLabel}登板: <b>${stats1.g}試合</b>（先発${stats1.gs || 0} / 救援${reliefG1}） / <b>${stats1.w}勝${stats1.l}敗</b> ${stats1.hld}H ${stats1.sv}S / <b>${formatInnings(stats1.ipOuts)}回</b> <b>${stats1.so}奪三振</b><br>`;
       html += `防御率: <b>${pr1.era}</b> ｜ WHIP: <b>${pr1.whip}</b> ｜ 奪三振率: <b>${pr1.k9}</b> ｜ 勝率: <b>${pr1.winPct}</b>`;
       if ((stats1.gs || 0) > 0) {
         const qsPct = Math.round(((stats1.qs || 0) / stats1.gs) * 100);
@@ -3014,6 +3371,12 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
         ? ` ｜ WAR: <b>${warBd1.total.toFixed(1)}</b>（打撃 ${warBd1.bat.toFixed(1)} / 走塁 ${warBd1.bsr.toFixed(1)} / 守備 ${warBd1.fld.toFixed(1)}）`
         : "";
       html += `${majorLabel}出場: <b>${stats1.g}試合</b> / ${stats1.ab}打数 <b>${stats1.h}安打</b> <b>${stats1.hr}本塁打</b> <b>${stats1.rbi}打点</b> ${stats1.sb}盗塁<br>`;
+      if (typeof formatBatterPosGamesText === "function") {
+        const sumPosText = formatBatterPosGamesText(stats1, player.posKey, player.posName, { compact: false });
+        if (sumPosText) {
+          html += `ポジション別出場: <b>${sumPosText}</b><br>`;
+        }
+      }
       html += `打率: <b>${r1.avg}</b> ｜ 出塁率: <b>${r1.obp}</b> ｜ 長打率: <b>${r1.slg}</b> ｜ OPS: <b>${r1.ops}</b>`;
       html += `<br>盗塁成功率: ${sbPctTxt1}${warBdTxt1}`;
     } else {
@@ -3250,6 +3613,7 @@ function onNationalitySelectChange() {
     if (heroH2) heroH2.textContent = "⚾ 新規選手作成（高校野球編スタート）";
     if (noteEl) noteEl.textContent = "高校入学時点の基礎能力目安（※個人差・天才肌補正あり）";
   }
+  if (typeof saveCurrentStartSettings === "function") saveCurrentStartSettings();
 }
 
 function renderAmateurUI() {
@@ -3523,39 +3887,8 @@ async function resetGame() {
       document.getElementById("resetBtn").style.display = "none";
       document.getElementById("createScreen").style.display = "block";
       document.getElementById("gameLog").innerHTML = "試合を行うとここに実況と成長イベントが表示されます。";
-      const nameEl = document.getElementById("inputName");
-      if (nameEl) nameEl.value = "";
-      const posEl = document.getElementById("inputPosition");
-      if (posEl) posEl.value = "SS";
-      const natEl = document.getElementById("inputNationality");
-      if (natEl) natEl.value = "JPN";
-      const weakEl = document.getElementById("inputWeakness");
-      if (weakEl) weakEl.value = "none";
-      const throwsEl = document.getElementById("inputThrows");
-      if (throwsEl) throwsEl.value = "R";
-      const batsEl = document.getElementById("inputBats");
-      if (batsEl) batsEl.value = "R";
-      const pitchFormEl = document.getElementById("inputPitchForm");
-      if (pitchFormEl) pitchFormEl.value = "THREE_QUARTER";
-      const chalModeEl = document.getElementById("inputChallengeMode");
-      if (chalModeEl) {
-        chalModeEl.checked = false;
-        chalModeEl.dispatchEvent(new Event("change"));
-      }
-      const chalTargetEl = document.getElementById("inputChallengeTarget");
-      if (chalTargetEl) {
-        chalTargetEl.disabled = true;
-        chalTargetEl.style.opacity = "0.6";
-        if (chalTargetEl.options.length > 0) chalTargetEl.selectedIndex = 0;
-      }
-      const agentPolicyEl = document.getElementById("inputAgentPolicy");
-      if (agentPolicyEl) agentPolicyEl.value = "BALANCED";
-      if (typeof onPositionSelectChange === "function") onPositionSelectChange();
-      if (typeof onNationalitySelectChange === "function") onNationalitySelectChange();
-      if (typeof onWeaknessSelectChange === "function") onWeaknessSelectChange();
-      if (typeof onThrowsOrBatsChange === "function") onThrowsOrBatsChange();
-      if (typeof onPitchFormSelectChange === "function") onPitchFormSelectChange();
       if (typeof initCreateScreenCards === "function") initCreateScreenCards();
+      if (typeof restoreLastStartSettingsToUI === "function") restoreLastStartSettingsToUI();
       if (typeof switchMobileProTab === "function") switchMobileProTab("home");
       if (typeof switchTab === "function") switchTab("1軍");
       currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
@@ -3581,39 +3914,8 @@ function startNewCareerFromRetirement() {
   setDisp("createScreen", "block");
   const logEl = document.getElementById("gameLog");
   if (logEl) logEl.innerHTML = "試合を行うとここに実況と成長イベントが表示されます。";
-  const nameEl = document.getElementById("inputName");
-  if (nameEl) nameEl.value = "";
-  const thrEl = document.getElementById("inputThrows");
-  if (thrEl) thrEl.value = "R";
-  const batEl = document.getElementById("inputBats");
-  if (batEl) batEl.value = "R";
-  const pfEl = document.getElementById("inputPitchForm");
-  if (pfEl) pfEl.value = "THREE_QUARTER";
-  const posEl = document.getElementById("inputPosition");
-  if (posEl) posEl.value = "SS";
-  const natEl = document.getElementById("inputNationality");
-  if (natEl) natEl.value = "JPN";
-  const weakEl = document.getElementById("inputWeakness");
-  if (weakEl) weakEl.value = "none";
-  const chalModeRetEl = document.getElementById("inputChallengeMode");
-  if (chalModeRetEl) {
-    chalModeRetEl.checked = false;
-    chalModeRetEl.dispatchEvent(new Event("change"));
-  }
-  const chalTargetRetEl = document.getElementById("inputChallengeTarget");
-  if (chalTargetRetEl) {
-    chalTargetRetEl.disabled = true;
-    chalTargetRetEl.style.opacity = "0.6";
-    if (chalTargetRetEl.options.length > 0) chalTargetRetEl.selectedIndex = 0;
-  }
-  const agentPolicyRetEl = document.getElementById("inputAgentPolicy");
-  if (agentPolicyRetEl) agentPolicyRetEl.value = "BALANCED";
-  if (typeof onThrowsOrBatsChange === "function") onThrowsOrBatsChange();
-  if (typeof onPitchFormSelectChange === "function") onPitchFormSelectChange();
-  if (typeof onPositionSelectChange === "function") onPositionSelectChange();
-  if (typeof onNationalitySelectChange === "function") onNationalitySelectChange();
-  if (typeof onWeaknessSelectChange === "function") onWeaknessSelectChange();
   if (typeof initCreateScreenCards === "function") initCreateScreenCards();
+  if (typeof restoreLastStartSettingsToUI === "function") restoreLastStartSettingsToUI();
   if (typeof switchMobileProTab === "function") switchMobileProTab("home");
   if (typeof switchTab === "function") switchTab("1軍");
   currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
@@ -4703,9 +5005,15 @@ function getNextActionTickerInfo() {
     return { text: "💐 今季限りで現役引退を表明済み（シーズン終了時に引退／再押下で撤回可）", cls: "is-alert" };
   }
 
-  // 1. 育成選手で7月末期限（チーム約70〜99試合）が近い場合
-  if (player.isIkusei && player.leagueMode === "NPB" && teamG >= 60 && teamG < 100) {
-    return { text: "⚠️ 支配下登録期限（7月末）まであとわずか！", cls: "is-alert" };
+  // 1. 育成選手で7月末期限（6〜7月）または3年目以降終盤（自動自由契約の節目）の場合
+  if (player.isIkusei && player.leagueMode === "NPB") {
+    const ikYrsTicker = Math.max(1, Number(player.ikuseiYears) || 1);
+    if (teamG >= 50 && teamG < 100) {
+      return { text: "⚠️ 7月31日の支配下登録期限が迫る！2軍で結果を残し昇格を掴み取れ", cls: "is-alert" };
+    }
+    if (ikYrsTicker >= 3 && teamG >= 100) {
+      return { text: `📋 育成${ikYrsTicker}年目終盤：今オフはNPB規約による自動自由契約の節目です`, cls: "is-alert" };
+    }
   }
 
   // 2. マイルストーン直前（あと20以内）
@@ -4771,6 +5079,22 @@ function getNextActionTickerInfo() {
       if (!isNaN(era2) && era2 <= 2.50) {
         return { text: `👀 ファーム無双中（防御率 ${era2.toFixed(2)}）！1軍昇格まであと一歩`, cls: "is-hot" };
       }
+    }
+  }
+
+  // 3.5. 長期不振・故障後遺症の通知（離脱中でない通常時）
+  if (player.seasonSlump && (player.injuryGamesLeft || 0) === 0 && typeof getSeasonSlumpMeta === "function") {
+    const sMeta = getSeasonSlumpMeta(player.seasonSlump.kind);
+    if (sMeta) {
+      const sYr = Math.max(1, Number(player.seasonSlump.streak) || 1);
+      const sIcon = player.seasonSlump.kind === "INJURY_AFTEREFFECT" ? "🩹" : "🌀";
+      const sHint = sYr >= 2
+        ? `${sIcon} ${sMeta.label}・長期化（${sYr}年目）— 移籍や配置転換・役割変更など環境の変化が突破口に`
+        : `${sIcon} ${sMeta.label}（${sMeta.detail}／${sYr}年目）— 転機や復調のきっかけを待とう`;
+      return {
+        text: sHint,
+        cls: "is-alert"
+      };
     }
   }
 
@@ -5385,6 +5709,73 @@ function updateUI() {
     careBadge.style.display = (player.injuryHalvedNextSeason && !player.isRetired) ? "inline-block" : "none";
   }
 
+  const slumpBadge = document.getElementById("slumpBadge");
+  if (slumpBadge) {
+    const sObj = !player.isRetired && player.seasonSlump ? player.seasonSlump : null;
+    const sMeta = (sObj && typeof getSeasonSlumpMeta === "function") ? getSeasonSlumpMeta(sObj.kind) : null;
+    if (sObj && sMeta) {
+      const sYr = Math.max(1, Number(sObj.streak) || 1);
+      const sIcon = sObj.kind === "INJURY_AFTEREFFECT" ? "🩹" : "🌀";
+      slumpBadge.style.display = "inline-block";
+      if (sYr >= 2) {
+        slumpBadge.classList.add("slump-badge-chronic");
+        slumpBadge.style.background = "";
+        slumpBadge.innerText = `${sIcon} ${sMeta.short}・長期化（${sYr}年目）`;
+      } else {
+        slumpBadge.classList.remove("slump-badge-chronic");
+        slumpBadge.style.background = sMeta.badgeBg;
+        slumpBadge.innerText = `${sIcon} ${sMeta.short}（${sYr}年目）`;
+      }
+      slumpBadge.title = `${sMeta.label}（${sYr}年目）: ${sMeta.detail}`;
+    } else {
+      slumpBadge.classList.remove("slump-badge-chronic");
+      slumpBadge.style.display = "none";
+      slumpBadge.title = "";
+    }
+  }
+  const ikuseiBadge = document.getElementById("ikuseiBadge");
+  if (ikuseiBadge) {
+    if (!player.isRetired && player.isIkusei) {
+      const ikType = player.ikuseiType || "DRAFT";
+      const ikYrs = Math.max(1, Number(player.ikuseiYears) || 1);
+      const hasPrevNum = player.previousUniformNumber !== null && player.previousUniformNumber !== undefined && player.previousUniformNumber !== "";
+      const prevNumTxt = hasPrevNum ? `（元#${player.previousUniformNumber}）` : "";
+      ikuseiBadge.className = "condition-badge";
+      ikuseiBadge.style.display = "inline-block";
+      if (ikType === "REHAB") {
+        ikuseiBadge.classList.add("ikusei-badge-rehab");
+        ikuseiBadge.innerText = `🩹 育成・リハビリ退避${prevNumTxt}`;
+        ikuseiBadge.title = `故障リハビリのための育成契約${prevNumTxt}`;
+      } else if (ikType === "TRANSFER") {
+        ikuseiBadge.classList.add("ikusei-badge-transfer");
+        ikuseiBadge.innerText = `🌱 育成移籍（再起挑戦）`;
+        ikuseiBadge.title = `育成${ikYrs}年目（移籍再起枠）`;
+      } else if (ikType === "DEMOTED_VETERAN" || ikType === "DEMOTED" || ikType === "LAST_CHANCE" || ikType === "RELEASE_RESIGN") {
+        ikuseiBadge.classList.add("ikusei-badge-demoted");
+        ikuseiBadge.innerText = `🌱 育成・再調整中${prevNumTxt}`;
+        ikuseiBadge.title = `支配下からの育成再契約${prevNumTxt}`;
+      } else {
+        if (ikYrs >= 3) {
+          ikuseiBadge.classList.add("ikusei-badge-draft-urgent");
+          ikuseiBadge.innerText = `🌱 育成${ikYrs}年目（今オフ自動自由契約）`;
+          ikuseiBadge.title = "育成規約により今オフ保留者名簿から外れ自由契約となります";
+        } else if (ikYrs === 2) {
+          ikuseiBadge.classList.add("ikusei-badge-draft-warn");
+          ikuseiBadge.innerText = `🌱 育成${ikYrs}年目（来季オフ自由契約）`;
+          ikuseiBadge.title = "育成3年目終了時のオフに自動自由契約となります";
+        } else {
+          ikuseiBadge.classList.add("ikusei-badge-draft");
+          ikuseiBadge.innerText = `🌱 育成${ikYrs}年目`;
+          ikuseiBadge.title = `育成契約 ${ikYrs}年目`;
+        }
+      }
+    } else {
+      ikuseiBadge.className = "condition-badge";
+      ikuseiBadge.style.display = "none";
+      ikuseiBadge.title = "";
+    }
+  }
+
   const injBadge = document.getElementById("injuryBadge");
   if (injBadge) {
     if ((player.injuryGamesLeft || 0) > 0 && !player.isRetired) {
@@ -5501,6 +5892,22 @@ function updateUI() {
     if (!bd) return warVal.toFixed(1);
     return `${warVal.toFixed(1)}<div style="font-size:9.5px; color:#64748b; line-height:1.1;">打${bd.bat.toFixed(1)}/走${bd.bsr.toFixed(1)}/守${bd.fld.toFixed(1)}</div>`;
   };
+  const buildPosSublineHtml = (posMapOrStats, fallbackPosKey, fallbackPosName) => {
+    if (typeof formatBatterPosGamesText !== "function") return "";
+    const compactTxt = formatBatterPosGamesText(posMapOrStats, fallbackPosKey, fallbackPosName, { compact: true });
+    if (!compactTxt) return "";
+    const fullTxt = formatBatterPosGamesText(posMapOrStats, fallbackPosKey, fallbackPosName, { compact: false });
+    return `<div class="pos-subline" title="ポジション別出場: ${fullTxt}">${compactTxt}</div>`;
+  };
+  const buildPosPillsHtml = (posMap) => {
+    if (typeof getBatterPosGamesEntries !== "function") return "";
+    const entries = getBatterPosGamesEntries(posMap);
+    if (entries.length === 0) return "";
+    return entries.map(e => {
+      const cls = e.key === "DH" ? " is-dh" : (e.key === "PH" ? " is-ph" : "");
+      return `<span class="pos-game-pill${cls}">${e.label} ${e.count}</span>`;
+    }).join("");
+  };
 
   const hasMidStints = !player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints) && player.currentSeasonStints.length > 0;
   const curDisplay1 = (hasMidStints && typeof diffStatObjects === "function")
@@ -5518,7 +5925,8 @@ function updateUI() {
     ? `${tInfo.name} <span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px;">途中</span>`
     : tInfo.name;
   document.getElementById("statSalary1").innerHTML = hasMidStints ? `<span style="color:#64748b;">-</span>` : formatMoney(player.salary);
-  document.getElementById("statGPPA1").innerHTML = `${curDisplay1.g} / ${curPA1} <span class="role-badge ${curRole1.cls}">${curRole1.name}</span>`;
+  const curPosSubHtml = (curDisplay1.g || 0) > 0 ? buildPosSublineHtml(curDisplay1, player.posKey, player.posName) : "";
+  document.getElementById("statGPPA1").innerHTML = `${curDisplay1.g} / ${curPA1} <span class="role-badge ${curRole1.cls}">${curRole1.name}</span>${curPosSubHtml}`;
   document.getElementById("statAB1").innerText = curDisplay1.ab;
   document.getElementById("statH1").innerText = curDisplay1.h;
   document.getElementById("stat2B1").innerText = curDisplay1.double;
@@ -5543,7 +5951,9 @@ function updateUI() {
   const carUZR1 = formatUZR(player.career1.uzr);
   const carPA1 = player.career1.ab + player.career1.bb + player.career1.hbp + player.career1.sf;
   document.getElementById("careerTotalSalary").innerText = formatMoney(player.totalSalary);
-  document.getElementById("careerGPPA1").innerHTML = `${player.career1.g} / ${carPA1}`;
+  const careerPosMap1 = typeof getCareerBatterPosGamesMap === "function" ? getCareerBatterPosGamesMap(player, { includeCurrent: true }) : null;
+  const careerPosSubHtml = (player.career1.g || 0) > 0 && careerPosMap1 ? buildPosSublineHtml(careerPosMap1, player.posKey, player.posName) : "";
+  document.getElementById("careerGPPA1").innerHTML = `${player.career1.g} / ${carPA1}${careerPosSubHtml}`;
   document.getElementById("careerAB1").innerText = player.career1.ab;
   document.getElementById("careerH1").innerText = player.career1.h;
   document.getElementById("career2B1").innerText = player.career1.double;
@@ -5564,7 +5974,7 @@ function updateUI() {
   document.getElementById("careerUZR1").innerHTML = renderUZRCellHtml(player.career1, player.posKey, true);
   document.getElementById("careerCSPCT1").innerText = player.posKey === "C" ? carRates1.csPct : "-";
   if (typeof calculateHistoryRecordWAR === "function" && typeof getCareerWARSummary === "function") {
-    const curWarB = calculateHistoryRecordWAR({ leagueMode: player.leagueMode || "NPB", posName: player.posName, stats1: curDisplay1 }, player);
+    const curWarB = calculateHistoryRecordWAR({ leagueMode: player.leagueMode || "NPB", teamKey: player.teamKey, posName: player.posName, posKey: player.posKey, stats1: curDisplay1 }, player);
     const curWarBd = typeof calculateBatterWARBreakdown === "function"
       ? calculateBatterWARBreakdown(curDisplay1, player, player.leagueMode || "NPB")
       : null;
@@ -5605,6 +6015,28 @@ function updateUI() {
     }
   }
   document.getElementById("careerTitlesCount").innerText = `計 ${player.totalTitles}個`;
+  const batPosSumEl = document.getElementById("batterPosGamesSummary");
+  if (batPosSumEl) {
+    const carPills = careerPosMap1 ? buildPosPillsHtml(careerPosMap1) : "";
+    const curPosMap = (typeof getBatterPosGamesMap === "function" && (curDisplay1.g || 0) > 0)
+      ? getBatterPosGamesMap(curDisplay1, player.posKey, player.posName)
+      : null;
+    const curPills = curPosMap ? buildPosPillsHtml(curPosMap) : "";
+    if (!carPills && !curPills) {
+      batPosSumEl.style.display = "none";
+      batPosSumEl.innerHTML = "";
+    } else {
+      let sumHtml = "";
+      if (carPills) {
+        sumHtml += `<div class="pos-games-row"><span class="pos-games-label">🛡️ 1軍通算 ポジション別出場:</span>${carPills}</div>`;
+      }
+      if (curPills) {
+        sumHtml += `<div class="pos-games-row"><span class="pos-games-label">📌 今季内訳:</span>${curPills}</div>`;
+      }
+      batPosSumEl.innerHTML = sumHtml;
+      batPosSumEl.style.display = "flex";
+    }
+  }
   renderLeagueSplitRows();
 
   const mViewB = getFilteredMinorViewData(false);
@@ -5672,9 +6104,15 @@ function updateUI() {
         let hasWar = false;
         let totSal = 0;
         const totTitles = [];
+        const totPosMap = (!isPitcherFlag && typeof getBatterPosGamesMap === "function" && typeof mergeBatterPosGamesMaps === "function")
+          ? { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 }
+          : null;
         items.forEach(st => {
           const stS = st.stats1 || {};
           Object.keys(totStats).forEach(k => { totStats[k] += (stS[k] || 0); });
+          if (totPosMap) {
+            mergeBatterPosGamesMaps(totPosMap, getBatterPosGamesMap(stS, st.posKey, st.posName));
+          }
           totSal = Math.max(totSal, st.salary || 0);
           const wVal = typeof st.war === "number"
             ? st.war
@@ -5682,6 +6120,9 @@ function updateUI() {
           if (typeof wVal === "number") { totWar += wVal; hasWar = true; }
           if (Array.isArray(st.titles)) totTitles.push(...st.titles);
         });
+        if (totPosMap && typeof BATTER_POS_GAME_META !== "undefined") {
+          BATTER_POS_GAME_META.forEach(m => { totStats[m.field] = totPosMap[m.key] || 0; });
+        }
         const lastSt = items[items.length - 1];
         flat.push({
           ...items[0],
@@ -5777,12 +6218,14 @@ function updateUI() {
       const hWarColor = (hWarVal === null || typeof hWarVal !== "number") ? "#64748b" : (hWarVal >= 4.0 ? "#1d4ed8" : (hWarVal < 0 ? "#c53030" : "#1e293b"));
       const hWarTitleAttr = hWarBd ? ` title="${formatWarBreakdownTitle(hWarBd)}"` : "";
 
+      const hPosSubHtml = (h.stats1.g || 0) > 0 ? buildPosSublineHtml(h.stats1, h.posKey || "", h.posName || "") : "";
+
       tr.innerHTML = `
         <td>${yearCell}</td>
         <td>${h.age}</td>
         <td>${tBadgeHtml}</td>
         <td class="money-text">${salaryCell}</td>
-        <td>${h.stats1.g} / ${pa} <span class="role-badge ${role.cls}">${role.name}</span>${pBadgeHtml}</td>
+        <td>${h.stats1.g} / ${pa} <span class="role-badge ${role.cls}">${role.name}</span>${pBadgeHtml}${hPosSubHtml}</td>
         <td>${h.stats1.ab}</td>
         <td>${h.stats1.h}</td>
         <td>${h.stats1.double}</td>
@@ -5803,7 +6246,7 @@ function updateUI() {
         <td>${renderUZRCellHtml(h.stats1, h.posName, false)}</td>
         <td>${h.posName === "捕手" ? r.csPct : "-"}</td>
         <td style="font-weight:bold; color:${hWarColor};"${hWarTitleAttr}>${formatWarBreakdownHtml(hWarVal, hWarBd)}</td>
-        <td>${renderTitles(h.titles)}</td>
+        <td>${h.vComeback ? `<span class="season-award-tag is-comeback" title="長期スランプから脱出し翌季見事なV字復活">✨ V字復活</span>` : ""}${(h.vComeback && (!h.titles || h.titles.length === 0)) ? "" : renderTitles(h.titles)}</td>
       `;
       tbody1.appendChild(tr);
     });
@@ -6139,7 +6582,7 @@ function updatePitcherTables(tInfo) {
   document.getElementById("pCareerK91").innerText = carR1.k9;
   document.getElementById("pCareerWPCT1").innerText = carR1.winPct;
   if (typeof calculateHistoryRecordWAR === "function" && typeof getCareerWARSummary === "function") {
-    const curWarP = calculateHistoryRecordWAR({ leagueMode: player.leagueMode || "NPB", posName: player.posName, stats1: c1 }, player);
+    const curWarP = calculateHistoryRecordWAR({ leagueMode: player.leagueMode || "NPB", posName: player.posName, posKey: player.posKey, stats1: c1 }, player);
     const statWarElP = document.getElementById("pStatWAR1");
     if (statWarElP) statWarElP.innerText = (curWarP && typeof curWarP.war === "number") ? curWarP.war.toFixed(1) : "—";
     const carWarSumP = getCareerWARSummary(player);
@@ -6150,6 +6593,29 @@ function updatePitcherTables(tInfo) {
     }
   }
   document.getElementById("pCareerTitlesCount").innerText = `計 ${player.totalTitles}個`;
+  const pitRoleSumEl = document.getElementById("pitcherRoleGamesSummary");
+  if (pitRoleSumEl) {
+    const carG = car1.g || 0;
+    const carGs = car1.gs || 0;
+    const carRel = Math.max(0, carG - carGs);
+    const curG = c1.g || 0;
+    const curGs = c1.gs || 0;
+    const curRel = Math.max(0, curG - curGs);
+    if (carG <= 0 && curG <= 0) {
+      pitRoleSumEl.style.display = "none";
+      pitRoleSumEl.innerHTML = "";
+    } else {
+      let pSumHtml = "";
+      if (carG > 0) {
+        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">⚾ 1軍通算 起用別登板:</span><span class="pos-game-pill">先発 ${carGs}</span><span class="pos-game-pill is-relief">救援 ${carRel}</span></div>`;
+      }
+      if (curG > 0) {
+        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">📌 今季内訳:</span><span class="pos-game-pill">先発 ${curGs}</span><span class="pos-game-pill is-relief">救援 ${curRel}</span></div>`;
+      }
+      pitRoleSumEl.innerHTML = pSumHtml;
+      pitRoleSumEl.style.display = "flex";
+    }
+  }
 
   const mViewP = getFilteredMinorViewData(true);
   const c2 = mViewP.cur;
@@ -6314,7 +6780,7 @@ function updatePitcherTables(tInfo) {
         <td>${r.k9}</td>
         <td>${r.winPct}</td>
         <td style="font-weight:bold; color:${(() => { const w = typeof h.war === "number" ? h.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null); return w === null ? "#64748b" : (w >= 4.0 ? "#1d4ed8" : (w < 0 ? "#c53030" : "#1e293b")); })()};">${(() => { const w = typeof h.war === "number" ? h.war : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.war : null); return typeof w === "number" ? w.toFixed(1) : "—"; })()}</td>
-        <td>${renderTitles(h.titles)}</td>
+        <td>${h.vComeback ? `<span class="season-award-tag is-comeback" title="長期スランプから脱出し翌季見事なV字復活">✨ V字復活</span>` : ""}${(h.vComeback && (!h.titles || h.titles.length === 0)) ? "" : renderTitles(h.titles)}</td>
       `;
       tbody1.appendChild(tr);
     });
@@ -7325,7 +7791,8 @@ function processRetirement() {
     statsHtml += `<span style="display:inline-block; margin-top:5px; color:#475569;">※画面下部の「🏫 アマ・独立L成績」テーブルで全年度別の詳細成績を確認できます。</span>`;
   } else if (isP) {
     const pr = calcPitcherRates(c1);
-    statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍登板:</b> ${cG1}試合 (${formatInnings(c1.ipOuts)}回) / <b>2軍登板:</b> ${cG2}試合</span><br>`;
+    const cRel1 = Math.max(0, cG1 - (c1.gs || 0));
+    statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍登板:</b> ${cG1}試合（先発 ${c1.gs || 0} / 救援 ${cRel1} / ${formatInnings(c1.ipOuts)}回） / <b>2軍登板:</b> ${cG2}試合</span><br>`;
     statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>通算:</b> ${c1.w || 0}勝${c1.l || 0}敗 ${c1.hld || 0}H ${c1.sv || 0}S / ${c1.so || 0}奪三振 / 防御率 ${pr.era} / WHIP ${pr.whip} / K/9 ${pr.k9}</span><br>`;
     if ((c1.gs || 0) > 0 || (c1.noHitters || 0) > 0 || (c1.perfectGames || 0) > 0) {
       let extraP = [];
@@ -7336,6 +7803,13 @@ function processRetirement() {
     }
   } else {
     statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍出場:</b> ${cG1}試合 / <b>2軍出場:</b> ${cG2}試合</span><br>`;
+    if (typeof getCareerBatterPosGamesMap === "function" && typeof formatBatterPosGamesText === "function") {
+      const retPosMap = getCareerBatterPosGamesMap(player, { includeCurrent: false });
+      const retPosText = formatBatterPosGamesText(retPosMap, player.posKey, player.posName, { compact: false });
+      if (retPosText) {
+        statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍ポジション別:</b> ${retPosText}</span><br>`;
+      }
+    }
     statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍通算:</b> 安打 ${c1.h || 0} / 本塁打 ${c1.hr || 0} / 打点 ${c1.rbi || 0} / 盗塁 ${c1.sb || 0}</span><br>`;
   }
   const unlockedMilestones = !isAmateurRetire ? getUnlockedMilestoneObjects() : [];
@@ -7877,6 +8351,8 @@ function processRetirement() {
     const rankPos = savePlayerToArchive({
       id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       savedAt: new Date().toISOString(),
+      appVersion: typeof APP_VERSION !== "undefined" ? APP_VERSION : null,
+      createdVersion: (player && typeof player.createdVersion === "string" && player.createdVersion.trim()) ? player.createdVersion.trim() : null,
       retiredYear: player.calendarYear || null,
       name: player.name,
       isPitcher: isP,
@@ -7996,11 +8472,15 @@ function renderLeagueSplitRows() {
 
   const sumBucket = (targetLg) => {
     const acc = createStatObject(isP);
+    const posAcc = (!isP && typeof getBatterPosGamesMap === "function")
+      ? { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 }
+      : null;
     let titlesCount = 0;
     const yearSalaryMap = {};
     let warSum = 0;
     let rowsCount = 0;
     hist.forEach((h, idx) => {
+      if (h.isSeasonTotalRow) return;
       let rowLg = h.leagueMode;
       if (isMlbTeamName(h.teamName)) rowLg = "MLB";
       else if (isKboTeamName(h.teamName)) rowLg = "KBO";
@@ -8010,6 +8490,9 @@ function renderLeagueSplitRows() {
       rowsCount++;
       const s = h.stats1 || {};
       Object.keys(acc).forEach(k => { acc[k] += (s[k] || 0); });
+      if (posAcc && (s.g || 0) > 0 && typeof mergeBatterPosGamesMaps === "function") {
+        mergeBatterPosGamesMaps(posAcc, getBatterPosGamesMap(s, h.posKey || "", h.posName || ""));
+      }
       titlesCount += Array.isArray(h.titles)
         ? h.titles.filter(t => t && typeof t.name === "string" && !t.name.startsWith("月間MVP") && !t.name.startsWith("兵役完了")).length
         : 0;
@@ -8023,7 +8506,7 @@ function renderLeagueSplitRows() {
       }
     });
     const salarySum = Object.values(yearSalaryMap).reduce((sum, v) => sum + v, 0);
-    return { stats: acc, titlesCount, salarySum, warSum, rowsCount };
+    return { stats: acc, posAcc, titlesCount, salarySum, warSum, rowsCount };
   };
 
   const npb = sumBucket("NPB");
@@ -8052,10 +8535,17 @@ function renderLeagueSplitRows() {
     const u = formatUZR(s.uzr);
     const pa = s.ab + s.bb + (s.hbp || 0) + (s.sf || 0);
     const csPct = (s.sba || 0) > 0 ? r.csPct : "-";
+    const lgPosSub = (data.posAcc && (s.g || 0) > 0 && typeof formatBatterPosGamesText === "function")
+      ? (() => {
+          const cTxt = formatBatterPosGamesText(data.posAcc, "", "", { compact: true });
+          const fTxt = formatBatterPosGamesText(data.posAcc, "", "", { compact: false });
+          return cTxt ? `<div class="pos-subline" title="ポジション別出場: ${fTxt}">${cTxt}</div>` : "";
+        })()
+      : "";
     return `<tr style="background:${bg}; font-weight:700;">
       <td colspan="3">${label}</td>
       <td class="money-text">${formatMoney(data.salarySum)}</td>
-      <td>${s.g} / ${pa}</td>
+      <td>${s.g} / ${pa}${lgPosSub}</td>
       <td>${s.ab}</td><td>${s.h}</td><td>${s.double}</td><td>${s.triple}</td><td>${s.hr}</td>
       <td>${s.rbi}</td><td>${s.bb}</td><td>${s.hbp || 0}</td><td>${s.so}</td><td>${s.gdp}</td><td>${s.sb}</td>
       <td>${r.avg}</td><td>${r.risp}</td><td>${r.obp}</td><td>${r.slg}</td><td>${r.ops}</td>
@@ -8366,6 +8856,7 @@ async function deleteSavedGame() {
 }
 
 let currentArchiveFilter = "all";
+let currentArchiveVersionFilter = "all";
 const ARCHIVE_PAGE_SIZE = 20;
 const ARCHIVE_LOAD_STEP = 30;
 let currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
@@ -8790,10 +9281,38 @@ function setArchiveFilter(filterKey) {
   renderArchiveSection();
 }
 
+function getArchiveVersionInfo(item) {
+  try {
+    const rawVer = item && typeof item.appVersion === "string" ? item.appVersion.trim() : "";
+    const rawCreated = item && typeof item.createdVersion === "string" ? item.createdVersion.trim() : "";
+    if (!rawVer) {
+      return {
+        key: "__legacy__",
+        label: "旧Ver",
+        detailText: rawCreated ? `開始 ${rawCreated} / 登録 旧Ver` : "旧Ver（記録なし）",
+        isLegacy: true
+      };
+    }
+    const hasDiffCreated = Boolean(rawCreated && rawCreated !== rawVer);
+    return {
+      key: rawVer,
+      label: rawVer,
+      detailText: hasDiffCreated ? `登録 ${rawVer}（開始 ${rawCreated}）` : rawVer,
+      isLegacy: false
+    };
+  } catch (_) {
+    return { key: "__legacy__", label: "旧Ver", detailText: "旧Ver", isLegacy: true };
+  }
+}
+
 function onArchiveControlsChange() {
   const filterEl = document.getElementById("archiveFilterSelect");
   if (filterEl && filterEl.value) {
     currentArchiveFilter = filterEl.value;
+  }
+  const verEl = document.getElementById("archiveVersionSelect");
+  if (verEl && verEl.value) {
+    currentArchiveVersionFilter = verEl.value;
   }
   currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
   syncArchiveFilterChips(currentArchiveFilter);
@@ -8802,9 +9321,12 @@ function onArchiveControlsChange() {
 
 function resetArchiveControls() {
   currentArchiveFilter = "all";
+  currentArchiveVersionFilter = "all";
   currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
   const filterEl = document.getElementById("archiveFilterSelect");
   if (filterEl) filterEl.value = "all";
+  const verEl = document.getElementById("archiveVersionSelect");
+  if (verEl) verEl.value = "all";
   const sortEl = document.getElementById("archiveSortSelect");
   if (sortEl) sortEl.value = "savedAt";
   syncArchiveFilterChips("all");
@@ -9440,11 +9962,15 @@ function renderArchiveDetailPanelHtml(item, d) {
     ? `<ul class="archive-highlight-list">${resolved.highlightLines.map(line => `<li>${escapeEventModalHtml(line)}</li>`).join("")}</ul>`
     : `<div style="font-size:11.5px; color:#64748b;">詳細なハイライト履歴は記録されていません。</div>`;
 
+  const verInfo = getArchiveVersionInfo(item);
   const overviewHtml = `
     <div class="archive-detail-box">
       <div class="archive-detail-heading">
         <span>📌 キャリア概要＆ハイライト</span>
-        ${item.secondCareer ? `<span style="font-size:11px; font-weight:700; color:#475569; background:#ffffff; border:1px solid #cbd5e1; border-radius:999px; padding:2px 8px;">🎤 引退後: ${escapeEventModalHtml(item.secondCareer)}</span>` : ""}
+        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:5px;">
+          ${item.secondCareer ? `<span style="font-size:11px; font-weight:700; color:#475569; background:#ffffff; border:1px solid #cbd5e1; border-radius:999px; padding:2px 8px;">🎤 引退後: ${escapeEventModalHtml(item.secondCareer)}</span>` : ""}
+          <span class="archive-badge-version${verInfo.isLegacy ? " is-legacy" : ""}" title="${escapeEventModalHtml(verInfo.detailText)}">Ver: ${escapeEventModalHtml(verInfo.detailText)}</span>
+        </div>
       </div>
       <div style="background:#eff6ff; border-left:3.5px solid #2563eb; border-radius:5px; padding:6px 9px; margin-bottom:8px; font-size:12px; font-weight:700; color:#1e3a8a;">
         ✨ ${escapeEventModalHtml(resolved.careerOneLiner)}
@@ -9621,6 +10147,9 @@ function renderArchiveDetailPanelHtml(item, d) {
       g: 0, gs: 0, ab: 0, h: 0, double: 0, triple: 0, hr: 0, rbi: 0, bb: 0, hbp: 0, sf: 0, sb: 0, so: 0, tb: 0,
       w: 0, l: 0, hld: 0, sv: 0, cg: 0, sho: 0, ipOuts: 0, er: 0
     };
+    const sumPosMap = (!d.isPitcher && typeof getBatterPosGamesMap === "function")
+      ? { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 }
+      : null;
     let warSum = 0;
     let hasWarAny = false;
     const fmtMoneySafe = (v) => (typeof formatMoney === "function" ? formatMoney(v) : `${Number(v || 0).toLocaleString()}万`);
@@ -9633,6 +10162,9 @@ function renderArchiveDetailPanelHtml(item, d) {
         Object.keys(sumStats).forEach(k => {
           if (typeof s1[k] === "number") sumStats[k] += s1[k];
         });
+        if (sumPosMap && (s1.g || 0) > 0 && typeof mergeBatterPosGamesMaps === "function") {
+          mergeBatterPosGamesMaps(sumPosMap, getBatterPosGamesMap(s1, "", row.pos || item.posName || ""));
+        }
         if (typeof row.war === "number" && Number.isFinite(row.war)) {
           warSum += row.war;
           hasWarAny = true;
@@ -9743,12 +10275,21 @@ function renderArchiveDetailPanelHtml(item, d) {
       if (!d.isPitcher) {
         const br = hasFirstTeam ? computeArchiveBatterRates(s1) : null;
         const posText = row.pos || item.posName || "-";
+        let archPosSub = "";
+        if (hasFirstTeam && typeof formatBatterPosGamesText === "function" && typeof getBatterPosGamesMap === "function") {
+          const rowPosMap = getBatterPosGamesMap(s1, "", posText);
+          const rowPosCompact = formatBatterPosGamesText(rowPosMap, "", posText, { compact: true });
+          const rowPosFull = formatBatterPosGamesText(rowPosMap, "", posText, { compact: false });
+          if (rowPosCompact) {
+            archPosSub = `<div class="pos-subline" title="ポジション別出場: ${escapeEventModalHtml(rowPosFull)}">${escapeEventModalHtml(rowPosCompact)}</div>`;
+          }
+        }
         return `
           <tr class="${trClasses}">
             <td class="col-sticky archive-col-year" style="--archive-lg-color:${stageMeta.barColor};">${yearHtml}</td>
             <td class="col-sticky col-center">${row.a || "-"}</td>
             <td class="col-sticky col-sticky-last col-left">${teamCellHtml}</td>
-            <td class="col-left">${escapeEventModalHtml(posText)}</td>
+            <td class="col-left">${escapeEventModalHtml(posText)}${archPosSub}</td>
             <td${hiAttr("sal", "archive-sal-cell")}>${escapeEventModalHtml(salText)}</td>
             <td${hiAttr("g")}>${hasFirstTeam ? (s1.g || 0) : "-"}</td>
             <td>${hasFirstTeam ? br.pa : "-"}</td>
@@ -9822,12 +10363,19 @@ function renderArchiveDetailPanelHtml(item, d) {
           <th class="col-left">タイトル・優勝実績</th>
         </tr>
       `;
+      const totPosSubFooter = (sumPosMap && typeof formatBatterPosGamesText === "function")
+        ? (() => {
+            const cTxt = formatBatterPosGamesText(sumPosMap, "", "", { compact: true });
+            const fTxt = formatBatterPosGamesText(sumPosMap, "", "", { compact: false });
+            return cTxt ? `<div class="pos-subline" title="ポジション別出場: ${escapeEventModalHtml(fTxt)}">${escapeEventModalHtml(cTxt)}</div>` : "-";
+          })()
+        : "-";
       tfootHtml = `
         <tr>
           <td class="col-sticky col-left">通算</td>
           <td class="col-sticky col-center">-</td>
           <td class="col-sticky col-sticky-last col-left">${item.proYear || rows.length}年</td>
-          <td class="col-left">-</td>
+          <td class="col-left">${totPosSubFooter}</td>
           <td>${escapeEventModalHtml(footerSalText)}</td>
           <td>${(sumStats.g || item.games || 0).toLocaleString()}</td>
           <td>${totPa}</td>
@@ -9864,12 +10412,15 @@ function renderArchiveDetailPanelHtml(item, d) {
           <th class="col-left">タイトル・優勝実績</th>
         </tr>
       `;
+      const pitRoleSubFooter = (sumStats.g || 0) > 0
+        ? `<div class="pos-subline">先発${sumStats.gs || 0} / 救援${Math.max(0, (sumStats.g || 0) - (sumStats.gs || 0))}</div>`
+        : "-";
       tfootHtml = `
         <tr>
           <td class="col-sticky col-left">通算</td>
           <td class="col-sticky col-center">-</td>
           <td class="col-sticky col-sticky-last col-left">${item.proYear || rows.length}年</td>
-          <td class="col-left">-</td>
+          <td class="col-left">${pitRoleSubFooter}</td>
           <td>${escapeEventModalHtml(footerSalText)}</td>
           <td>${(sumStats.g || item.games || 0).toLocaleString()}</td>
           <td>${(sumStats.w || item.wins || 0).toLocaleString()}</td>
@@ -9954,6 +10505,8 @@ function renderArchiveCardHtml(entry, idx, isDefaultView) {
 
   const yearLabel = item.retiredYear ? `${item.retiredYear}年引退 / ` : "";
   const yearsInfo = `<span style="font-size:11.5px; color:#475569; font-weight:700; font-variant-numeric:tabular-nums;">📅 ${yearLabel}プロ${item.proYear || 0}年（${item.age || "-"}歳）</span>`;
+  const verInfo = getArchiveVersionInfo(item);
+  const verBadge = `<span class="archive-badge-version${verInfo.isLegacy ? " is-legacy" : ""}" title="保存バージョン: ${escapeEventModalHtml(verInfo.detailText)}">${escapeEventModalHtml(verInfo.label)}</span>`;
 
   const teamNames = d.teamNames;
   const teamsCount = item.teamsCount || teamNames.length || 1;
@@ -10077,6 +10630,7 @@ function renderArchiveCardHtml(entry, idx, isDefaultView) {
             <span style="font-size:15.5px; font-weight:800; color:#0f172a;">${escapeEventModalHtml(item.name)}</span>
             ${roleBadge}
             ${yearsInfo}
+            ${verBadge}
             ${teamInfo}
           </div>
           <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-variant-numeric:tabular-nums;">
@@ -10129,6 +10683,7 @@ function renderArchiveSection() {
     headingEl.textContent = `🏛️ 歴代選手アーカイブ（キャリアスコア TOP${maxArchive}）`;
   }
   const filterEl = document.getElementById("archiveFilterSelect");
+  const verEl = document.getElementById("archiveVersionSelect");
   const sortEl = document.getElementById("archiveSortSelect");
   const countEl = document.getElementById("archiveFilterCount");
   const summaryEl = document.getElementById("archiveHighlightSummary");
@@ -10138,6 +10693,37 @@ function renderArchiveSection() {
   currentArchiveFilter = filterKey;
   syncArchiveFilterChips(filterKey);
   const sortKey = sortEl ? sortEl.value : "savedAt";
+
+  const versionSet = new Set();
+  let hasLegacyVersion = false;
+  rawList.forEach(item => {
+    const vInfo = getArchiveVersionInfo(item);
+    if (vInfo.isLegacy) hasLegacyVersion = true;
+    else versionSet.add(vInfo.key);
+  });
+  const sortedVersions = Array.from(versionSet).sort((a, b) => {
+    const parseVerParts = (s) => String(s).replace(/^(?:ver\.?\s*|v)/i, "").split(".").map(n => parseInt(n, 10) || 0);
+    const pa = parseVerParts(a);
+    const pb = parseVerParts(b);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const diff = (pb[i] || 0) - (pa[i] || 0);
+      if (diff !== 0) return diff;
+    }
+    return String(b).localeCompare(String(a));
+  });
+  const validVersionKeys = new Set(["all", ...sortedVersions, ...(hasLegacyVersion ? ["__legacy__"] : [])]);
+  const requestedVer = (verEl && verEl.value) ? verEl.value : currentArchiveVersionFilter;
+  const versionFilter = validVersionKeys.has(requestedVer) ? requestedVer : "all";
+  currentArchiveVersionFilter = versionFilter;
+  if (verEl) {
+    const optHtml = [
+      `<option value="all">全バージョン</option>`,
+      ...sortedVersions.map(v => `<option value="${escapeEventModalHtml(v)}">${escapeEventModalHtml(v)}</option>`),
+      ...(hasLegacyVersion ? [`<option value="__legacy__">旧Ver</option>`] : [])
+    ].join("");
+    verEl.innerHTML = optHtml;
+    verEl.value = versionFilter;
+  }
 
   const indexed = rawList.map((item, idx) => ({
     item,
@@ -10150,12 +10736,20 @@ function renderArchiveSection() {
   });
 
   const filtered = indexed.filter(({ item, d }) => {
-    if (filterKey === "rare") return d.rareCount > 0;
-    if (filterKey === "champ_title") return d.hasTitleOrChamp;
-    if (filterKey === "challenge") return d.hasChallenge;
-    if (filterKey === "mlb") return Boolean(item.hasPlayedMLB);
-    if (filterKey === "batter") return !d.isPitcher;
-    if (filterKey === "pitcher") return d.isPitcher;
+    if (filterKey === "rare" && !(d.rareCount > 0)) return false;
+    if (filterKey === "champ_title" && !d.hasTitleOrChamp) return false;
+    if (filterKey === "challenge" && !d.hasChallenge) return false;
+    if (filterKey === "mlb" && !item.hasPlayedMLB) return false;
+    if (filterKey === "batter" && d.isPitcher) return false;
+    if (filterKey === "pitcher" && !d.isPitcher) return false;
+    if (versionFilter !== "all") {
+      const vInfo = getArchiveVersionInfo(item);
+      if (versionFilter === "__legacy__") {
+        if (!vInfo.isLegacy) return false;
+      } else if (vInfo.key !== versionFilter) {
+        return false;
+      }
+    }
     return true;
   });
 
@@ -10230,7 +10824,7 @@ function renderArchiveSection() {
     }
   }
   if (resetBtn) {
-    const needsReset = filterKey !== "all" || sortKey !== "savedAt" || filtered.length === 0;
+    const needsReset = filterKey !== "all" || versionFilter !== "all" || sortKey !== "savedAt" || filtered.length === 0;
     resetBtn.style.display = needsReset ? "inline-flex" : "none";
   }
 
@@ -10263,7 +10857,7 @@ function renderArchiveSection() {
     return;
   }
 
-  const isDefaultView = filterKey === "all" && sortKey === "savedAt";
+  const isDefaultView = filterKey === "all" && versionFilter === "all" && sortKey === "savedAt";
   const cardsHtml = visibleEntries.map((entry, idx) => renderArchiveCardHtml(entry, idx, isDefaultView)).join("");
   const pagingFooterHtml = remainingCount > 0
     ? `
@@ -11752,18 +12346,83 @@ window.addEventListener("resize", () => {
   }
 });
 
+function syncAppVersionBadges() {
+  try {
+    const ver = (typeof APP_VERSION === "string" && APP_VERSION.trim()) ? APP_VERSION.trim() : "Ver 3.00";
+    document.querySelectorAll(".js-app-version-badge").forEach(el => {
+      el.textContent = ver;
+    });
+  } catch (err) {
+    console.warn("バージョン表示の更新に失敗しました:", err);
+  }
+}
+
+function openChangelogModal() {
+  try {
+    const modal = document.getElementById("changelogModal");
+    const listEl = document.getElementById("changelogList");
+    if (!modal || !listEl) return;
+    const entries = (typeof APP_CHANGELOG !== "undefined" && Array.isArray(APP_CHANGELOG)) ? APP_CHANGELOG : [];
+    if (entries.length === 0) {
+      listEl.innerHTML = `<div style="font-size:12.5px; color:#64748b; padding:10px 4px;">更新履歴はまだ登録されていません。</div>`;
+    } else {
+      listEl.innerHTML = entries.map((entry, idx) => {
+        const safeVer = escapeEventModalHtml((entry && entry.version) ? String(entry.version) : "Ver不明");
+        const safeDate = (entry && entry.date) ? escapeEventModalHtml(String(entry.date)) : "";
+        const safeTitle = (entry && entry.title) ? escapeEventModalHtml(String(entry.title)) : "";
+        const items = (entry && Array.isArray(entry.items)) ? entry.items : [];
+        const itemsHtml = items.length > 0
+          ? items.map(it => `<li>${escapeEventModalHtml(String(it || ""))}</li>`).join("")
+          : `<li>更新内容の記載なし</li>`;
+        const latestBadge = idx === 0 ? `<span class="changelog-latest-tag">最新</span>` : "";
+        const titleHtml = safeTitle ? `<div class="changelog-entry-title">${safeTitle}</div>` : "";
+        return `
+          <div class="changelog-entry${idx === 0 ? " is-latest" : ""}">
+            <div class="changelog-entry-head">
+              <span class="changelog-ver-pill">${safeVer}${latestBadge}</span>
+              ${safeDate ? `<span class="changelog-date">${safeDate}</span>` : ""}
+            </div>
+            ${titleHtml}
+            <ul class="changelog-items">${itemsHtml}</ul>
+          </div>
+        `;
+      }).join("");
+    }
+    listEl.scrollTop = 0;
+    modal.style.display = "flex";
+  } catch (err) {
+    console.warn("更新履歴モーダルの表示に失敗しました:", err);
+  }
+}
+
+function closeChangelogModal() {
+  try {
+    const modal = document.getElementById("changelogModal");
+    if (modal) modal.style.display = "none";
+  } catch (_) {}
+}
+
 window.addEventListener("DOMContentLoaded", () => {
+  syncAppVersionBadges();
   applyMobileUiMode();
   syncFastForwardButtons();
   syncProHeaderDetailsState();
   syncMilestoneBarToggleState();
   initCreateScreenCards();
+  restoreLastStartSettingsToUI();
   renderResumeBanner();
   renderArchiveSection();
   initGameLogObserver();
 });
 
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    const clModal = document.getElementById("changelogModal");
+    if (clModal && clModal.style.display === "flex") {
+      closeChangelogModal();
+      return;
+    }
+  }
   if (e.code !== "Space" && e.key !== " ") return;
   if (e.repeat) return;
   const ae = document.activeElement;

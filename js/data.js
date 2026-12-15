@@ -1,3 +1,261 @@
+const APP_VERSION = "Ver 3.00";
+
+// 新しい順（配列先頭）に追加してください
+const APP_CHANGELOG = [
+  {
+    version: "Ver 3.00",
+    date: "2026-12-15",
+    title: "TTO打撃モデル刷新・新WAR校正・スタート画面＆Ver管理強化",
+    items: [
+      "打席計算をTTO分離（四死球・三振・本塁打・非HR安打）へ刷新し、低打率の大砲（選球眼型・フリースインガー型）の再現と1軍起用・降格のOPS連動を実装",
+      "新WARの算出基準を現代NPB（投高打低）・MLBの現実水準に合わせて再校正し、数値インフレを是正",
+      "スタート画面にランダム対象（固定／ランダム）の選択機能と、タイトル復帰時の前回設定自動復元を追加",
+      "スタート画面・プレイ画面へのバージョン表示、過去全履歴を確認できる更新履歴モーダルを追加",
+      "歴代選手アーカイブにプレイ時のバージョン記録・バッジ表示・バージョン別絞り込み機能を追加"
+    ]
+  },
+  {
+    version: "Ver 2.92",
+    date: "2026-12-15",
+    title: "バージョン表示・更新履歴・アーカイブVer管理",
+    items: [
+      "スタート画面・プレイ画面にバージョン表示と更新履歴モーダルを追加",
+      "歴代選手アーカイブにプレイ時のバージョン記録・絞り込み機能を追加"
+    ]
+  },
+  {
+    version: "Ver 2.91",
+    date: "2026-12-11",
+    title: "守備型バランス調整",
+    items: [
+      "守備型選手の起用・評価バランスを調整"
+    ]
+  },
+  {
+    version: "Ver 2.90",
+    date: "2026-12-10",
+    title: "FA・契約査定・先発登板連動 ＆ ファーム専属球団",
+    items: [
+      "FA・契約査定、先発投手の登板数・イニング連動、好成績時の登板機会を調整",
+      "36歳以降の衰えカーブおよび26〜29歳の見切り・延命抑制バランスを調整",
+      "ファーム専属球団・下位指名ブレイク要素・リスタートボタンを追加",
+      "GBCタイトル表記およびKBO/CPBL関連の不具合を修正"
+    ]
+  },
+  {
+    version: "Ver 2.81",
+    date: "2026-12-09",
+    title: "ファーム強化・アピールポイント更新・海外リーグ修正",
+    items: [
+      "ファームシステム強化、復帰評価およびアピールポイントを更新",
+      "トライアウト前オファーやKBOのFA前上限・FA再取得まわりを改善",
+      "重複オファーやリーグ間での球団名衝突などの不具合を修正"
+    ]
+  },
+  {
+    version: "Ver 2.80",
+    date: "2026-12-08",
+    title: "複数オファー比較UI改善 ＆ 全体バランス調整",
+    items: [
+      "複数オファー比較画面（年俸・年数・総額・役割・条件）を狭い画面向けに改善",
+      "外国人ベテランの年俸査定と海外オファー基準を調整",
+      "UI表示およびシミュレーション全体のバランスを調整"
+    ]
+  },
+  {
+    version: "Ver 2.71",
+    date: "2026-12-03",
+    title: "Web版公開",
+    items: [
+      "ブラウザ公開版を初回アップロード"
+    ]
+  },
+  {
+    version: "Ver 2.70",
+    date: "2026-11-25",
+    title: "スマホ専用アプリ風UI ＆ 簡易成績表示",
+    items: [
+      "スマホUI（自動 / ON / OFF）切替機能と下部固定ドック（進行ボタン＋4タブ切替）を実装",
+      "ホーム画面にリアルタイムの今季簡易成績バーを追加、シーズン成績レポートへケガ・離脱欄＆MLB/マイナー表記を追加",
+      "スマホテーブルの固定列・折り返し等のレイアウトを改善"
+    ]
+  },
+  {
+    version: "Ver 2.60",
+    date: "2026-11-25",
+    title: "MLBマイナー昇降格拡充 ＆ NPB 1軍登録サイクル導入",
+    items: [
+      "1Aのルール5対象外化、昇格条件への好成績＋守備追加、3A→2A・2A→1A降格、怪我IL扱い、大型保証契約の序盤DFA免除を実装",
+      "Ver 2.61：NPBに1軍登録ロック＆抹消後7試合再登録不可（10日間ルール相当）と段階的昇降格評価を導入",
+      "Ver 2.62：1軍未出場時のPS出場防止、月間ログへの2軍全項目出力、QO拒否後ルート、年俸見込みと育成降格リスク連動、プレミア12進行停止修正"
+    ]
+  },
+  {
+    version: "Ver 2.50",
+    date: "2026-11-25",
+    title: "NPB実例準拠の年俸査定刷新 ＆ 戦力外・精密検査の拡張",
+    items: [
+      "若手ブレイク（1,600万円以下特例・育成からの大幅昇給）や3〜5年目1億円突破を再現する年俸ロジックに刷新、MVP・複数冠時の減額防止を追加",
+      "Ver 2.51：大社下位2年目戦力外緩和、高卒下位見切り強化、育成上限短縮、2軍の帝王見切り、32歳以上世代交代、チーム順位連動を追加",
+      "Ver 2.52：戦力外直後の他球団オファー＆他球団育成移籍を追加、他球団獲得合算上限30%・海外活躍時NPB復帰上限40%へ調整",
+      "Ver 2.53：オフ精密検査・手術を契約更改前後へ拡張し、契約更改前手術時のリハビリ育成契約打診を追加",
+      "Ver 2.54：カムバック賞基準厳格化、代表常連評価の複数回活躍条件化、メジャー帰りNPBオファー数を成績・能力連動（0〜6球団）に刷新"
+    ]
+  },
+  {
+    version: "Ver 2.40",
+    date: "2026-11-24",
+    title: "選手作成「弱点・クセ」システムの実装",
+    items: [
+      "アピールポイントと組み合わせられるトレードオフ型の「弱点・クセ」機能を追加（投手・野手各6種）",
+      "Ver 2.41：選手作成UIを横並び2列レイアウト化し、キャッチフレーズ表記を統一",
+      "Ver 2.42：「身体能力特化」へ入替、弱点項目の成長上限低下、コントロール・選球眼と四球率（BB%）を調整"
+    ]
+  },
+  {
+    version: "Ver 2.30",
+    date: "2026-11-24",
+    title: "MLBマイナー1A・2A導入 ＆ 低評価時の海外留学ルート",
+    items: [
+      "マイナー1A・2A・3Aの3階級、段階昇格（2A→メジャー飛び級含む）、1A/2A保護、低評価時の海外留学（1Aスタート）を追加",
+      "Ver 2.31：社会人のMLBスタートを2Aに変更、マイナー成績タブに階級別切替表示を追加",
+      "Ver 2.32：初期能力OVRの正規化、成長速度ランダム化・成長幅調整、PSステージ表記改善、先発援護率調整"
+    ]
+  },
+  {
+    version: "Ver 2.20",
+    date: "2026-11-24",
+    title: "MLBドラフト刷新 ＆ NPBドラフト8位制細分化",
+    items: [
+      "高評価時の即メジャー挑戦を「海外留学・MLBドラフト（巡目・全体順位・スロット契約金・サイン拒否）」へ刷新",
+      "NPBドラフトの支配下順位を1位〜8位に細分化"
+    ]
+  },
+  {
+    version: "Ver 2.10",
+    date: "2026-11-23",
+    title: "終盤戦起用変動 ＆ MLB制度の深掘り",
+    items: [
+      "9月以降のチーム状況（優勝争い／混戦／Bクラス消化試合の若手テスト起用）を導入",
+      "MLBにマイナーオプション（3回）・DFA/アウトライト拡張・ルール5ドラフト・ノンテンダーFAを実装",
+      "Ver 2.11：年俸2億円以下抑制、20代1軍経験者戦力外強化、ルール5年齢制限、MLB FA日米オファーなし時独立ルート、ポスティング×国内FA競合解消",
+      "Ver 2.12：海外リーグNPB復帰率＆米独立3Aオファー率を調整",
+      "Ver 2.13：通算育成年数制限、育成3年目以降の2軍成績更新化、専念ルート31歳以降衰退強化、高卒1年目＝2027年基準へ統一"
+    ]
+  },
+  {
+    version: "Ver 2.00",
+    date: "2026-11-22",
+    title: "ウインターリーグ ＆ 戦力外後の海外・社会人復帰ルート",
+    items: [
+      "若手ウインターリーグ派遣（プエルトリコ中堅向け含む）を実装",
+      "戦力外後の新ルートとしてKBO・CPBL・米独立・メキシコLおよび社会人野球復帰ルートを追加",
+      "Ver 2.01：1軍ベンチ連続年数による戦力外判定、低能力帯の1軍出場率調整、リリーフ戦力外率微増"
+    ]
+  },
+  {
+    version: "Ver 1.90",
+    date: "2026-11-21",
+    title: "監督カラー・アマ専念ルート・トミー・ジョン手術",
+    items: [
+      "監督交代とチームカラー（攻撃/守備/バランス）による起用方針システムを導入",
+      "指名漏れ後の「社会人専念（ミスター社会人）」「独立リーグ専念」ルートを追加",
+      "怪我発生率調整、オフ手術・トミー・ジョン手術（長期離脱）、2軍リハビリ試合を実装"
+    ]
+  },
+  {
+    version: "Ver 1.80",
+    date: "2026-11-21",
+    title: "ポストシーズン ＆ 国際大会（WBC・プレミア12）",
+    items: [
+      "CS・日本シリーズ／MLBプレーオフの一括進行と、通算テーブルのチーム順位表示を実装",
+      "WBC・プレミア12・侍ジャパン強化試合の招集基準と専用成績タブを追加",
+      "Ver 1.81：無名/中堅高校のメリット調整、控え・準レギュラー時の指名順位上限を設定"
+    ]
+  },
+  {
+    version: "Ver 1.70",
+    date: "2026-11-20",
+    title: "アマチュア編刷新（大学・社会人・独立リーグ）",
+    items: [
+      "「アマ・独立L成績」タブを新設し、大学・社会人の所属ランクと毎年成績シミュレーションを実装",
+      "独立リーグ（開始時選択・指名漏れ駆け込み寺）と独立からの育成スピード昇格を追加",
+      "Ver 1.71：FA取得日数の役割別調整、FA宣言前オファー数予測、ポジション別戦力外耐性、選手情報パネルUI改善",
+      "Ver 1.72：独立リーグ復帰年齢・指名順位バランス調整、投手2軍年度別テーブルの表示修正"
+    ]
+  },
+  {
+    version: "Ver 1.60",
+    date: "2026-11-19",
+    title: "育成落ち・裏ランク（球界格）・スピードスター",
+    items: [
+      "支配下→育成落ち＆再昇格・戦力外判定、通算実績に基づく裏ランク（球界格）を導入",
+      "野手アピールポイント「スピードスター」＆代走・守備固め出場ロジックを追加",
+      "Ver 1.61：ドラフト順位による早期戦力外差異、連続トレード・現ドラ抑制、守備巧者の一塁コンバート抑止",
+      "Ver 1.62：投手防御率バランス再調整、育成落ち時の他球団移籍選択を追加"
+    ]
+  },
+  {
+    version: "Ver 1.50",
+    date: "2026-11-19",
+    title: "フォーム変更・序列バッジ・キャリア総括UI",
+    items: [
+      "伸び悩み時のフォーム変更／投手役割転向イベント、MLB 3A長期滞在時のDFAリスクを追加",
+      "ヘッダーの序列・ライバル数値バッジ常時表示と引退画面の「キャリア総括レポート」を実装",
+      "Ver 1.51：フォーム変更失敗時の能力反映不具合修正、トライアウト一律年俸の廃止"
+    ]
+  },
+  {
+    version: "Ver 1.40",
+    date: "2026-11-18",
+    title: "MLB適応カーブ・球場特性・守備負担とコンバート",
+    items: [
+      "NPB→MLB移籍1年目の適応ペナルティ＆2〜3年目回復カーブ、MLB→NPB復帰時のリバウンド＆ブランク補正を実装",
+      "本拠地球場のパークファクター、守備負担と加齢によるコンバート・DH転向を追加",
+      "Ver 1.41：オフ時の球団への「直訴（コンバート・ポスティング要望）」機能を追加",
+      "Ver 1.42：減額制限超え自由契約選択、国内FAオファー0〜5球団変動、FA取得日数の出身別適正化、DH守備得点修正"
+    ]
+  },
+  {
+    version: "Ver 1.30",
+    date: "2026-11-17",
+    title: "年俸相場刷新・即メジャー・現役ドラフト",
+    items: [
+      "現実相場に合わせた年俸システム調整、高評価時の即メジャー挑戦ルートを追加",
+      "トレード・トライアウトのポップアップ化、現役ドラフトを実装",
+      "Ver 1.31：称号の大幅追加（2000/3000安打、400/500本塁打など）"
+    ]
+  },
+  {
+    version: "Ver 1.20",
+    date: "2026-11-17",
+    title: "投手キャリア実装",
+    items: [
+      "投手パラメータ6項目・先発/中継ぎ/抑えの成績ロジック・投手イベントを追加",
+      "Ver 1.21：先発の負け数・防御率バランス調整、MLB帰国時の年俸NaN不具合を修正"
+    ]
+  },
+  {
+    version: "Ver 1.10",
+    date: "2026-11-17",
+    title: "基本システム拡張（称号・FA選択・資金分離）",
+    items: [
+      "称号システム、FA移籍球団選択、所持金と生涯獲得年俸の分離を実装",
+      "Ver 1.11：高校スカウト評価の初期値ランダム化、監督・ファン評価の活用幅を拡大",
+      "Ver 1.12：2軍成績に基づく1軍昇格判定と2軍出場調整、高卒・大卒の1軍起用補正",
+      "Ver 1.13：イベントログ・成績表レイアウト整理"
+    ]
+  },
+  {
+    version: "Ver 1.00",
+    date: "2026-11-17",
+    title: "初期ベース版",
+    items: [
+      "高校時代〜NPBプロ143試合〜引退までの基本シミュレーション基盤（野手）を実装"
+    ]
+  }
+];
+
 const NPB_PARKS_DYNAMIC = {
   JINGU:     { name: "明治神宮野球場", roof: "OUTDOOR",     hr: 1.38, xbh: 1.05, single: 1.03, windProfile: "NORMAL" },
   YOKOHAMA:  { name: "横浜スタジアム", roof: "OUTDOOR",     hr: 1.28, xbh: 1.02, single: 1.02, windProfile: "SEASIDE" },
@@ -4375,7 +4633,7 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     const isChamp = Boolean(h.isChamp || h.isJapanChamp || h.isWsChamp || h.wonChampionship);
     const wVal = typeof h.war === "number"
       ? h.war
-      : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, Boolean(p?.isPitcher)) : null);
+      : (typeof calculateHistoryRecordWAR === "function" ? (calculateHistoryRecordWAR(h, p)?.war ?? null) : null);
     pushBucket(yr, lg, s, h.titles, wVal, isChamp, true);
   });
 
@@ -4390,8 +4648,8 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     if (!isDuplicateSnap && leagues.includes(liveLg)) {
       chronologicalProLeagues.push(liveLg);
       const isSnapCompleted = Boolean(liveS._isSeasonSnapshot);
-      const liveWar = typeof getSeasonTotalWAR === "function"
-        ? getSeasonTotalWAR(liveS, Boolean(p?.isPitcher), liveLg)
+      const liveWar = typeof calculateHistoryRecordWAR === "function"
+        ? (calculateHistoryRecordWAR({ leagueMode: liveLg, posName: p?.posName, posKey: p?.posKey, teamKey: p?.teamKey, stats1: liveS }, p)?.war ?? null)
         : null;
       pushBucket(liveYear, liveLg, liveS, seasonTitles, liveWar, false, isSnapCompleted);
     }
@@ -4412,7 +4670,7 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
 
     const war = b.hasWar
       ? b.warSum
-      : (typeof getSeasonTotalWAR === "function" ? getSeasonTotalWAR(s, Boolean(p?.isPitcher), b.leagueMode) : 0);
+      : (typeof calculateHistoryRecordWAR === "function" ? (calculateHistoryRecordWAR({ leagueMode: b.leagueMode, posName: p?.posName, posKey: p?.posKey, teamKey: p?.teamKey, stats1: s }, p)?.war ?? 0) : 0);
     const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
     const avg = (s.ab || 0) > 0 ? (s.h || 0) / s.ab : 0;
     const obp = pa > 0 ? ((s.h || 0) + (s.bb || 0) + (s.hbp || 0)) / pa : 0;
@@ -4665,10 +4923,10 @@ function buildRareMilestoneEvalContext(p, seasonStats = null, seasonTitles = [])
   const calcEntryWar = (e) => {
     if (typeof e.war === "number") return e.war;
     if (e.rawHistory && typeof calculateHistoryRecordWAR === "function") {
-      return calculateHistoryRecordWAR(e.rawHistory, Boolean(p?.isPitcher));
+      return calculateHistoryRecordWAR(e.rawHistory, p)?.war ?? 0;
     }
-    if (typeof getSeasonTotalWAR === "function" && e.stats) {
-      return getSeasonTotalWAR(e.stats, Boolean(p?.isPitcher), e.leagueMode);
+    if (typeof calculateHistoryRecordWAR === "function" && e.stats) {
+      return calculateHistoryRecordWAR({ leagueMode: e.leagueMode || "NPB", posName: p?.posName, posKey: p?.posKey, teamKey: p?.teamKey, stats1: e.stats }, p)?.war ?? 0;
     }
     return 0;
   };

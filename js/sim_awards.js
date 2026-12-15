@@ -670,7 +670,9 @@ function simulateOneTournamentGame(targetStats, options = {}) {
       if (app === "START_DH") {
         targetStats.dhG = (targetStats.dhG || 0) + 1;
       } else {
-        simulateDefense(1.0, targetStats);
+        const defPosPs = typeof pickBatterDefensePosForGame === "function" ? pickBatterDefensePosForGame(player, "START") : player.posKey;
+        if (typeof recordBatterPosGame === "function") recordBatterPosGame(targetStats, defPosPs);
+        if (defPosPs !== "DH") simulateDefense(1.0, targetStats, defPosPs);
       }
     } else if (app === "PINCH_RUN") {
       played = true;
@@ -685,16 +687,34 @@ function simulateOneTournamentGame(targetStats, options = {}) {
         else targetStats.batterCs = (targetStats.batterCs || 0) + 1;
       }
       if (Math.random() < 0.25) processAtBat(targetStats, false);
-      if (player.posKey !== "DH" && Math.random() < 0.55) simulateDefense(0.25, targetStats);
+      if (player.posKey !== "DH" && Math.random() < 0.55) {
+        const defPosPrPs = typeof pickBatterDefensePosForGame === "function" ? pickBatterDefensePosForGame(player, "PINCH_RUN") : player.posKey;
+        if (typeof recordBatterPosGame === "function") recordBatterPosGame(targetStats, defPosPrPs);
+        simulateDefense(0.25, targetStats, defPosPrPs);
+      } else if (typeof recordBatterPosGame === "function") {
+        recordBatterPosGame(targetStats, "PH");
+      }
     } else if (app === "SUB") {
       played = true;
       targetStats.g++;
       if (options.isInternational && specRole === "DEFENSE") {
         if (Math.random() < 0.55) processAtBat(targetStats, false);
-        if (player.posKey !== "DH") simulateDefense(0.35, targetStats);
+        if (player.posKey !== "DH") {
+          const defPosSubPs = typeof pickBatterDefensePosForGame === "function" ? pickBatterDefensePosForGame(player, "DEFENSE_SUB") : player.posKey;
+          if (typeof recordBatterPosGame === "function") recordBatterPosGame(targetStats, defPosSubPs);
+          simulateDefense(0.35, targetStats, defPosSubPs);
+        } else if (typeof recordBatterPosGame === "function") {
+          recordBatterPosGame(targetStats, "PH");
+        }
       } else {
         processAtBat(targetStats, false);
-        if (player.posKey !== "DH" && Math.random() < 0.50) simulateDefense(0.3, targetStats);
+        if (player.posKey !== "DH" && Math.random() < 0.50) {
+          const defPosPhPs = typeof pickBatterDefensePosForGame === "function" ? pickBatterDefensePosForGame(player, "SUB") : player.posKey;
+          if (typeof recordBatterPosGame === "function") recordBatterPosGame(targetStats, defPosPhPs);
+          simulateDefense(0.3, targetStats, defPosPhPs);
+        } else if (typeof recordBatterPosGame === "function") {
+          recordBatterPosGame(targetStats, "PH");
+        }
       }
     }
 

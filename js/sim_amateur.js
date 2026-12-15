@@ -13,6 +13,10 @@ async function startHighSchool() {
       if (!ok) return;
     }
 
+    if (typeof saveCurrentStartSettings === "function") {
+      saveCurrentStartSettings();
+    }
+
     const rawNat = document.getElementById("inputNationality")?.value || "JPN";
     const allowLatamStart = typeof isLatamCareerRoutesEnabled === "function" && isLatamCareerRoutesEnabled();
     const allowedNats = allowLatamStart
@@ -175,7 +179,8 @@ async function startHighSchool() {
       hiddenPotential: "NONE",
       stealReason: "",
       _underdogAwakeningDone: false,
-      _hiddenPotentialRevealed: false
+      _hiddenPotentialRevealed: false,
+      createdVersion: typeof APP_VERSION !== "undefined" ? APP_VERSION : null
     };
     if (isPitcher) player.signaturePitch = getSignaturePitch(player);
     if (!player.declineProfile && typeof generateDeclineProfile === "function") {
@@ -2020,6 +2025,9 @@ async function chooseCareer(choice) {
         hsFallbackChoices.push({ label: "🏙️ 台湾社会人（城市隊・公営名門）へ進む", value: "tw_corp" });
       }
       if (snub.snubbed) {
+        if ((curHsCountry === "JP" || player.studyAbroadLocalLeague === "NPB") && typeof playNpbDraftSnubBroadcast === "function") {
+          await playNpbDraftSnubBroadcast({ stageLabel: "高卒", scoutPt: snub.pt });
+        }
         const nextChoice = await triggerEvent({
           title: snub.pt >= 50 ? "😱 ドラフト会議・まさかの指名漏れ" : "🚨 プロ志望届・指名漏れ",
           text: `${buildDraftSnubMessage(snub, "高卒")}次の進路を選択してください。`,
@@ -2106,6 +2114,9 @@ async function chooseCareer(choice) {
       };
       const snubTwHs = getDraftSnubInfo(amateur.scoutPoint, "高卒", null, isTwCpblChoice ? { ignoreDraftQuestionnaires: true } : null);
       if (snubTwHs.snubbed) {
+        if (!isTwCpblChoice && typeof playNpbDraftSnubBroadcast === "function") {
+          await playNpbDraftSnubBroadcast({ stageLabel: "高卒（台湾留学→NPB）", scoutPt: snubTwHs.pt });
+        }
         const nextTwChoice = await triggerEvent({
           title: snubTwHs.pt >= 50 ? "😱 ドラフト会議・まさかの指名漏れ" : "🚨 プロ志望届・指名漏れ",
           text: `${buildDraftSnubMessage(snubTwHs, "高卒")}次の進路を選択してください。`,
@@ -2180,6 +2191,9 @@ async function chooseCareer(choice) {
       const snub = getDraftSnubInfo(amateur.scoutPoint, "大卒", null, choice === 'pro_college_cpbl_study' ? { ignoreDraftQuestionnaires: true } : null);
 
       if (snub.snubbed) {
+        if (curColCountry !== "KR" && !(curColCountry === "TW" && choice !== "pro_college_npb_study") && typeof playNpbDraftSnubBroadcast === "function") {
+          await playNpbDraftSnubBroadcast({ stageLabel: "大卒", scoutPt: snub.pt });
+        }
         if (promisedCorpTier) {
           const promisedLabel = promisedCorpTier === "MEIMON" ? "超名門社会人" : "中堅社会人";
           await showAlertModal(
@@ -3312,6 +3326,8 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
       if (typeof renderAmateurUI === "function" && (!corpDraftRes || !corpDraftRes.drafted)) {
         renderAmateurUI();
       }
+    } else if ((!isTwCorp || isJpPreNagata) && typeof playNpbDraftSnubBroadcast === "function") {
+      await playNpbDraftSnubBroadcast({ stageLabel: "社会人", scoutPt: corpSnub.pt });
     }
 
     if (curAge < 27) {
@@ -3957,11 +3973,14 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
       }
 
       const asianIndieDecline = [];
-      if (!isKrIndie && Math.random() < 0.08) {
-        asianIndieDecline.push({ label: "🇰🇷 【海外オファー】指名を辞退してKBO（韓国プロ野球）へ挑戦する！", value: "kbo" });
-      }
-      if (Math.random() < 0.14) {
-        asianIndieDecline.push({ label: "🇹🇼 【海外オファー】指名を辞退してCPBL（台湾プロ野球）へ挑戦する！", value: "cpbl" });
+      const canOfferIndieOverseasDecline = !isLowIndieLg && (seasonRes.titles.length > 0 || perfRoll >= 0.78);
+      if (canOfferIndieOverseasDecline) {
+        if (!isKrIndie && Math.random() < 0.08) {
+          asianIndieDecline.push({ label: "🇰🇷 【海外オファー】指名を辞退してKBO（韓国プロ野球）へ挑戦する！", value: "kbo" });
+        }
+        if (Math.random() < 0.12) {
+          asianIndieDecline.push({ label: "🇹🇼 【海外オファー】指名を辞退してCPBL（台湾プロ野球）へ挑戦する！", value: "cpbl" });
+        }
       }
       const indDraftOpts = {
         ikuseiDeclineChoices: (willBeIkusei && proEntryAge < 27)
@@ -3987,6 +4006,12 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
         }
       }
       return;
+    } else if (!isKrIndie && typeof playNpbDraftSnubBroadcast === "function") {
+      await playNpbDraftSnubBroadcast({
+        stageLabel: indieLeagueLabel || "独立リーグ",
+        scoutPt: effIndieScoutPt,
+        isLowIndie: isLowIndieLg
+      });
     }
 
     const indTargetDraftName = isKrIndie ? "KBOドラフト" : "NPBドラフト";
@@ -4411,7 +4436,7 @@ async function enterUsMlbDraftOrPath(bgLabel, effAge, opts = {}) {
     const seniorMult = opts.isSenior ? (0.40 + Math.random() * 0.25) : (0.92 + Math.random() * 0.22);
     const signBonus = Math.max(800, Math.round((slotBase * seniorMult) / 100) * 100);
     const startMinorLevel = (round === 1 && avgStat >= 64) ? "2A" : ((round >= 5 && avgStat < 55) ? "R" : "1A");
-    const minorSal = startMinorLevel === "R" ? 300 : (startMinorLevel === "1A" ? 420 : 500);
+    const minorSal = startMinorLevel === "R" ? 300 : (startMinorLevel === "1A" ? 400 : 480);
 
     const choices = [
       { label: `✍️ 契約金 ${formatMoney(signBonus)}円でサインし、${t.name}傘下（${startMinorLevel}）へ夏合流する`, value: "sign" }
@@ -4680,6 +4705,7 @@ async function enterUsUdfa(bgLabel, startAge) {
 
 async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", startYear = 1) {
   const resolvedStartYear = Math.max(1, Number(startYear) || 1);
+  if (resolvedStartYear === 1 && player) player.usIndieMaxYears3 = false;
   let age = startAge + (resolvedStartYear - 1);
   const s = player.stats;
   const keys = getStatKeys(player.isPitcher);
@@ -4735,7 +4761,8 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
       : { name: "エンパイアリーグ / USPBL", tier: "下位・パートナーL登竜門", minMonthlyUsd: 350, maxMonthlyUsd: 700, months: 3.0, buyoutBonus: -0.03, targetLvl: "1A", npbChance: false, livingNote: "トライアウト組の登竜門・ホストファミリー生活" };
   };
 
-  for (let yr = resolvedStartYear; yr <= 4; yr++) {
+  let maxUsIndieYears = (resolvedStartYear >= 3 || player.usIndieMaxYears3) ? 3 : 2;
+  for (let yr = resolvedStartYear; yr <= 3; yr++) {
     if (isFromPro) {
       player.calendarYear = (player.calendarYear || 2027) + 1;
     }
@@ -4775,6 +4802,13 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
     });
     const indEraNum = player.isPitcher ? parseFloat(usIndRec.record.era) : null;
     const indOpsNum = !player.isPitcher ? parseFloat(usIndRec.record.ops) : null;
+    const isGoodUsIndieThisYr = player.isPitcher
+      ? (indEraNum !== null && !isNaN(indEraNum) && indEraNum <= 3.30)
+      : (indOpsNum !== null && !isNaN(indOpsNum) && indOpsNum >= 0.810);
+    if (isGoodUsIndieThisYr) {
+      maxUsIndieYears = 3;
+      player.usIndieMaxYears3 = true;
+    }
     const perfTxt = player.isPitcher
       ? `防御率 ${usIndRec.record.era}`
       : `OPS ${usIndRec.record.ops}`;
@@ -4789,44 +4823,31 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
       if (typeof saveGameState === "function") saveGameState("amateur");
     }
 
-    const meetsBuyoutAge = age <= 31;
-    const meetsBuyoutBat = !player.isPitcher && ((indOpsNum !== null && !isNaN(indOpsNum) && indOpsNum >= 0.920) || (avgStat >= 62 && indOpsNum !== null && !isNaN(indOpsNum) && indOpsNum >= 0.840));
-    const meetsBuyoutPit = Boolean(player.isPitcher) && ((indEraNum !== null && !isNaN(indEraNum) && indEraNum <= 2.40) || (avgStat >= 62 && indEraNum !== null && !isNaN(indEraNum) && indEraNum <= 3.00));
-    const meetsMlbBuyoutGate = meetsBuyoutAge && (meetsBuyoutBat || meetsBuyoutPit);
-    let buyoutProb = 0;
-    if (meetsMlbBuyoutGate) {
-      const lgBuyBase = lgInfo.targetLvl === "3A" ? 0.14 : (lgInfo.targetLvl === "2A" ? 0.10 : 0.05);
-      const perfBuyBonus = player.isPitcher
-        ? (indEraNum !== null && !isNaN(indEraNum) && indEraNum <= 2.00 ? 0.08 : 0.04)
-        : (indOpsNum !== null && !isNaN(indOpsNum) && indOpsNum >= 0.980 ? 0.08 : 0.04);
-      const ovrBuyBonus = avgStat >= 62 ? 0.05 : 0;
-      buyoutProb = Math.max(0.04, Math.min(0.26, lgBuyBase + perfBuyBonus + ovrBuyBonus + (hasUpperExp ? 0.03 : 0)));
-    }
-    const usIndMidProb = meetsMlbBuyoutGate
-      ? calculateCrossLeagueOfferChance(player, "MLB", {
-          eventType: "INDIE_MIDSEASON_BUYOUT",
-          fromLeague: "US_INDIE",
-          month: 7,
-          indieOps: indOpsNum,
-          indieEra: indEraNum,
-          indieLeagueTier: lgInfo.targetLvl
-        })
+    const usIndMlbProb = (age <= 36)
+      ? (typeof calculateCrossLeagueOfferChance === "function"
+        ? calculateCrossLeagueOfferChance(player, "MLB", {
+            eventType: "INDIE_MIDSEASON_BUYOUT",
+            fromLeague: "US_INDIE",
+            month: 7,
+            indieOps: (indOpsNum !== null && !isNaN(indOpsNum)) ? indOpsNum : null,
+            indieEra: (indEraNum !== null && !isNaN(indEraNum)) ? indEraNum : null,
+            indieLeagueTier: lgInfo.targetLvl
+          })
+        : 0)
       : 0;
-    const canBuyoutFromIndie = meetsMlbBuyoutGate && (!isFromPro
-      ? (Math.random() < buyoutProb)
-      : ((player.usIndieMlbReturnCount || 0) < 1 && Math.random() < usIndMidProb));
+    const canBuyoutFromIndie = usIndMlbProb > 0 && (!isFromPro || (player.usIndieMlbReturnCount || 0) < 1) && Math.random() < usIndMlbProb;
     if (canBuyoutFromIndie) {
       const mlbKeys = Object.keys(mlbTeamsData);
       const teamKey = mlbKeys[Math.floor(Math.random() * mlbKeys.length)];
       const t = mlbTeamsData[teamKey];
       const indEra = indEraNum !== null && !isNaN(indEraNum) ? indEraNum : 99;
       const indOps = indOpsNum !== null && !isNaN(indOpsNum) ? indOpsNum : 0;
-      const isTopIndiePerf = player.isPitcher ? (indEra <= 2.40) : (indOps >= 0.920);
-      const isSolidIndiePerf = player.isPitcher ? (indEra <= 3.10) : (indOps >= 0.820);
-      const startMinorLevel = (isTopIndiePerf && (lgInfo.targetLvl === "3A" || avgStat >= 58))
-        ? "3A"
-        : ((isSolidIndiePerf || lgInfo.targetLvl === "2A" || lgInfo.targetLvl === "3A" || avgStat >= 52) ? "2A" : "1A");
-      const minorSal = startMinorLevel === "3A" ? 600 : (startMinorLevel === "2A" ? 500 : 420);
+      const isTopIndiePerf = player.isPitcher ? (indEra <= 2.60) : (indOps >= 0.890);
+      const isSolidIndiePerf = player.isPitcher ? (indEra <= 3.30) : (indOps >= 0.810);
+      const startMinorLevel = (isFromPro || isSolidIndiePerf || lgInfo.targetLvl === "2A" || lgInfo.targetLvl === "3A" || avgStat >= 52)
+        ? (Math.random() < 0.40 ? "3A" : "2A")
+        : (isTopIndiePerf && (lgInfo.targetLvl === "3A" || avgStat >= 58) ? "3A" : "1A");
+      const minorSal = startMinorLevel === "3A" ? 560 : (startMinorLevel === "2A" ? 480 : 400);
       const signBonusUs = 200;
       const buyoutUsd = 2500 + Math.floor(Math.random() * 6) * 500;
       const buyChoice = await triggerEvent({
@@ -4845,7 +4866,13 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
           player.hasPlayedMLB = true;
           player.teamKey = teamKey;
           player.mlbRosterStatus = "MINORS";
+          if (typeof player.mlbMajorSeasonsCount !== "number") {
+            player.mlbMajorSeasonsCount = (player.mlbServiceDays || 0) > 0
+              ? Math.max(1, Math.ceil((player.mlbServiceDays || 0) / 172))
+              : 0;
+          }
           player.mlbMinorLevel = startMinorLevel;
+          player.mlbYearsAtCurrentLevel = 1;
           player.mlbContractType = "MINOR_INVITE";
           player.mlbHasReached40Man = false;
           const keepOptsUsInd = typeof player.mlbOptionsRemaining === "number"
@@ -4974,6 +5001,9 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
         }
       }
     }
+    if (yr >= maxUsIndieYears) {
+      break;
+    }
     {
       const retryChoice = await triggerEvent({
         title: `🔥 【${lgInfo.name} ${yr}年目】シーズン終了`,
@@ -4996,7 +5026,7 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
   if (isFromPro) {
     player.isRetired = true;
     player.age = age;
-    await showAlertModal("🎤 現役引退", "米独立リーグでの再挑戦をやり切りましたが、MLB球団からの契約買い取りには至らず現役引退となりました。", "引退結果を見る");
+    await showAlertModal("🎤 現役引退", `米独立リーグでの再挑戦（${maxUsIndieYears}年上限）をやり切りましたが、MLB球団からの契約買い取りには至らず現役引退となりました。`, "引退結果を見る");
     return;
   }
   if ((amateur.scoutPoint || 0) >= 45 && Math.random() < 0.15) {
@@ -5007,7 +5037,7 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
     await enterUsUdfa(`${baseBgLabel}・米独立L`, age);
     return;
   }
-  await showAlertModal("🎤 現役引退", "米独立リーグでの4年間の挑戦を終えましたが、MLB球団からの契約買い取りには至らず現役引退となりました。", "引退結果を見る");
+  await showAlertModal("🎤 現役引退", `米独立リーグでの${maxUsIndieYears}年間の挑戦を終えましたが、MLB球団からの契約買い取りには至らず現役引退となりました。`, "引退結果を見る");
   finalizeAmateurUsIndieRetirement();
 }
 
@@ -5167,7 +5197,7 @@ async function startLatamDoVeCareer(hc) {
     document.getElementById("gameScreen").style.display = "block";
     currentPhase = "pro";
     const startLvl = bonusMan >= 22000 && ovr >= 52 ? "R" : "DSL";
-    const minSalDsl = startLvl === "DSL" ? 260 : 300;
+    const minSalDsl = startLvl === "DSL" ? 120 : 300;
     const savedStart16 = {
       startAge16Latam: true,
       mlbRule5ProtectYears: 5,
@@ -5192,7 +5222,9 @@ async function startLatamDoVeCareer(hc) {
     player.mlbUnder25Rule = true;
     player.mlbIsVeteranFA = false;
     player.mlbRosterStatus = "MINORS";
+    player.mlbMajorSeasonsCount = 0;
     player.mlbMinorLevel = startLvl;
+    player.mlbYearsAtCurrentLevel = 1;
     player.mlbMinorSeasonHistory = [startLvl];
     player.mlbContractType = "UNDER_25_RULE";
     player.mlbMajorSalary = 12000;
@@ -5205,6 +5237,7 @@ async function startLatamDoVeCareer(hc) {
     player._mlbOptionDemotionsThisSeason = 0;
     player._mlbMinorMonthsThisSeason = 0;
     player.mlbSameTeamYears = 0;
+    player.mlbContractElapsedYears = 0;
     if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
     if (typeof initMLBAdaptationProfile === "function") initMLBAdaptationProfile();
     const tmName = getTeamInfo(chosenTeamKey).name;
@@ -5527,7 +5560,7 @@ async function startCubaCareer() {
     setupProScreenAndBaseState({
       startAge: signAge,
       teamKey: tkCu,
-      salary: isMajorReady ? majSalCu : 420,
+      salary: isMajorReady ? majSalCu : (postOvr >= 52 ? 400 : 300),
       signBonus: bonusCu,
       trust: isMajorReady ? 62 : 48,
       fanSupport: isMajorReady ? 58 : 42,
@@ -5539,10 +5572,12 @@ async function startCubaCareer() {
     player.mlbUnder25Rule = isRestrictedPool;
     player.mlbIsVeteranFA = isMajorReady;
     player.mlbRosterStatus = isMajorReady ? "MAJOR" : "MINORS";
+    player.mlbMajorSeasonsCount = isMajorReady ? 1 : 0;
     player.mlbMinorLevel = isMajorReady ? "3A" : (postOvr >= 52 ? "1A" : "R");
+    player.mlbYearsAtCurrentLevel = 1;
     player.mlbContractType = isMajorReady ? "MAJOR_GUARANTEED" : (isRestrictedPool ? "UNDER_25_RULE" : "SPLIT_CONTRACT");
     player.mlbMajorSalary = majSalCu;
-    player.mlbMinorSalary = isMajorReady ? majSalCu : 420;
+    player.mlbMinorSalary = isMajorReady ? majSalCu : (postOvr >= 52 ? 400 : 300);
     player.mlbHasReached40Man = isMajorReady;
     player.mlbOptionsRemaining = 3;
     player.mlbOptionsLeft = 3;
@@ -5551,6 +5586,7 @@ async function startCubaCareer() {
     player._mlbOptionDemotionsThisSeason = 0;
     player._mlbMinorMonthsThisSeason = 0;
     player.mlbSameTeamYears = 0;
+    player.mlbContractElapsedYears = 0;
     if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
     if (typeof initMLBAdaptationProfile === "function") initMLBAdaptationProfile();
     recordCareerHighlight(`🗽 キューバから亡命（${signAge}歳）し、MLB ${tmNameCu}と契約（${isMajorReady ? `${yrsCu}年 大型メジャーFA 年俸${formatMoney(majSalCu)}円` : `ボーナスプール枠 ${player.mlbMinorLevel}スタート 契約金${formatMoney(bonusCu)}円`}）。`);
