@@ -180,6 +180,7 @@ async function startHighSchool() {
       stealReason: "",
       _underdogAwakeningDone: false,
       _hiddenPotentialRevealed: false,
+      seasonHighlights: [],
       createdVersion: typeof APP_VERSION !== "undefined" ? APP_VERSION : null
     };
     if (isPitcher) player.signaturePitch = getSignaturePitch(player);
@@ -4911,8 +4912,12 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
           if (wasInOffseasonWrapUs) {
             player._skipOffseasonYearIncrementOnce = true;
             player._preserveMidSeasonJoinTeamG = Math.round(162 * 0.55);
-          } else if (player.current1) {
-            player.current1.teamG = Math.round(162 * 0.55);
+          } else {
+            if (typeof resetSeasonHighlights === "function") resetSeasonHighlights(false);
+            else player.seasonHighlights = [];
+            if (player.current1) {
+              player.current1.teamG = Math.round(162 * 0.55);
+            }
           }
           if (typeof updateUI === "function") updateUI();
           if (typeof saveGameState === "function") saveGameState("pro");
@@ -4994,6 +4999,8 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
           player.current1 = createStatObject(player.isPitcher);
           player.current2 = createStatObject(player.isPitcher);
           player.currentMonthlyStats = [];
+          if (typeof resetSeasonHighlights === "function") resetSeasonHighlights(false);
+          else player.seasonHighlights = [];
           player._inOffseasonWrap = false;
           if (typeof updateUI === "function") updateUI();
           if (typeof saveGameState === "function") saveGameState("pro");
@@ -5122,6 +5129,8 @@ async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュ
     player.current1 = createStatObject(player.isPitcher);
     player.current2 = createStatObject(player.isPitcher);
     player.currentMonthlyStats = [];
+    if (typeof resetSeasonHighlights === "function") resetSeasonHighlights(false);
+    else player.seasonHighlights = [];
     player.isRetired = false;
     if (typeof recordPlayerTeamMove === "function") {
       recordPlayerTeamMove(false, true);

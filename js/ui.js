@@ -79,7 +79,7 @@ function toggleFastForwardMode() {
   pushGameToast(
     isFastForwardMode ? "⚡ サクサク進行モード ON" : "⏸️ サクサク進行モード OFF",
     isFastForwardMode
-      ? "確認のみの単発ポップアップを自動スキップし、テンポよく進行します（選択イベントでは止まります）。"
+      ? "契約更改・FA・戦力外・節目では必ず停止し、昇降格や通常通知はトーストで流してテンポよく進行します。"
       : "すべてのイベント・成績ポップアップを通常表示します。"
   );
 }
@@ -105,6 +105,12 @@ function pushGameToast(title, bodyText = "") {
 
 function triggerCelebrationEffect(label = "🎉 節目達成！", tone = "gold") {
   if (typeof document === "undefined" || !document.body) return;
+  if (typeof isFastForwardMode !== "undefined" && isFastForwardMode) {
+    if (label && typeof pushGameToast === "function") {
+      pushGameToast(label, "");
+    }
+    return;
+  }
   const targets = [
     document.getElementById("proHeaderArea"),
     document.querySelector(".pro-main-card"),
@@ -1475,30 +1481,55 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
   };
 }
 
+let _eventModalTail = Promise.resolve();
+
 function triggerEvent(evData) {
   if (typeof activeDraftBroadcastCleanup === "function") {
     activeDraftBroadcastCleanup();
   }
   evData = typeof formatEventForRole === "function" ? formatEventForRole(evData) : evData;
   evData = evData && typeof evData === "object" ? evData : { title: "イベント", text: "", choices: [] };
-  return new Promise((resolve) => {
-    const choices = Array.isArray(evData.choices) ? evData.choices : [];
-    const currentFundsRaw = typeof getFunds === "function" ? getFunds() : 0;
-    const currentFunds = typeof currentFundsRaw === "number" && Number.isFinite(currentFundsRaw) ? currentFundsRaw : 0;
 
-    // サクサク進行モード：選択肢が1つだけの単発確認モーダル（ドラフト指名・支配下昇格・開幕メジャー・順位縛り・アマ年度成績を除く）を自動通過
-    if (isFastForwardMode && choices.length === 1 && !evData.forceShow) {
-      const c0 = choices[0] && typeof choices[0] === "object" ? choices[0] : { label: String(choices[0] ?? "OK"), value: true };
-      const c0Cost = typeof c0.cost === "number" && Number.isFinite(c0.cost) ? c0.cost : 0;
-      const isProtectedMilestone = /ドラフト会議.*指名|競合ドラフト1位|支配下.*昇格|支配下選手登録|スプリングトレーニング.*開幕|開幕メジャー|順位縛り発動|大学\d+年.*成績|社会人\d+年目.*成績|独立L.*\d+年目|独立リーグ.*\d+年目|年俸調停.*結果|チャレンジ達成|キューバ|NPB2軍参入/.test(evData.title || "");
-      if (c0Cost <= currentFunds && !c0.disabled && !isProtectedMilestone) {
+  const choicesPre = Array.isArray(evData.choices) ? evData.choices : [];
+  const currentFundsRawPre = typeof getFunds === "function" ? getFunds() : 0;
+  const currentFundsPre = typeof currentFundsRawPre === "number" && Number.isFinite(currentFundsRawPre) ? currentFundsRawPre : 0;
+  const ffDecision = typeof resolveFastForwardEventDecision === "function"
+    ? resolveFastForwardEventDecision(evData)
+    : ((isFastForwardMode && choicesPre.length === 1 && !evData.forceShow) ? { mode: "toast" } : { mode: "show" });
+
+  // サクサク進行モード：一元ポリシーにより toast / skip 判定となった単発モーダルを自動通過
+  if (ffDecision.mode !== "show" && choicesPre.length <= 1) {
+    const c0 = choicesPre[0] && typeof choicesPre[0] === "object" ? choicesPre[0] : { label: String(choicesPre[0] ?? "OK"), value: true };
+    const c0Cost = typeof c0.cost === "number" && Number.isFinite(c0.cost) ? c0.cost : 0;
+    if (c0Cost <= currentFundsPre && !c0.disabled) {
+      if (ffDecision.mode === "toast") {
         pushGameToast(evData.title || "📋 イベント通過", evData.text || evData.html || "");
+      }
+      return new Promise((resolve) => {
         setTimeout(() => {
           const result = c0.action ? c0.action() : c0.value;
           resolve(result);
-        }, 16);
-        return;
+        }, 0);
+      });
+    }
+  }
+
+  const prevTail = _eventModalTail;
+  let releaseLock = null;
+  _eventModalTail = new Promise((res) => { releaseLock = res; });
+
+  return prevTail.then(() => new Promise((resolve) => {
+    const choices = Array.isArray(evData.choices) ? evData.choices : [];
+    const currentFundsRaw = typeof getFunds === "function" ? getFunds() : 0;
+    const currentFunds = typeof currentFundsRaw === "number" && Number.isFinite(currentFundsRaw) ? currentFundsRaw : 0;
+    if (choices.length === 0) {
+      if (releaseLock) {
+        const rel = releaseLock;
+        releaseLock = null;
+        rel();
       }
+      resolve(null);
+      return;
     }
 
     const phaseInfo = detectEventPhaseInfo(evData);
@@ -1796,19 +1827,34 @@ function triggerEvent(evData) {
             if (settled) return;
             settled = true;
             choicesContainer.querySelectorAll(".modal-choice-btn").forEach(el => {
+              el.disabled = true;
               el.classList.remove("is-selected");
             });
             btn.classList.add("is-selected");
+            const closeDelay = isFastForwardMode ? 0 : 60;
             setTimeout(() => {
               const modalEl = document.getElementById("eventModal");
               if (modalEl) modalEl.style.display = "none";
               const result = typeof rawChoice.action === "function" ? rawChoice.action() : rawChoice.value;
+              if (releaseLock) {
+                const rel = releaseLock;
+                releaseLock = null;
+                rel();
+              }
               resolve(result);
-            }, 60);
+            }, closeDelay);
           };
         }
         choicesContainer.appendChild(btn);
       });
+    } else {
+      if (releaseLock) {
+        const rel = releaseLock;
+        releaseLock = null;
+        rel();
+      }
+      resolve(null);
+      return;
     }
 
     if (document.activeElement && typeof document.activeElement.blur === "function") {
@@ -1816,7 +1862,7 @@ function triggerEvent(evData) {
     }
     const modalEl = document.getElementById("eventModal");
     if (modalEl) modalEl.style.display = "flex";
-  });
+  }));
 }
 
 function showAlertModal(title, text, btnLabel = "OK", extraOpts = null) {
@@ -3418,7 +3464,25 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   }
   html += `</div>`;
 
-  if (monthlyStats && monthlyStats.length > 0 && stats1.g > 0) {
+  const displayHighlights = typeof getDisplaySeasonHighlights === "function"
+    ? getDisplaySeasonHighlights(player, 6)
+    : [];
+  html += `<div class="season-highlights-box">`;
+  html += `<div class="season-highlights-title">✨ 今季ハイライト</div>`;
+  html += `<div class="season-highlights-list">`;
+  displayHighlights.forEach(hl => {
+    const colorGroup = typeof getSeasonHighlightColorGroup === "function"
+      ? getSeasonHighlightColorGroup(hl.type)
+      : "normal";
+    const prioBadge = hl.priority === "S" ? `<span class="hl-prio-badge">重要</span>` : "";
+    html += `<div class="season-highlight-item hl-${colorGroup}${hl.priority === "S" ? " is-priority-s" : ""}">`;
+    html += `<span class="hl-month">[${hl.month}月]</span>`;
+    html += prioBadge;
+    html += `<span class="hl-text">${escapeEventModalHtml(hl.text)}</span>`;
+    html += `</div>`;
+  });
+  html += `</div></div>`;
+  if (Array.isArray(monthlyStats) && monthlyStats.length > 0) {
     html += `<div style="font-weight:700; color:#0f2942; margin-bottom:4px; font-size:13px;">【月別成績（1軍）】</div>`;
     html += `<div class="stat-table-wrap"><table style="margin-top:0;"><thead><tr>`;
     if (isP) {
@@ -3461,6 +3525,8 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
 
   return triggerEvent({
     title: `📊 ${yearPlayed}年 シーズン成績レポート`,
+    policyKey: "career_milestone_major",
+    forceShow: true,
     html,
     wide: true,
     choices: summaryChoices

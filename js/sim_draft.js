@@ -136,6 +136,10 @@ function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trus
       : { g: 0, ab: 0, h: 0, bb: 0, hbp: 0, sf: 0, tb: 0, hr: 0 };
   }
   player.currentMonthlyStats = [];
+  if (typeof resetSeasonHighlights === "function") resetSeasonHighlights(false);
+  else player.seasonHighlights = [];
+  player._first1stTeamHighlightRecorded = false;
+  player._firstMlbHighlightRecorded = false;
   player.asianForeignSlotCheckedThisYear = false;
   player.kboSubForeignCheckedThisYear = false;
   player.wlPlayedThisOffseason = false;

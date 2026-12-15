@@ -342,6 +342,277 @@ function recordCareerHighlight(text, yearOverride = null, ageOverride = null) {
 }
 
 // ============================================================================
+// 今季ハイライト記録・取得 & サクサク進行ポリシー一元管理モジュール
+// ============================================================================
+
+/**
+ * サクサク進行時のイベント種別ごとの方針（stop / toast / skip）一元テーブル。
+ * - stop:  必ず進行を停止し、ユーザーに選択・確認を求める
+ * - toast: モーダルで止めずに右上のトースト通知＋今季ハイライト自動記録で流す
+ * - skip:  サクサク進行時はポップアップや待機演出を省略・短縮する
+ */
+const FAST_FORWARD_EVENT_POLICIES = {
+  // === stop（選択・確認必須） ===
+  contract_renewal:       { action: "stop",  category: "契約更改",     label: "契約更改（サイン／保留して再交渉／出来高）" },
+  contract_holdout:       { action: "stop",  category: "契約更改",     label: "保留交渉・越年交渉・減額制限超過" },
+  contract_multi_year:    { action: "stop",  category: "契約更改",     label: "複数年契約・年俸調停・KBO外国人枠昇格" },
+  fa_posting_offers:      { action: "stop",  category: "FA・移籍",     label: "FA宣言・ポスティング・オファー選択" },
+  physical_renegotiation: { action: "stop",  category: "FA・移籍",     label: "身体検査（フィジカルチェック）再交渉" },
+  release_and_survival:   { action: "stop",  category: "戦力外・進路", label: "戦力外通告・育成降格打診・10月末自動自由契約" },
+  tryout_and_career_path: { action: "stop",  category: "戦力外・進路", label: "トライアウト・個別テスト・海外サバイバル・独立L・社会人・引退選択" },
+  offseason_choice_event: { action: "stop",  category: "オフ選択",     label: "コンバート打診・フォーム改造・起用法変更・直訴など選択肢付きイベント" },
+  kbo_military_service:   { action: "stop",  category: "海外規定",     label: "KBO兵役（代表免除・尚武・現役兵・除隊）" },
+  mlb_roster_rules:       { action: "stop",  category: "MLB規定",      label: "MLBルール5・ノンテンダー・QO・DFA・リリース・4Aバイアウト・オプトアウト" },
+  career_milestone_major: { action: "stop",  category: "キャリア節目", label: "ドラフト指名・支配下登録・初1軍／初MLB昇格・トレード／現役ドラフト・シーズン総括・超大記録・殿堂入り" },
+  severe_injury:          { action: "stop",  category: "大ケガ",       label: "シーズン絶望級の大ケガ・手術離脱" },
+
+  // === toast（止めずに流す：トースト通知＋今季ハイライト自動記録） ===
+  routine_roster_move:    { action: "toast", category: "昇降格",       label: "通常の1軍⇔2軍昇降格・MLBマイナー内昇降格" },
+  light_moderate_injury:  { action: "toast", category: "ケガ・復帰",   label: "軽傷〜中程度のケガと復帰" },
+  slump_change:           { action: "toast", category: "スランプ",     label: "スランプ突入・脱出" },
+  awakening_notice:       { action: "toast", category: "覚醒",         label: "覚醒通知（確認のみ）・才能開花・選手寿命延長" },
+  monthly_mvp:            { action: "toast", category: "月間表彰",     label: "月間MVP・ファーム月間MVP" },
+  medium_milestone:       { action: "toast", category: "中規模記録",   label: "中規模マイルストーン・自己歴代レコード更新" },
+
+  // === skip（サクサク進行時は省略・短縮） ===
+  routine_month_popup:    { action: "skip",  category: "月次経過",     label: "特記事項のない月次経過ポップアップ・日常育成イベント" },
+  spring_camp_routine:    { action: "skip",  category: "春季キャンプ", label: "通常の春季キャンプ／スプリングトレーニング経過" },
+  animation_wait:         { action: "skip",  category: "演出待機",     label: "ドラフト中継・祝賀エフェクト・モーダル遷移待機" }
+};
+
+function isFastForwardActive() {
+  return typeof isFastForwardMode !== "undefined" && Boolean(isFastForwardMode);
+}
+
+function getFastForwardPolicy(policyKey) {
+  const entry = policyKey && FAST_FORWARD_EVENT_POLICIES[policyKey];
+  return entry ? entry.action : "stop";
+}
+
+function shouldStopInFastForward(policyKey) {
+  if (!isFastForwardActive()) return true;
+  return getFastForwardPolicy(policyKey) === "stop";
+}
+
+function shouldToastInFastForward(policyKey) {
+  return isFastForwardActive() && getFastForwardPolicy(policyKey) === "toast";
+}
+
+function shouldSkipInFastForward(policyKey) {
+  return isFastForwardActive() && getFastForwardPolicy(policyKey) === "skip";
+}
+
+/**
+ * triggerEvent 呼び出し時のサクサク進行判定を一元解決する。
+ * @param {object} evData
+ * @returns {{ mode: "show"|"toast"|"skip", policyKey: string }}
+ */
+function resolveFastForwardEventDecision(evData) {
+  const ev = evData && typeof evData === "object" ? evData : {};
+  const choices = Array.isArray(ev.choices) ? ev.choices : [];
+  if (!isFastForwardActive()) {
+    return { mode: "show", policyKey: ev.policyKey || "" };
+  }
+  if (ev.forceShow) {
+    return { mode: "show", policyKey: ev.policyKey || "explicit_force" };
+  }
+
+  // 明示的なポリシー指定がある場合
+  if (ev.policyKey && FAST_FORWARD_EVENT_POLICIES[ev.policyKey]) {
+    const act = getFastForwardPolicy(ev.policyKey);
+    if (act === "stop") return { mode: "show", policyKey: ev.policyKey };
+    if (choices.length <= 1) {
+      return { mode: act === "skip" ? "skip" : "toast", policyKey: ev.policyKey };
+    }
+    return { mode: "show", policyKey: ev.policyKey };
+  }
+
+  // 複数選択肢があるイベントは原則必ず停止する
+  if (choices.length !== 1) {
+    return { mode: "show", policyKey: "multi_choice" };
+  }
+
+  // 単発確認モーダルのタイトルベース保護判定（未指定時のフォールバック）
+  const titleStr = String(ev.title || "");
+  const isProtectedStopTitle = /ドラフト会議.*指名|競合ドラフト1位|支配下.*昇格|支配下選手登録|契約更改|保留|越年|減額制限|年俸調停|スプリングトレーニング.*開幕|開幕メジャー|初1軍|初昇格|トレード|現役ドラフト|人的補償|シーズン成績レポート|年間成績|戦力外|自由契約|リリース|DFA|ノンテンダー|QO|クオリファイング|ルール5|40人枠|兵役|身体検査|フィジカルチェック|ポスティング|殿堂|名球会|完全試合|ノーヒットノーラン|歴史的大記録|レア称号|順位縛り発動|大学\d+年.*成績|社会人\d+年目.*成績|独立L.*\d+年目|独立リーグ.*\d+年目|チャレンジ達成|キューバ|NPB2軍参入/.test(titleStr);
+  if (isProtectedStopTitle) {
+    return { mode: "show", policyKey: "career_milestone_major" };
+  }
+  if (/結果（成功）|結果（失敗）|結果：/.test(titleStr)) {
+    return { mode: "toast", policyKey: "routine_month_popup" };
+  }
+  return { mode: "toast", policyKey: "default_single_choice" };
+}
+
+/**
+ * ポリシーに応じて「モーダル停止 / トースト流す / 省略」＋「今季ハイライト自動記録」を一元処理する。
+ */
+async function handleSeasonNotificationByPolicy(policyKey, modalOpts = {}, skipEvent = false, highlightOpts = null) {
+  const opts = modalOpts && typeof modalOpts === "object" ? modalOpts : {};
+  const title = opts.title || "📋 お知らせ";
+  const text = opts.text || "";
+  const btn = opts.btn || "確認する";
+  const extraOpts = (opts.extraOpts && typeof opts.extraOpts === "object") ? { ...opts.extraOpts } : {};
+
+  if (highlightOpts && highlightOpts.text && typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(highlightOpts.text, highlightOpts);
+  }
+
+  const ffActive = isFastForwardActive();
+  const action = getFastForwardPolicy(policyKey);
+
+  if (ffActive) {
+    if (action === "skip") {
+      return;
+    }
+    if (action === "toast") {
+      if (typeof pushGameToast === "function") {
+        pushGameToast(title, text);
+      }
+      return;
+    }
+    // action === "stop"
+    const stopOpts = { ...extraOpts, policyKey, forceShow: true };
+    if (skipEvent && typeof queuePlaySeasonAlert === "function") {
+      queuePlaySeasonAlert(title, text, btn, stopOpts);
+      return;
+    }
+    if (typeof showAlertModal === "function") {
+      await showAlertModal(title, text, btn, stopOpts);
+    }
+    return;
+  }
+
+  // 通常進行時
+  const normOpts = { ...extraOpts, policyKey };
+  if (skipEvent && typeof queuePlaySeasonAlert === "function") {
+    queuePlaySeasonAlert(title, text, btn, normOpts);
+    return;
+  }
+  if (typeof showAlertModal === "function") {
+    await showAlertModal(title, text, btn, normOpts);
+  }
+}
+
+function normalizeSeasonHighlightType(rawType = "normal") {
+  const t = String(rawType || "normal").toLowerCase();
+  if (["promotion", "record", "positive", "award", "awakening", "good"].includes(t)) return t;
+  if (["injury", "slump", "negative", "demotion", "bad"].includes(t)) return t;
+  return "normal";
+}
+
+function getSeasonHighlightColorGroup(rawType = "normal") {
+  const t = String(rawType || "normal").toLowerCase();
+  if (["promotion", "record", "positive", "award", "awakening", "good"].includes(t)) return "good";
+  if (["injury", "slump", "negative", "demotion", "bad"].includes(t)) return "bad";
+  return "normal";
+}
+
+function resolveHighlightMonthNumber(monthOverride = null, p = player) {
+  if (typeof monthOverride === "number" && Number.isFinite(monthOverride)) {
+    return Math.max(1, Math.min(12, Math.round(monthOverride)));
+  }
+  if (!p) return 4;
+  if (p._inOffseasonWrap) return 10;
+  const maxG = typeof getSeasonGames === "function" ? getSeasonGames() : 143;
+  const curG = p.current1?.teamG || 0;
+  if (curG <= 0) return 3;
+  if (curG >= maxG) return 10;
+  const chunkMax = Math.max(1, Math.ceil(maxG / 6));
+  return Math.max(4, Math.min(10, 4 + Math.min(5, Math.floor(Math.max(0, curG - 1) / chunkMax))));
+}
+
+function recordSeasonHighlight(text, opts = {}) {
+  if (typeof player === "undefined" || !player || !text) return;
+  if (!Array.isArray(player.seasonHighlights)) player.seasonHighlights = [];
+  const month = resolveHighlightMonthNumber(opts.month, player);
+  const priority = opts.priority === "S" ? "S" : "A";
+  const type = normalizeSeasonHighlightType(opts.type || "normal");
+  const cleanText = String(text).replace(/\s+/g, " ").trim();
+  if (!cleanText) return;
+  const dedupeKey = opts.dedupeKey ? String(opts.dedupeKey) : "";
+
+  if (dedupeKey) {
+    const existingIdx = player.seasonHighlights.findIndex(item => item && item.dedupeKey === dedupeKey);
+    if (existingIdx >= 0) {
+      player.seasonHighlights[existingIdx] = {
+        month,
+        text: cleanText,
+        priority,
+        type,
+        dedupeKey
+      };
+      return;
+    }
+  } else {
+    const dup = player.seasonHighlights.some(item => item && item.month === month && item.text === cleanText);
+    if (dup) return;
+  }
+
+  player.seasonHighlights.push({
+    month,
+    text: cleanText,
+    priority,
+    type,
+    ...(dedupeKey ? { dedupeKey } : {})
+  });
+}
+
+function queueNextSeasonHighlight(text, opts = {}) {
+  if (typeof player === "undefined" || !player || !text) return;
+  if (!Array.isArray(player._pendingNextSeasonHighlights)) player._pendingNextSeasonHighlights = [];
+  player._pendingNextSeasonHighlights.push({
+    month: typeof opts.month === "number" ? opts.month : 3,
+    text: String(text).replace(/\s+/g, " ").trim(),
+    priority: opts.priority === "S" ? "S" : "A",
+    type: normalizeSeasonHighlightType(opts.type || "normal"),
+    ...(opts.dedupeKey ? { dedupeKey: String(opts.dedupeKey) } : {})
+  });
+}
+
+function resetSeasonHighlights(consumePending = true) {
+  if (typeof player === "undefined" || !player) return;
+  player.seasonHighlights = [];
+  if (consumePending && Array.isArray(player._pendingNextSeasonHighlights) && player._pendingNextSeasonHighlights.length > 0) {
+    player._pendingNextSeasonHighlights.forEach(item => {
+      if (item && item.text) {
+        recordSeasonHighlight(item.text, item);
+      }
+    });
+  }
+  delete player._pendingNextSeasonHighlights;
+}
+
+function getDisplaySeasonHighlights(p = player, maxCount = 6) {
+  const raw = (p && Array.isArray(p.seasonHighlights)) ? p.seasonHighlights.filter(it => it && it.text) : [];
+  if (raw.length === 0) {
+    const injG = (p && p.seasonInjuryGames) || 0;
+    const fallbackText = injG >= 45
+      ? "故障と向き合いながらシーズンを戦い抜く"
+      : "大きな離脱なくシーズンを完走";
+    return [{
+      month: 10,
+      text: fallbackText,
+      priority: "A",
+      type: injG >= 45 ? "injury" : "normal",
+      isFallback: true
+    }];
+  }
+  const indexed = raw.map((it, idx) => ({
+    month: typeof it.month === "number" && Number.isFinite(it.month) ? it.month : 4,
+    text: String(it.text),
+    priority: it.priority === "S" ? "S" : "A",
+    type: normalizeSeasonHighlightType(it.type || "normal"),
+    _idx: idx
+  }));
+  const sList = indexed.filter(it => it.priority === "S");
+  const aList = indexed.filter(it => it.priority !== "S");
+  const picked = [...sList, ...aList].slice(0, Math.max(1, maxCount));
+  picked.sort((a, b) => (a.month - b.month) || (a._idx - b._idx));
+  return picked.map(({ _idx, ...rest }) => rest);
+}
+
+// ============================================================================
 // 背番号割り当て共通関数 & 育成選手制度 アップデート版モジュール
 // ============================================================================
 function assignRealisticUniformNumber(p = player, options = {}) {
@@ -3556,6 +3827,12 @@ function revealHiddenPotentialIfEligible(p = player, context = "PERFORMANCE") {
   if (typeof recordCareerHighlight === "function") {
     recordCareerHighlight(hlMsg);
   }
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(
+      isSuper ? "隠れたドラ1級の才能が開花し球界の話題に" : "下位指名の掘り出し物としてブレイク",
+      { priority: "S", type: "awakening" }
+    );
+  }
   return {
     title: badgeTitle,
     message: bodyMsg,
@@ -3699,6 +3976,13 @@ async function maybeTriggerUnderdogAwakening(phaseType = "MID_SEASON", options =
 
   if (typeof recordCareerHighlight === "function") {
     recordCareerHighlight(`⚡ 【覚醒ブレイクスルー】${originLabel}からプロ${proYr}年目${phaseLabel}に「${pickedSummary}」で急成長！`);
+  }
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(`${phaseLabel}で覚醒ブレイクスルー（${pickedSummary}）`, {
+      month: phaseType === "SPRING_CAMP" ? 3 : (phaseType === "AUTUMN_CAMP" ? 10 : undefined),
+      priority: "S",
+      type: "awakening"
+    });
   }
   const revealInfo = revealHiddenPotentialIfEligible(p, "AWAKENING");
   if (typeof triggerCelebrationEffect === "function") {

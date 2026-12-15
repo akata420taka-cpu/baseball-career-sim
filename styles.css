@@ -1935,6 +1935,86 @@ th {
   line-height: 1.6;
   color: #1e293b;
 }
+.season-highlights-box {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.season-highlights-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f2942;
+  margin-bottom: 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.season-highlights-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.season-highlight-item {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border-left: 3.5px solid #94a3b8;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.season-highlight-item.hl-good {
+  background: #f0fdf4;
+  border-left-color: #16a34a;
+  color: #14532d;
+}
+.season-highlight-item.hl-bad {
+  background: #fef2f2;
+  border-left-color: #dc2626;
+  color: #7f1d1d;
+}
+.season-highlight-item.hl-normal {
+  background: #f8fafc;
+  border-left-color: #64748b;
+  color: #334155;
+}
+.season-highlight-item.is-priority-s {
+  font-weight: 700;
+}
+.season-highlight-item .hl-month {
+  font-weight: 800;
+  color: #1e3a8a;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.season-highlight-item.hl-bad .hl-month {
+  color: #991b1b;
+}
+.season-highlight-item.hl-good .hl-month {
+  color: #166534;
+}
+.season-highlight-item .hl-prio-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.season-highlight-item .hl-text {
+  flex: 1 1 180px;
+}
 #eventModal .event-spec-summary {
   background: #f8fafc;
   border: 1px solid #cbd5e1;

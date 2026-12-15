@@ -807,6 +807,13 @@ function loadGameState() {
       if (typeof p.pendingRehabGames !== "number") p.pendingRehabGames = 0;
       if (typeof p.benchStreakYears !== "number") p.benchStreakYears = 0;
       if (!Array.isArray(p.currentSeasonStints)) p.currentSeasonStints = [];
+      if (!Array.isArray(p.seasonHighlights)) p.seasonHighlights = [];
+      if (typeof p._first1stTeamHighlightRecorded !== "boolean") {
+        p._first1stTeamHighlightRecorded = Boolean((p.career1?.g || 0) > 0 || (p.current1?.g || 0) > 0);
+      }
+      if (typeof p._firstMlbHighlightRecorded !== "boolean") {
+        p._firstMlbHighlightRecorded = Boolean(p.leagueMode === "MLB" && (p.mlbRosterStatus === "MAJOR" || (p.career1?.g || 0) > 0));
+      }
       if (typeof p.stintBase1 === "undefined") p.stintBase1 = null;
       if (typeof p.stintBase2 === "undefined") p.stintBase2 = null;
       if (typeof p.stintBase2ByLevel === "undefined") p.stintBase2ByLevel = null;

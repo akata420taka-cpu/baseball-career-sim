@@ -149,6 +149,9 @@ async function openTeamPetitionModal(fromReview = false) {
         const subName = posData[subTarget]?.name || subTarget;
         player.managerTrust = Math.min(100, (player.managerTrust || 50) + 3);
         recordCareerHighlight(`🛡️ 直訴によりサブポジション【${subName}】を習得（${formatPlayerPosWithSub(player)}）。`);
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight(`直訴によりサブポジ【${subName}】を習得`, { priority: "A", type: "promotion" });
+        }
         resTitle = "✨ サブポジション練習が許可されました！";
         resMsg = `監督があなたの意欲と守備適性を認め、サブポジションとして【${subName}】の兼任起用を許可しました！\n（現在: ${formatPlayerPosWithSub(player)} / 能力低下なし・1軍起用幅＆ベンチ定着率UP！）`;
       } else {
@@ -181,6 +184,9 @@ async function openTeamPetitionModal(fromReview = false) {
       const toLbl = batLabelMap[targetBat] || targetBat;
       const toIcon = batIconMap[targetBat] || "🏏";
       recordCareerHighlight(`${toIcon} 直訴により${fromLbl}から${toLbl}へ打席変更。`);
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`直訴により${toLbl}へ打席変更`, { priority: "A", type: "promotion" });
+      }
       resTitle = `${toIcon} 打席変更が承認されました！`;
       resMsg = `監督・打撃コーチの了承を得て、${fromLbl}から【${toLbl}】への転向が決定しました！\n（※来季1年間は適応期間となります）`;
     } else {
@@ -277,6 +283,9 @@ async function openTeamPetitionModal(fromReview = false) {
         player.rivalRating = generateRivalRating(player.leagueMode === "MLB");
         const convRes = applyPositionConversionEffect(oldPosKey, targetPos);
         recordCareerHighlight(`🔁 直訴により${oldName}から${player.posName}へコンバート（${convRes ? convRes.tierLabel : ""}）。`);
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight(`直訴により${player.posName}へコンバート`, { priority: "A", type: "promotion" });
+        }
         const convNote = convRes ? `\n【適応結果：${convRes.tierLabel}】 ${convRes.text}` : "";
         resTitle = convRes && convRes.tier === "GREAT"
           ? "🌟 コンバート大成功！"
@@ -304,6 +313,9 @@ async function openTeamPetitionModal(fromReview = false) {
         player.rivalRating = generateRivalRating(player.leagueMode === "MLB");
         const roleRes = applyPitcherRoleConversionEffect(oldRole, targetRole);
         recordCareerHighlight(`⚾ 直訴により${oldName}から${player.posName}へ役割転向（${roleRes ? roleRes.tierLabel : ""}）。`);
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight(`直訴により${player.posName}へ役割転向`, { priority: "A", type: "promotion" });
+        }
         const roleNote = roleRes ? `\n【転向結果：${roleRes.tierLabel}】 ${roleRes.text}` : "";
         resTitle = roleRes && roleRes.tier === "GREAT"
           ? "🌟 役割転向 大成功！"
@@ -412,6 +424,9 @@ async function openTeamPetitionModal(fromReview = false) {
 
       if (canApproveEarly && canApproveNormal && postScore >= reqThreshold) {
         player.postingApproved = true;
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight("直訴によりポスティング移籍容認の確約を獲得", { priority: "A", type: "promotion" });
+        }
         resTitle = "✨ ポスティング挑戦の確約を獲得！";
         const proYearsPostWarn = player.leagueMode === "KBO"
           ? Math.max(player.proYear || 1, player.kboYearsCount || 1)
@@ -462,11 +477,17 @@ async function openTeamPetitionModal(fromReview = false) {
         player.rivalRating = generateRivalRating(false);
         player.managerTrust = 58;
         recordCareerHighlight(`🔄 出場機会を求めてトレードを直訴し、${oldTrName}から${newTrName}へ即トレード移籍。`);
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight(`直訴により${newTrName}へ即トレード移籍`, { priority: "S", type: "promotion" });
+        }
         resTitle = "🔄 即トレード成立！新天地へ移籍決定";
         resMsg = `球団があなたの移籍志願を受け入れて他球団との交渉をまとめ、${oldTrName}から【${newTrName}】への電撃トレードが成立しました！\n（背番号: ${player.uniformNumber} / 新天地で出場機会を掴み取ります）`;
       } else if (trRoll < 0.70) {
         player.tradeRequested = true;
         recordCareerHighlight("🗣️ 出場機会を求めて球団へトレードを直訴。球団がトレード放出を検討する方針となった。");
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight("直訴により球団がトレード放出を検討", { priority: "A", type: "normal" });
+        }
         resTitle = "📋 球団がトレード放出を検討へ";
         resMsg = "球団フロントがあなたの「出場機会を求めて移籍したい」という意向を受け止め、今後の編成（7月末トレード期限・オフシーズン）でトレード放出を検討する方針となりました。\n（今後のトレード成立確率が大幅に上昇します）";
       } else {
@@ -476,7 +497,7 @@ async function openTeamPetitionModal(fromReview = false) {
       }
     }
 
-    await showAlertModal(resTitle, resMsg, "確認する");
+    await showAlertModal(resTitle, resMsg, "確認する", { policyKey: "offseason_choice_event", forceShow: true });
     const logHtml = `<div style="background:#f3e8ff; color:#553c9a; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #7c3aed;"><b>${resTitle}</b><br>${resMsg}</div>`;
     document.getElementById("gameLog").innerHTML = logHtml + document.getElementById("gameLog").innerHTML;
     updateUI();
@@ -1461,6 +1482,8 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
 
       const physPick = await triggerEvent({
         title: "🏥 フィジカルチェック（身体検査）で懸念発覚！",
+        policyKey: "physical_renegotiation",
+        forceShow: true,
         text: `${physTeamName}との複数年契約（${origYrsPhys}年 年俸${formatMoney(origSalPhys)}円）の基本合意後に行われた【フィジカルチェック（身体検査）】で、${physReasonTxt}が発覚しました！\n\n球団側は当初条件の撤回を通知し、リスクを織り込んだ修正契約を提示しています：\n・修正条件：${revDescPhys}`,
         choices: [
           { label: `✍️ 修正契約を受諾してサインする（${revYearsPhys}年 年俸${formatMoney(revSalPhys)}円）`, value: "accept_revised" },

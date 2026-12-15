@@ -1812,6 +1812,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
             const winProbH = Math.max(0.15, Math.min(0.85, 0.50 + (w0H - w1H) * 0.05 + tBonusH - injPenH));
             const arbChoice = await triggerEvent({
               title: "⚖️ 【MLB】年俸調停公聴会（Arbitration Hearing）",
+              policyKey: "contract_multi_year",
+              forceShow: true,
               text: `📊 年俸調停（${arbRes.arbStep}回目・加重WAR ${(arbRes.wWAR || 0).toFixed(1)}）：市場価値換算${formatMoney(arbRes.marketVal || 0)}円 × ${Math.round((arbRes.arbRatio || 0.3) * 100)}% ➔ 基準額${formatMoney(newSalary)}円\n\n・球団提示額：${formatMoney(clubOffer)}円\n・選手希望額：${formatMoney(playerAsk)}円\n\n※公聴会（完全二者択一）に持ち込むと、第三者パネルがどちらか一方の額のみを裁定します。`,
               choices: [
                 { label: `🤝 球団提示額（${formatMoney(clubOffer)}円）で公聴会を回避し合意する`, value: "settle" },
@@ -1827,7 +1829,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
               await showAlertModal(
                 "⚖️ 年俸調停（公聴会）結果",
                 `${wonHearing ? "🎉 選手側の提示額が認められました！（勝訴）" : "📉 球団側の提示額で裁定されました。（敗訴）"}\n\n・選手側提示額：${formatMoney(playerAsk)}円\n・球団側提示額：${formatMoney(clubOffer)}円\n・勝敗：${wonHearing ? "勝利（選手主張採用）" : "敗戦（球団提示採用）"}\n・確定年俸：${formatMoney(newSalary)}円`,
-                "結果を確認して進む"
+                "結果を確認して進む",
+                { policyKey: "contract_multi_year", forceShow: true }
               );
             } else {
               newSalary = clubOffer;
@@ -1887,6 +1890,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       const actualCutPct = curSal > 0 ? Math.round(((curSal - renewal.newSalary) / curSal) * 100) : limitPct;
       const cutDecision = await triggerEvent({
         title: `📉 減額制限（${limitPct}%）超えの大幅ダウン提示`,
+        policyKey: "contract_holdout",
+        forceShow: true,
         text: `【現行】${formatMoney(curSal)}円 ➔ 【提示】${formatMoney(renewal.newSalary)}円（-${actualCutPct}%）\n【市場評価】${formatMoney(renewal.marketValue)}円${warEvalLine ? `\n${warEvalLine}` : ""}\n\n⚠️ 野球協約の減額制限（1億円超40%／1億円以下25%）を超える提示のため、拒否して自由契約（保留者名簿外）を選択できます。`,
         choices: [
           { label: `🙇 減額提示を受け入れて現球団に残留する（年俸${formatMoney(renewal.newSalary)}円）`, value: "stay" },
@@ -1931,7 +1936,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
             "🇰🇷 【KBO特別昇格】一般外国人枠への切り替え提示！",
             `今季の圧倒的な活躍を受け、球団は「アジアクオーター枠（年+10万ドル上限）」ではなく、より大型契約が可能な【一般外国人選手枠（上限100万ドル＝約1.55億円）】へ切り替えて引き留めたいと申し出ています！\n\n【提示年俸】 ${formatMoney(foreignPromotedSal)}円\n（※アジア枠上限時: ${formatMoney(newSalary)}円）`,
             `💰 一般外国人枠へ昇格して契約（${formatMoney(foreignPromotedSal)}円）`,
-            `📌 アジア枠のまま契約する（${formatMoney(newSalary)}円）`
+            `📌 アジア枠のまま契約する（${formatMoney(newSalary)}円）`,
+            { policyKey: "contract_multi_year", forceShow: true }
           );
           if (acceptPromo) {
             player.kboSlotType = "FOREIGN";
@@ -1958,7 +1964,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
         "🎉 複数年契約オファー",
         `【${mo.years}年・年俸${formatMoney(mo.annualSalary)}円（総額${formatMoney(mo.annualSalary * mo.years)}円）】\n（単年契約の場合：年俸${formatMoney(renewal.newSalary)}円）\n\n${faStatusText}\n${multiLockNote}`,
         `📝 ${mo.years}年契約を結ぶ`,
-        singleBtnLabel
+        singleBtnLabel,
+        { policyKey: "contract_multi_year", forceShow: true }
       );
       if (acceptMulti) {
         newSalary = mo.annualSalary;
@@ -1976,7 +1983,7 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
     let salaryDiff = newSalary - curSal;
     const evalReasonText = buildSalaryEvalReason(player, c, titles, salaryDiff);
     const didSignMulti = player.isMultiYearContract && player.contractYearsLeft >= 2;
-    const canOfferHoldout = !didSignMulti && (curSal >= 1000 || newSalary >= 1000) && !(typeof isFastForwardMode !== "undefined" && isFastForwardMode);
+    const canOfferHoldout = !didSignMulti && (curSal >= 1000 || newSalary >= 1000);
 
     // 大台突破判定ヘルパー（1億・2億・3億・5億・10億）
     const prevPeakForMilestone = Math.max(curSal, player.careerPeakSalary || 0);
@@ -2018,6 +2025,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
 
       const holdoutChoice = await triggerEvent({
         title: milestonePreview ? `🎉 契約更改（${milestonePreview.label}突破提示）` : "💼 契約更改",
+        policyKey: "contract_renewal",
+        forceShow: true,
         text: `現行：${formatMoney(curSal)}円 ➔ 提示：${formatMoney(newSalary)}円（${diffLabel}）\n査定：${evalReasonText}${warEvalLine ? `\n${warEvalLine}` : ""}${titleBonusBanner}${milestoneBanner}`,
         choices: contractChoices
       });
@@ -2051,12 +2060,15 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
           await showAlertModal(
             "✨ 保留交渉成功・上乗せ合意！",
             `粘り強い交渉の末、球団から +${formatMoney(extraGain)}円 の上乗せを引き出しました！\n【合意年俸】 ${formatMoney(newSalary)}円`,
-            "サインする"
+            "サインする",
+            { policyKey: "contract_holdout", forceShow: true }
           );
           logEventStr = `<span style="color: #2f855a; font-weight: bold;">🔥 【保留交渉成功】 ${formatMoney(newSalary)}円（${salaryDiff >= 0 ? `▲ ${formatMoney(salaryDiff)}` : `▼ ${formatMoney(Math.abs(salaryDiff))}`} / 査定: ${evalReasonText}）</span>`;
         } else {
           const secondHoldChoice = await triggerEvent({
             title: "💬 1回目の保留交渉は平行線",
+            policyKey: "contract_holdout",
+            forceShow: true,
             text: `球団側の査定は固く、1回目の保留交渉では上乗せが認められませんでした。\n\n・提示年俸：${formatMoney(newSalary)}円（現行：${formatMoney(curSal)}円 / 市場評価目安：${formatMoney(renewal.marketValue)}円）\n\n提示額で折れてサインするか、さらに納得せず再保留して年をまたぐ【越年交渉（自費キャンプ覚悟）】へ突入するかを選択してください。`,
             choices: [
               { label: `🤝 提示額で折れてサインする（${formatMoney(newSalary)}円）`, value: "accept" },
@@ -2080,7 +2092,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
               await showAlertModal(
                 "🌅 越年交渉・粘り勝ち上乗せ合意！",
                 `年をまたいだ長期交渉の末、球団側が折れて +${formatMoney(extraOY)}円（+${Math.round(overBoostRate * 100)}%）の上乗せを勝ち取りました！\n【合意年俸】 ${formatMoney(newSalary)}円`,
-                "サインしてキャンプへ"
+                "サインしてキャンプへ",
+                { policyKey: "contract_holdout", forceShow: true }
               );
               recordCareerHighlight(`🔥 年俸更改で越年交渉へ突入し、粘り勝ちの上乗せ合意（年俸${formatMoney(newSalary)}円）。`);
               logEventStr = `<span style="color: #2f855a; font-weight: bold;">🔥 【越年交渉・粘り勝ち！】 ${formatMoney(newSalary)}円（+${formatMoney(extraOY)}上乗せ / ${salaryDiff >= 0 ? `▲ ${formatMoney(salaryDiff)}` : `▼ ${formatMoney(Math.abs(salaryDiff))}`}）</span>`;
@@ -2100,7 +2113,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
               await showAlertModal(
                 "⛺ 【越年交渉決裂】1月末の自費キャンプ突入！",
                 `年明けの越年交渉も平行線のまま決裂し、ついに【1月末の自費キャンプ突入】という異例の事態となりました。\n世論と首脳陣の心証は厳しく（監督信頼 -8 / ファン支持 -6）、最終的に${settledDescOY}で合意しました。`,
-                "苦渋のサインをする"
+                "苦渋のサインをする",
+                { policyKey: "contract_holdout", forceShow: true }
               );
               recordCareerHighlight(`⛺ 契約更改が越年決裂し1月末の自費キャンプ突入、${settledDescOY}で合意。`);
               logEventStr = `<span style="color: #c53030; font-weight: bold;">⛺ 【越年決裂・1月末自費キャンプ】 ${formatMoney(newSalary)}円（監督信頼-8・ファン支持-6 / 査定: ${evalReasonText}）</span>`;
@@ -2110,7 +2124,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
             await showAlertModal(
               "💬 提示額で折れてサイン",
               `再保留には踏み切らず、当初の提示額 ${formatMoney(newSalary)}円 で更改しました（監督信頼 -3）。`,
-              "サインする"
+              "サインする",
+              { policyKey: "contract_holdout", forceShow: true }
             );
             logEventStr = `<span style="color: #744210; font-weight: bold;">💬 【保留後サイン】 ${formatMoney(newSalary)}円（査定: ${evalReasonText}）</span>`;
           }
@@ -2174,7 +2189,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
           "🎉 複数年契約オファー",
           `【${years}年・年俸${formatMoney(offeredAnnual)}円（総額${formatMoney(offeredAnnual * years)}円）】\n\n${faStatusText}\n※契約期間中は${restrictNote}不可`,
           `📝 ${years}年契約を結ぶ`,
-          "🔥 単年契約にする"
+          "🔥 単年契約にする",
+          { policyKey: "contract_multi_year", forceShow: true }
         );
         if (acceptMulti) {
           player.contractYearsLeft = years;
@@ -2207,6 +2223,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
         const limitPct = curSal > 10000 ? 40 : 25;
         const cutDecision = await triggerEvent({
           title: `📉 契約更改：減額制限（${limitPct}%）超えの大幅ダウン提示`,
+          policyKey: "contract_holdout",
+          forceShow: true,
           text: `今季の成績を踏まえ、球団から野球協約の減額制限（${limitPct}%）を超える大幅減俸の査定が示されました。\n\n【現行年俸】 ${formatMoney(curSal)}円\n【減額制限いっぱいの提示】 ${formatMoney(limitSalary)}円（-${limitPct}%）\n【球団の制限超え査定目安】 ${formatMoney(uncappedSalary)}円\n\n減額制限いっぱいの提示で残留するか、提示を拒否して自由契約（他球団移籍・選手会主催 合同トライアウト／球団個別テスト）を選ぶことができます。`,
           choices: [
             { label: `🤝 減額制限いっぱいの提示（${formatMoney(limitSalary)}円）で残留する`, value: "stay" },
@@ -2309,6 +2327,8 @@ async function chooseNpbStayOfferTerms(stayOffer, contextTitle = "残留契約�
   if (!stayOffer || !stayOffer.multiOffer) return stayOffer;
   const chosen = await triggerEvent({
     title: `📝 ${contextTitle}`,
+    policyKey: "contract_multi_year",
+    forceShow: true,
     text: "現球団から単年契約・複数年契約の両方が提示されました。\n来季の契約形態を選択してください。\n（※複数年契約中は年俸が保証されますが、期間中のポスティング・FA移籍は不可になります）",
     choices: [
       { label: `🛡️ 複数年契約で残留する（${stayOffer.multiOffer.label}）`, value: stayOffer.multiOffer },

@@ -2561,10 +2561,31 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
     if (hasMeikyukai && typeof triggerCelebrationEffect === "function") {
       triggerCelebrationEffect("👑 名球会達成！", "gold");
     }
-    const bigMilestones = newlyUnlocked.filter(m => /1000本?安打|1500本?安打|2000本?安打|2500本?安打|3000本?安打|200本塁打|300本塁打|400本塁打|500本塁打|600本塁打|100勝|150勝|200勝|250勝|300勝|150セーブ|200セーブ|250セーブ|300セーブ|2000奪三振|2500奪三振|3000奪三振|4000奪三振|名球会|トリプルスリー/.test(`${m.name || ""} ${m.desc || ""}`));
+    const bigMilestoneRegex = /1000本?安打|1500本?安打|2000本?安打|2500本?安打|3000本?安打|200本塁打|300本塁打|400本塁打|500本塁打|600本塁打|100勝|150勝|200勝|250勝|300勝|150セーブ|200セーブ|250セーブ|300セーブ|400セーブ|2000奪三振|2500奪三振|3000奪三振|4000奪三振|2000投球回|3000投球回|名球会|ノーヒットノーラン|完全試合|三冠王|トリプルスリー/;
+    const bigMilestones = [];
+    const midMilestones = [];
+    newlyUnlocked.forEach(m => {
+      const mLabel = `${m.name || ""} ${m.desc || ""}`;
+      const isBig = bigMilestoneRegex.test(mLabel);
+      if (isBig) bigMilestones.push(m);
+      else midMilestones.push(m);
+      if (typeof recordSeasonHighlight === "function") {
+        // タイトル・AS・海外移籍などの汎用バッジは個別に記録されるため、記録系マイルストーンを中心に今季ハイライトへ記録
+        if (!/^(all_star|league_champ|japan_champ|ws_champ|kbo_champ|cpbl_champ|mlb_player)$/.test(m.id || "")) {
+          recordSeasonHighlight(`通算・節目記録「${m.name}」を達成`, {
+            priority: isBig ? "S" : "A",
+            type: "record",
+            dedupeKey: `milestone_${m.id || m.name}`
+          });
+        }
+      }
+    });
     if (bigMilestones.length > 0 && Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
       const mText = bigMilestones.map(m => `${m.icon} ${m.name}：${m.desc}`).join("\n");
-      queuePlaySeasonAlert("🎖️ 【歴史的大記録達成！】", `シーズン中に歴史的な大記録・マイルストーンを達成しました！\n\n${mText}`, "歴史に名を刻む！");
+      queuePlaySeasonAlert("🎖️ 【歴史的大記録達成！】", `シーズン中に歴史的な大記録・マイルストーンを達成しました！\n\n${mText}`, "歴史に名を刻む！", { policyKey: "career_milestone_major", forceShow: true });
+    } else if (midMilestones.length > 0 && typeof shouldToastInFastForward === "function" && shouldToastInFastForward("medium_milestone") && typeof pushGameToast === "function") {
+      const midTxt = midMilestones.map(m => `${m.icon}${m.name}`).join("・");
+      pushGameToast("🎖️ マイルストーン達成！", midTxt);
     }
   }
 
@@ -2575,6 +2596,9 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
       rareLogHtml += `<div><b>🌟 レア称号獲得！[${tierBadge}] ${m.icon} ${m.name}</b> — ${m.desc}</div>`;
       if (typeof recordCareerHighlight === "function") {
         recordCareerHighlight(`🌟 レア称号『${m.name}』を獲得！（${m.desc}）`);
+      }
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`レア称号『${m.name}』を獲得`, { priority: "S", type: "record", dedupeKey: `rare_${m.id || m.name}` });
       }
     });
     rareLogHtml += `</div>`;
@@ -2589,7 +2613,7 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
     }
     if (Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
       const rText = newlyUnlockedRare.map(m => `${m.icon} ${m.name} [${m.tier === "mythic" ? "MYTHIC" : "RARE"}]：${m.desc}`).join("\n");
-      queuePlaySeasonAlert("🌟 【レア称号獲得！】", `極めて希少なレア称号を達成しました！\n\n${rText}`, "偉業を称える！");
+      queuePlaySeasonAlert("🌟 【レア称号獲得！】", `極めて希少なレア称号を達成しました！\n\n${rText}`, "偉業を称える！", { policyKey: "career_milestone_major", forceShow: true });
     }
   }
 
@@ -2604,6 +2628,13 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
       const summaryTxt = recRes.brokenList
         .map(b => `${b.label} ${b.current.display}（旧:${b.prev.display}）`)
         .join(" / ");
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`通算自己歴代レコード更新（${recRes.brokenList.map(b => b.label).slice(0, 2).join("・")}）`, {
+          priority: "A",
+          type: "record",
+          dedupeKey: "career_my_record_break"
+        });
+      }
       if (typeof pushGameToast === "function") {
         pushGameToast("🏆 自己歴代レコード更新！", summaryTxt);
       }

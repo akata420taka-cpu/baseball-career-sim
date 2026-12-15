@@ -658,7 +658,10 @@ function checkInjury(participationWeight = 1.0, options = {}) {
         player.majorInjuryProYear = player.proYear || 1;
       }
       if (Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
-        queuePlaySeasonAlert("🏥 【重傷離脱】", `シーズン中に大きな故障が発生しました。\n${msg}`, "治療に専念する");
+        queuePlaySeasonAlert("🏥 【重傷離脱】", `シーズン中に大きな故障が発生しました。\n${msg}`, "治療に専念する", { policyKey: "severe_injury", forceShow: true });
+      }
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`大ケガで戦線離脱（全治${days}試合）`, { priority: "S", type: "injury" });
       }
       // 大怪我の後遺症（軽微な能力低下）と投手手術時のリハビリ復活フラグ
       if (player.isPitcher) {
@@ -691,6 +694,24 @@ function checkInjury(participationWeight = 1.0, options = {}) {
     player.pendingRehabTier = days >= majorRehabThreshold ? "MAJOR" : (days >= modRehabThreshold ? "MODERATE" : "");
     const ilNotice = assignMlbIlOnInjury(days);
     if (ilNotice) msg += ilNotice;
+    if (severity !== "SEVERE") {
+      if (typeof recordSeasonHighlight === "function") {
+        const injShort = severity === "MODERATE" ? `故障離脱（全治${days}試合）` : `軽傷で一時離脱（${days}試合）`;
+        recordSeasonHighlight(injShort, { priority: "A", type: "injury" });
+      }
+      if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("light_moderate_injury") && typeof pushGameToast === "function") {
+        pushGameToast("🩹 負傷離脱", msg);
+      }
+    } else if (typeof isFastForwardActive === "function" && isFastForwardActive() && !Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
+      // 1ヶ月進行時でも大ケガは月末に停止確認できるようキューへ積む
+      player._pendingMonthStopAlerts = player._pendingMonthStopAlerts || [];
+      player._pendingMonthStopAlerts.push({
+        policyKey: "severe_injury",
+        title: "🏥 【重傷離脱】",
+        text: `シーズン中に大きな故障が発生しました。\n${msg}`,
+        btn: "治療に専念する"
+      });
+    }
     return msg;
   }
   return null;
@@ -771,9 +792,11 @@ async function checkMlbSpringTraining(skipEvent = false) {
   }
 
   if (Math.random() < makeRosterProb) {
+    const isFirstMajorSt = !player._firstMlbHighlightRecorded;
     player.mlbRosterStatus = "MAJOR";
     if ((player.mlbMajorSeasonsCount || 0) === 0) player.mlbMajorSeasonsCount = 1;
     player.mlbHasReached40Man = true;
+    player._firstMlbHighlightRecorded = true;
     player.mlbMinorLevel = "3A";
     player.mlbYearsAtCurrentLevel = 1;
     if (player.mlbContractType === "MINOR_INVITE") {
@@ -786,20 +809,27 @@ async function checkMlbSpringTraining(skipEvent = false) {
     player.managerTrust = Math.min(75, (player.managerTrust || 48) + 12);
     const msg = `スプリングトレーニング（オープン戦）で【${stSummary}】の快進撃を見せ、${curTeamName}の開幕メジャー26人枠（40人枠入り）を勝ち取りました！！\nメジャー昇格に伴い契約条件がメジャー年俸（${formatMoney(player.salary)}円）へ切り替わりました。`;
     recordCareerHighlight(`🌴 スプリングトレーニングでの活躍（${stSummary}）により、開幕メジャー26人枠を掴み取る！`);
-    if (!skipEvent) {
-      await showAlertModal("🌴 【MLB】開幕メジャー枠奪取！！", msg, "メジャー開幕を迎える！");
-    } else if (typeof queuePlaySeasonAlert === "function") {
-      queuePlaySeasonAlert("🌴 【MLB】開幕メジャー枠奪取！！", msg, "メジャー開幕を迎える！");
+    if (typeof recordSeasonHighlight === "function") {
+      recordSeasonHighlight(
+        isFirstMajorSt ? "念願の初MLB昇格・開幕メジャー入りを掴む" : "スプリングトレーニングを経て開幕メジャー枠を獲得",
+        { month: 3, priority: isFirstMajorSt ? "S" : "A", type: "promotion" }
+      );
     }
+    await handleSeasonNotificationByPolicy(
+      isFirstMajorSt ? "career_milestone_major" : "spring_camp_routine",
+      { title: "🌴 【MLB】開幕メジャー枠奪取！！", text: msg, btn: "メジャー開幕を迎える！" },
+      skipEvent
+    );
     return `<div style="background:#f0fff4; color:#276749; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>🌴 【スプリングトレーニング昇格】</b><br>${msg}</div>`;
   }
 
   // 招待選手が開幕枠漏れした場合、オプトアウト条項かつ実績・年齢があれば開幕直前オプトアウトの選択が可能
-  const isFastForward = typeof isFastForwardMode !== "undefined" && Boolean(isFastForwardMode);
-  const canPreSeasonOptOut = !isFastForward && player.mlbContractType === "MINOR_INVITE" && player.mlbHasMinorOptOut !== false && ((player.age || 25) >= 27 || avgStat >= 60);
+  const canPreSeasonOptOut = player.mlbContractType === "MINOR_INVITE" && player.mlbHasMinorOptOut !== false && ((player.age || 25) >= 27 || avgStat >= 60);
   if (canPreSeasonOptOut) {
     const campChoice = await triggerEvent({
       title: "🌴 スプリングトレーニング終了・開幕3A通告",
+      policyKey: "mlb_roster_rules",
+      forceShow: true,
       text: `オープン戦成績は【${stSummary}】でした。\n${curTeamName}の開幕26人枠には入れず、3A開幕を告げられました。\n\nこのまま${curTeamName}傘下3Aで昇格を待つか、開幕直前の契約解除（オプトアウト）を申し入れて他球団・NPBへ新天地を求めるかを選択できます。`,
       choices: [
         { label: `⚾ ${curTeamName}傘下3Aで開幕を迎え、昇格を目指す`, value: "stay" },
@@ -820,11 +850,11 @@ async function checkMlbSpringTraining(skipEvent = false) {
   if (curLevel === "3A" && srvYearsSt < 1 && avgStat >= 62 && player.mlbContractType !== "MINOR_INVITE" && Math.random() < 0.42) {
     player._mlbStManipulationCallupG = 14 + Math.floor(Math.random() * 7); // 4月中旬（14〜20試合目）昇格
     const stManipMsg = `${curTeamName}フロントがFA取得（サービスタイム）を1年先送りするため、3Aで無双中のあなたを開幕から2〜3週間だけマイナー待機させる「サービスタイム操作」を発動しました（4月中旬のメジャー昇格予定）。`;
-    if (!skipEvent) {
-      await showAlertModal("⏳ 【MLB】サービスタイム操作（開幕3A待機）", stManipMsg, "4月中旬の昇格を待つ");
-    } else if (typeof queuePlaySeasonAlert === "function") {
-      queuePlaySeasonAlert("⏳ 【MLB】サービスタイム操作（開幕3A待機）", stManipMsg, "4月中旬の昇格を待つ");
-    }
+    await handleSeasonNotificationByPolicy(
+      "spring_camp_routine",
+      { title: "⏳ 【MLB】サービスタイム操作（開幕3A待機）", text: stManipMsg, btn: "4月中旬の昇格を待つ" },
+      skipEvent
+    );
     return `<div style="background:#fffbeb; color:#92400e; padding:6px 10px; border-radius:6px; margin:4px 0; border-left:3px solid #f59e0b; font-size:12.5px;">⏳ 【サービスタイム操作】 OP戦 ${stSummary} ➔ FA権引き延ばし策により開幕は3A待機（4月中旬に昇格予定）。</div>`;
   }
   return `<div style="background:#f8fafc; color:#475569; padding:6px 10px; border-radius:6px; margin:4px 0; border-left:3px solid #94a3b8; font-size:12.5px;">🌴 【スプリングトレーニング】 OP戦 ${stSummary} ➔ ${curLevel}スタートで開幕を迎えます。</div>`;
@@ -1066,12 +1096,20 @@ async function checkNpbSpringCamp(skipEvent = false) {
     }
   }
 
-  if (alertData) {
-    if (!skipEvent) {
-      await showAlertModal(alertData.title, alertData.text, alertData.btn);
-    } else if (typeof queuePlaySeasonAlert === "function") {
-      queuePlaySeasonAlert(alertData.title, alertData.text, alertData.btn);
+  let campAlertPolicy = "spring_camp_routine";
+  if (player._npbIsFirstTeam && !player.isIkusei && !player._first1stTeamHighlightRecorded) {
+    player._first1stTeamHighlightRecorded = true;
+    campAlertPolicy = "career_milestone_major";
+    if (typeof recordSeasonHighlight === "function") {
+      recordSeasonHighlight("春季キャンプを経てプロ初の開幕1軍入りを掴む", { month: 3, priority: "S", type: "promotion" });
     }
+  }
+  if (alertData) {
+    await handleSeasonNotificationByPolicy(
+      campAlertPolicy,
+      { title: alertData.title, text: alertData.text, btn: alertData.btn },
+      skipEvent
+    );
   }
 
   player._nextSpringCampBoost = false;
@@ -1103,6 +1141,9 @@ function applyTJRehabBonusIfReady() {
       player.potentials.breaking = Math.max(player.potentials.breaking || 60, s.breaking);
     }
     recordCareerHighlight(`🔥 長期手術リハビリを経て復活！（球速+${vUp}・変化球+${bUp}）`);
+    if (typeof recordSeasonHighlight === "function") {
+      recordSeasonHighlight(`長期手術リハビリを経て復活（球速+${vUp}・変化+${bUp}）`, { priority: "S", type: "promotion" });
+    }
     return `🔥 【手術リハビリ成功！】 長期リハビリ中に投球フォームを見直し、球威がパワーアップして復活しました！（球速+${vUp}・変化球+${bUp}）`;
   }
   return "";
@@ -1206,6 +1247,16 @@ function stepRehabAssignmentDay() {
     player.rehabGamesLeft = 0;
     const rehabZone = player.leagueMode === "MLB" ? "3A" : "2軍";
     const noteSuffix = perfNote ? `（${perfNote}）` : "";
+    const isMajorRehabDone = player.rehabTier === "MAJOR";
+    if (typeof recordSeasonHighlight === "function") {
+      recordSeasonHighlight(
+        isMajorRehabDone ? "大ケガからの長期リハビリを終え実戦復帰" : `${rehabZone}リハビリ調整を終え復帰`,
+        { priority: isMajorRehabDone ? "S" : "A", type: "promotion" }
+      );
+    }
+    if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("light_moderate_injury") && typeof pushGameToast === "function") {
+      pushGameToast(`✨ ${rehabZone}リハビリ完了`, `${elapsed}試合の実戦調整を終え${noteSuffix}、1軍復帰が可能になりました！`);
+    }
     return `✨ 【${rehabZone}リハビリ完了】 ${elapsed}試合の実戦調整を終え${noteSuffix}、1軍復帰が可能になりました！`;
   }
   player.rehabGamesLeft = Math.max(1, targetG - elapsed);
@@ -2223,6 +2274,12 @@ function tryTriggerInjuryAftereffectSlump(severityHint = "", daysHint = 0) {
   if (typeof recordCareerHighlight === "function") {
     recordCareerHighlight("🩹 長期離脱明けの故障後遺症が抜けず、実戦感覚の修正を強いられる。");
   }
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight("長期離脱明けの故障後遺症に苦しむ", { priority: "A", type: "slump" });
+  }
+  if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("slump_change") && typeof pushGameToast === "function") {
+    pushGameToast("🩹 故障後遺症", "長期離脱明けの違和感が抜けずスランプに陥りました。");
+  }
   return "🩹 【故障後遺症】 実戦復帰は果たしたものの、患部への意識やフォームの微妙なズレが抜けきらず、本来のパフォーマンスを取り戻せない状態に陥りました…。";
 }
 
@@ -2249,6 +2306,12 @@ function tryTriggerNaturalSeasonSlump() {
   const meta = getSeasonSlumpMeta(kind);
   if (typeof recordCareerHighlight === "function") {
     recordCareerHighlight(`🌀 シーズン中に深刻な${meta ? meta.label : "長期スランプ"}（${meta ? meta.short : "不振"}）へ陥り、フォーム修正を余儀なくされる。`);
+  }
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(`${meta ? meta.label : "長期スランプ"}に突入`, { priority: "A", type: "slump" });
+  }
+  if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("slump_change") && typeof pushGameToast === "function") {
+    pushGameToast("🌀 スランプ突入", `${meta ? meta.label : "長期スランプ"}（${meta ? meta.short : "不振"}）に陥りました。`);
   }
   return `<span style="color: #9f1239; font-weight: bold;">🌀 【長期スランプ突入】 ${meta ? `${meta.label}（${meta.detail}）` : "不振の沼"}に陥り、本来の感覚を見失って模索が続いています…。</span><br>`;
 }
@@ -3829,11 +3892,12 @@ async function processMonthChunk(skipEvent = false) {
           { label: "契約年俸", value: `${formatMoney(springPromo.newSalary)}円`, tone: "positive" }
         ]
       };
-      if (!skipEvent) {
-        await showAlertModal(springPromo.title, springPromo.message, "1軍を目指す！", springPromoOpts);
-      } else if (typeof queuePlaySeasonAlert === "function") {
-        queuePlaySeasonAlert(springPromo.title, springPromo.message, "1軍を目指す！", springPromoOpts);
-      }
+      await handleSeasonNotificationByPolicy(
+        "career_milestone_major",
+        { title: springPromo.title, text: springPromo.message, btn: "1軍を目指す！", extraOpts: springPromoOpts },
+        skipEvent,
+        { month: 3, text: `支配下選手登録を勝ち取る（#${springPromo.newNumber}）`, priority: "S", type: "promotion" }
+      );
       springIkuseiLog = `<div style="background:#f0fff4; color:#276749; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>${springPromo.title}</b><br>${springPromo.message}</div>`;
     }
   }
@@ -3898,6 +3962,11 @@ async function processMonthChunk(skipEvent = false) {
   let injuryLogArr = [];
   let nageMasshoNoticeThisMonth = false;
   let overworkBoostAppsThisMonth = 0;
+  const isNpbFamilyForPromo = !player.isIkusei && !["MLB", "JP_INDIE", "NPB_FARM_EXP"].includes(player.leagueMode);
+  const monthStart1stTeam = Boolean(player._npbIsFirstTeam);
+  const monthStartFirst1stDone = Boolean(player._first1stTeamHighlightRecorded);
+  let first1stTeamReachedInLoop = false;
+  let firstMlbReachedInLoop = false;
 
   for (let m = 0; m < gamesToPlay; m++) {
     player.current1.teamG++;
@@ -3910,13 +3979,20 @@ async function processMonthChunk(skipEvent = false) {
     }
     if (player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS" && player._mlbStManipulationCallupG && player.current1.teamG >= player._mlbStManipulationCallupG) {
       player._mlbStManipulationCallupG = 0;
+      const isFirstMajManip = !player._firstMlbHighlightRecorded;
       player.mlbRosterStatus = "MAJOR";
       if ((player.mlbMajorSeasonsCount || 0) === 0) player.mlbMajorSeasonsCount = 1;
       player.mlbHasReached40Man = true;
+      player._firstMlbHighlightRecorded = true;
       player.mlbMajorSalary = Math.max(12000, player.mlbMajorSalary || 12000);
       updateMLBSplitEffectiveSalary();
       player.managerTrust = Math.min(78, (player.managerTrust || 52) + 8);
       recordCareerHighlight("⏳ 開幕時のサービスタイム操作を経て、4月中旬にメジャー26人枠へ昇格。");
+      if (isFirstMajManip) {
+        firstMlbReachedInLoop = true;
+      } else if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight("4月中旬にメジャー26人枠へ昇格", { priority: "A", type: "promotion" });
+      }
       injuryLogArr.push(`🚀 【サービスタイム操作解除→メジャー昇格】 4月中旬を迎え、ついにメジャー26人枠へ昇格しました！メジャー昇格に伴い契約条件がメジャー年俸（${formatMoney(player.salary)}円）へ切り替わりました。`);
     }
     if (player.injuryGamesLeft > 0) {
@@ -3944,6 +4020,15 @@ async function processMonthChunk(skipEvent = false) {
           const rStartMsg = startRehabAssignment(player.pendingRehabTier || (player.pendingRehabGames >= 20 ? "MAJOR" : "MODERATE"));
           if (rStartMsg) injuryLogArr.push(rStartMsg);
         } else {
+          if (typeof recordSeasonHighlight === "function" && !tjMsg) {
+            recordSeasonHighlight(
+              prevInjSev === "SEVERE" ? "大ケガからの治療を終え実戦復帰" : "ケガが癒え実戦復帰",
+              { priority: prevInjSev === "SEVERE" ? "S" : "A", type: "promotion" }
+            );
+          }
+          if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("light_moderate_injury") && typeof pushGameToast === "function") {
+            pushGameToast("💚 故障から復帰", prevInjSev === "SEVERE" ? "長期離脱から実戦復帰しました！" : "ケガが回復し実戦復帰しました。");
+          }
           const aeMsg = tryTriggerInjuryAftereffectSlump(prevInjSev, prevInjDays);
           if (aeMsg) injuryLogArr.push(aeMsg);
         }
@@ -4169,9 +4254,43 @@ async function processMonthChunk(skipEvent = false) {
     }
     const res = checkGrowth(isFarmDay);
     monthUp += res.upCount; monthDown += res.downCount;
+    if (isNpbFamilyForPromo && !player._first1stTeamHighlightRecorded && (player._npbIsFirstTeam || (player.current1.g || 0) > (before1.g || 0))) {
+      player._first1stTeamHighlightRecorded = true;
+      first1stTeamReachedInLoop = true;
+    }
   }
 
   const currentMonth = 4 + Math.min(5, Math.floor((player.current1.teamG - 1) / Math.max(1, chunkMax)));
+  if (first1stTeamReachedInLoop) {
+    await handleSeasonNotificationByPolicy(
+      "career_milestone_major",
+      { title: "🌟 【念願の初1軍昇格！】", text: "ファームでのアピールが実を結び、ついに念願の初1軍昇格を果たしました！", btn: "1軍の舞台で輝く！" },
+      skipEvent,
+      { month: currentMonth, text: "念願のプロ初1軍昇格を果たす", priority: "S", type: "promotion" }
+    );
+  } else if (isNpbFamilyForPromo && monthStartFirst1stDone && !isOpeningMonth && monthStart1stTeam !== Boolean(player._npbIsFirstTeam)) {
+    const promotedNow = Boolean(player._npbIsFirstTeam);
+    if (typeof recordSeasonHighlight === "function") {
+      recordSeasonHighlight(
+        promotedNow ? "1軍昇格を果たす" : "2軍へ登録抹消・再調整",
+        { month: currentMonth, priority: "A", type: promotedNow ? "promotion" : "negative" }
+      );
+    }
+    if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("routine_roster_move") && typeof pushGameToast === "function") {
+      pushGameToast(
+        promotedNow ? "⬆️ 1軍昇格" : "⬇️ 2軍降格",
+        promotedNow ? "1軍へ昇格し出場機会を掴みました。" : "2軍へ登録抹消・再調整となりました。"
+      );
+    }
+  }
+  if (firstMlbReachedInLoop) {
+    await handleSeasonNotificationByPolicy(
+      "career_milestone_major",
+      { title: "🗽 【念願の初MLB昇格！】", text: "サービスタイム操作期間を終え、ついに初のメジャー26人枠へ昇格しました！", btn: "メジャーの舞台へ！" },
+      skipEvent,
+      { month: currentMonth, text: "念願の初MLB昇格を果たす", priority: "S", type: "promotion" }
+    );
+  }
   let won1stMonthlyMvpThisMonth = false;
   let monthLog = `<div style="background: #edf2f7; color: #333; padding: 10px; border-radius: 6px; margin: 8px 0; border-left: 4px solid #dd6b20;">`;
   monthLog += `<b style="color: #dd6b20;">■ 1ヶ月経過 (${gamesToPlay}試合消化 / チーム ${player.current1.teamG}試合目)</b><br>`;
@@ -4184,12 +4303,14 @@ async function processMonthChunk(skipEvent = false) {
     player.pendingPitcherHighlights = [];
     for (const msg of highlightsCopy) {
       const plainMsg = msg.replace(/<[^>]*>/g, "");
-      if (skipEvent) {
-        if (!Array.isArray(player._pendingPlaySeasonAlerts)) player._pendingPlaySeasonAlerts = [];
-        player._pendingPlaySeasonAlerts.push({ title: "🏆 歴史的快挙達成！", text: plainMsg, btn: "最高だ！" });
-      } else {
-        await showAlertModal("🏆 歴史的快挙達成！", plainMsg, "最高だ！");
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(plainMsg.includes("完全試合") ? "完全試合（パーフェクトゲーム）達成！" : "ノーヒットノーラン達成！", { month: currentMonth, priority: "S", type: "record" });
       }
+      await handleSeasonNotificationByPolicy(
+        "career_milestone_major",
+        { title: "🏆 歴史的快挙達成！", text: plainMsg, btn: "最高だ！" },
+        skipEvent
+      );
     }
   }
 
@@ -4241,6 +4362,12 @@ async function processMonthChunk(skipEvent = false) {
           monthLog += `<span style="color: #b45309; font-weight: bold;">🏆【月間MVP受賞】圧巻の投球が評価され「月間MVP」に選出されました！（通算${player.monthlyMvpCareerCount}度目）</span><br>`;
           player.fanSupport = Math.min(100, player.fanSupport + 18);
           player.managerTrust = Math.min(100, player.managerTrust + 16);
+          if (typeof recordSeasonHighlight === "function") {
+            recordSeasonHighlight(`${currentMonth}月度 月間MVPを受賞`, { month: currentMonth, priority: "A", type: "record" });
+          }
+          if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("monthly_mvp") && typeof pushGameToast === "function") {
+            pushGameToast(`🏆 ${currentMonth}月度 月間MVP受賞！`, `${mG}登板 ${mW}勝${mL}敗 防御率${mERA}の快投で選出！`);
+          }
         } else {
           monthLog += `<span style="color: #d69e2e; font-weight: bold;">🏆【大活躍】圧巻の投球で「月間MVP」級の快投！ファン支持率と監督信頼度が急上昇！</span><br>`;
           player.fanSupport = Math.min(100, player.fanSupport + 15);
@@ -4311,6 +4438,12 @@ async function processMonthChunk(skipEvent = false) {
             monthLog += `<span style="color: #b45309; font-weight: bold;">🏆【月間MVP受賞】リーグを席巻する猛打で「月間MVP」に選出されました！（通算${player.monthlyMvpCareerCount}度目）</span><br>`;
             player.fanSupport = Math.min(100, player.fanSupport + 18);
             player.managerTrust = Math.min(100, player.managerTrust + 16);
+            if (typeof recordSeasonHighlight === "function") {
+              recordSeasonHighlight(`${currentMonth}月度 月間MVPを受賞`, { month: currentMonth, priority: "A", type: "record" });
+            }
+            if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("monthly_mvp") && typeof pushGameToast === "function") {
+              pushGameToast(`🏆 ${currentMonth}月度 月間MVP受賞！`, `打率${mAVG} ${mHR}本塁打 ${mRBI}打点の猛打で選出！`);
+            }
           } else {
             monthLog += `<span style="color: #d69e2e; font-weight: bold;">🏆【大活躍】「月間MVP」級の猛打を爆発！ファン支持率と監督信頼度が急上昇！</span><br>`;
             player.fanSupport = Math.min(100, player.fanSupport + 15);
@@ -4391,7 +4524,10 @@ async function processMonthChunk(skipEvent = false) {
       const fmTitle = `🏅 【スカパー！ファーム月間MVP受賞】`;
       const fmDesc = `${currentMonth}月度の2軍公式戦で圧巻の活躍（${farmMvpStatNote}）を見せ「スカパー！ファーム月間MVP」に選出されました！（監督信頼+5 / ファン支持+2 / 1軍昇格評価UP）`;
       monthLog += `<span style="color: #047857; font-weight: bold;">${fmTitle}${fmDesc}</span><br>`;
-      if (typeof isFastForwardMode !== "undefined" && isFastForwardMode && typeof pushGameToast === "function") {
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`${currentMonth}月度 ファーム月間MVPを受賞`, { month: currentMonth, priority: "A", type: "record" });
+      }
+      if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("monthly_mvp") && typeof pushGameToast === "function") {
         pushGameToast("🏅 スカパー！ファーム月間MVP受賞！", fmDesc);
       }
     }
@@ -4430,8 +4566,12 @@ async function processMonthChunk(skipEvent = false) {
         const promoMsgInd = `📣 【練習生→選手契約昇格！】 実戦アピールが認められ、${indTeamInfoM.name}の正式選手契約を勝ち取りました！`;
         monthLog += `<span style="color:#047857; font-weight:bold;">${promoMsgInd}</span><br>`;
         recordCareerHighlight(`📣 独立リーグ（${indTeamInfoM.name}）で練習生から選手契約へ昇格。`);
-        if (!skipEvent) await showAlertModal("📣 独立L：選手契約へ昇格！", promoMsgInd, "公式戦で暴れる！");
-        else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert("📣 独立L：選手契約へ昇格！", promoMsgInd, "公式戦で暴れる！");
+        await handleSeasonNotificationByPolicy(
+          "career_milestone_major",
+          { title: "📣 独立L：選手契約へ昇格！", text: promoMsgInd, btn: "公式戦で暴れる！" },
+          skipEvent,
+          { month: currentMonth, text: "独立Lで練習生から選手契約へ昇格", priority: "S", type: "promotion" }
+        );
       }
     }
 
@@ -4486,6 +4626,9 @@ async function processMonthChunk(skipEvent = false) {
             player.current2 = createStatObject(isP);
             player.currentMonthlyStats = [];
             recordCareerHighlight(`⚡ 独立L（${indTeamInfoM.name}）から7月期限前に${midTeamNameM}へNPB電撃復帰（${midKindM}・年俸${formatMoney(midSalaryM)}円）。`);
+            if (typeof recordSeasonHighlight === "function") {
+              recordSeasonHighlight(`独立Lから${midTeamNameM}へシーズン途中復帰`, { month: currentMonth, priority: "S", type: "promotion" });
+            }
             monthLog += `<span style="color:#dd6b20; font-weight:bold;">⚡ 【7月電撃NPB復帰！】 ${midTeamNameM}と${midKindM}を結び、NPBへ返り咲きました！</span><br>`;
           }
         }
@@ -4794,7 +4937,7 @@ async function processMonthChunk(skipEvent = false) {
         }
         monthLog += `<span style="color: #0284c7; font-weight: bold;">${freshTitle} 通算${player.freshAllStarCount}回目の選出${freshAwardTag ? `＆${freshAwardTag}（賞金${freshMoney}万円・ファン+${freshFan}・信頼+${freshTrust}）` : `（ファン+${freshFan}・信頼+${freshTrust}）`}${ikuseiNote}</span><br>`;
 
-        const isFastFw = typeof isFastForwardMode !== "undefined" && isFastForwardMode;
+        const isFastFw = typeof isFastForwardActive === "function" && isFastForwardActive();
         if (isFastFw) {
           if (typeof pushGameToast === "function") pushGameToast(freshTitle, freshMsg);
         } else if (freshAwardTag) {
@@ -4803,6 +4946,9 @@ async function processMonthChunk(skipEvent = false) {
           } else if (typeof queuePlaySeasonAlert === "function") {
             queuePlaySeasonAlert(freshTitle, freshMsg, "若手の祭典で輝く！");
           }
+        }
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight(freshAwardTag ? `フレッシュオールスターで${freshAwardTag}` : "フレッシュオールスターに出場", { month: currentMonth, priority: "A", type: "record" });
         }
       }
     }
@@ -4946,6 +5092,9 @@ async function processMonthChunk(skipEvent = false) {
           if (typeof recordCareerHighlight === "function") {
             recordCareerHighlight("👑 「2軍の帝王」の壁を破るためフォーム大改造を敢行し、1軍仕様へ覚醒！");
           }
+          if (typeof recordSeasonHighlight === "function") {
+            recordSeasonHighlight("「2軍の帝王」の壁を破りフォーム大改造で覚醒", { month: currentMonth, priority: "S", type: "awakening" });
+          }
         } else {
           wallOutcome = "FAIL";
           if (isP) {
@@ -5048,7 +5197,7 @@ async function processMonthChunk(skipEvent = false) {
     }
   }
 
-  if (!skipEvent && (player.injuryGamesLeft || 0) < 20 && (player.rehabGamesLeft || 0) === 0 && Math.random() < 0.3) {
+  if (!skipEvent && !(typeof shouldSkipInFastForward === "function" && shouldSkipInFastForward("routine_month_popup")) && (player.injuryGamesLeft || 0) < 20 && (player.rehabGamesLeft || 0) === 0 && Math.random() < 0.3) {
     const evPool = buildSeasonEventPool();
     const pickedEv = pickSeasonEventFromPool(evPool);
     if (pickedEv) {
@@ -5137,12 +5286,12 @@ async function processMonthChunk(skipEvent = false) {
         if (isCashTradeMid && typeof recordCareerHighlight === "function") {
           recordCareerHighlight(`💵 金銭トレードにより${oldTeamName}から${newTeamName}へシーズン途中移籍。`);
         }
-        if (skipEvent) {
-          if (!Array.isArray(player._pendingPlaySeasonAlerts)) player._pendingPlaySeasonAlerts = [];
-          player._pendingPlaySeasonAlerts.push({ title: tradeTitle, text: tradeMsg, btn: "新天地へ合流する！" });
-        } else {
-          await showAlertModal(tradeTitle, tradeMsg, "新天地へ合流する！");
-        }
+        await handleSeasonNotificationByPolicy(
+          "career_milestone_major",
+          { title: tradeTitle, text: tradeMsg, btn: "新天地へ合流する！" },
+          skipEvent,
+          { month: currentMonth, text: `${isCashTradeMid ? "金銭トレード" : "トレード"}で${newTeamName}へ途中移籍`, priority: "S", type: "promotion" }
+        );
         monthLog = isCashTradeMid
           ? `<div style="background: #fffbeb; color: #92400e; padding: 10px; border-radius: 6px; margin: 8px 0; border-left: 4px solid #d97706;"><b>💵 【金銭トレード（シーズン途中）】</b> ${tradeMsg}</div>` + monthLog
           : `<div style="background: #fffaf0; color: #744210; padding: 10px; border-radius: 6px; margin: 8px 0; border-left: 4px solid #dd6b20;"><b>🔄 【シーズン途中トレード】</b> ${tradeMsg}</div>` + monthLog;
@@ -5180,9 +5329,11 @@ async function processMonthChunk(skipEvent = false) {
         const vetoInfo = hasMlbTradeVetoRight(player);
         let vetoed = false;
 
-        if (vetoInfo.canVeto && !isFastForward) {
+        if (vetoInfo.canVeto) {
           const vetoDecision = await triggerEvent({
             title: "🚨 【MLB 7月末トレード・デッドライン】電撃トレード打診と拒否権",
+            policyKey: "career_milestone_major",
+            forceShow: true,
             text: `売り手に回った${oldTeamName}フロントが再建へ舵を切り、プレーオフ優勝争いを繰り広げる買い手球団【${newTeamName}】への電撃トレードを通告してきました！\n\nしかし、あなたは【${vetoInfo.reason}】を保有しているため、このトレードを拒否して残留する権利があります。`,
             choices: [
               { label: `✈️ トレードを受け入れ、優勝を狙う【${newTeamName}】へ移籍する`, value: "accept" },
@@ -5208,12 +5359,12 @@ async function processMonthChunk(skipEvent = false) {
           if (typeof updateUI === "function") updateUI();
           const deadlineMsg = `7月末のトレード・デッドライン直前、売り手に回った${oldTeamName}から、ワールドシリーズ制覇を狙う買い手球団【${newTeamName}】へ電撃トレード移籍が決まりました！`;
           recordCareerHighlight(`✈️ MLB 7月末トレード・デッドラインで${oldTeamName}から${newTeamName}へ電撃移籍。`);
-          if (skipEvent) {
-            if (!Array.isArray(player._pendingPlaySeasonAlerts)) player._pendingPlaySeasonAlerts = [];
-            player._pendingPlaySeasonAlerts.push({ title: "✈️ 【MLB 7月末トレード・デッドライン】電撃移籍！", text: deadlineMsg, btn: "優勝争いへ加わる！" });
-          } else {
-            await showAlertModal("✈️ 【MLB 7月末トレード・デッドライン】電撃移籍！", deadlineMsg, "優勝争いへ加わる！");
-          }
+          await handleSeasonNotificationByPolicy(
+            "career_milestone_major",
+            { title: "✈️ 【MLB 7月末トレード・デッドライン】電撃移籍！", text: deadlineMsg, btn: "優勝争いへ加わる！" },
+            skipEvent,
+            { month: currentMonth, text: `7月末トレードで${newTeamName}へ電撃移籍`, priority: "S", type: "promotion" }
+          );
           monthLog = `<div style="background: #fffaf0; color: #744210; padding: 10px; border-radius: 6px; margin: 8px 0; border-left: 4px solid #dd6b20;"><b>✈️ 【MLB トレード・デッドライン】</b> ${deadlineMsg}</div>` + monthLog;
         }
       }
@@ -5240,12 +5391,12 @@ async function processMonthChunk(skipEvent = false) {
         if (typeof updateUI === "function") updateUI();
         const prospMsg = `優勝争い中の${oldTeamName}が他球団のエース級戦力を獲得するための【交換要員（プロスペクト）】として、再建中の【${newTeamName}】へトレード移籍が決まりました！\n※再建球団ではライバルが少なく、メジャー昇格のチャンスが大きく広がります！`;
         recordCareerHighlight(`🔄 7月末トレード・デッドラインにて、優勝争いの${oldTeamName}から交換要員として${newTeamName}傘下へ移籍。`);
-        if (skipEvent) {
-          if (!Array.isArray(player._pendingPlaySeasonAlerts)) player._pendingPlaySeasonAlerts = [];
-          player._pendingPlaySeasonAlerts.push({ title: "🔄 【7月末トレード】プロスペクト交換要員として移籍！", text: prospMsg, btn: "新天地で昇格を掴む！" });
-        } else {
-          await showAlertModal("🔄 【7月末トレード】プロスペクト交換要員として移籍！", prospMsg, "新天地で昇格を掴む！");
-        }
+        await handleSeasonNotificationByPolicy(
+          "career_milestone_major",
+          { title: "🔄 【7月末トレード】プロスペクト交換要員として移籍！", text: prospMsg, btn: "新天地で昇格を掴む！" },
+          skipEvent,
+          { month: currentMonth, text: `トレード期限で${newTeamName}傘下へ移籍`, priority: "S", type: "promotion" }
+        );
         monthLog = `<div style="background: #ebf8ff; color: #1e40af; padding: 10px; border-radius: 6px; margin: 8px 0; border-left: 4px solid #2563eb;"><b>🔄 【7月末トレード（有望株移籍）】</b> ${prospMsg}</div>` + monthLog;
       }
     }
@@ -5309,11 +5460,12 @@ async function processMonthChunk(skipEvent = false) {
           { label: "契約年俸", value: `${formatMoney(midPromo.newSalary)}円`, tone: "positive" }
         ]
       };
-      if (!skipEvent) {
-        await showAlertModal(midPromo.title, midPromo.message, "2桁背番号で躍動する！", midPromoOpts);
-      } else if (typeof queuePlaySeasonAlert === "function") {
-        queuePlaySeasonAlert(midPromo.title, midPromo.message, "2桁背番号で躍動する！", midPromoOpts);
-      }
+      await handleSeasonNotificationByPolicy(
+        "career_milestone_major",
+        { title: midPromo.title, text: midPromo.message, btn: "2桁背番号で躍動する！", extraOpts: midPromoOpts },
+        skipEvent,
+        { month: currentMonth, text: `支配下選手登録へ昇格（#${midPromo.newNumber}）`, priority: "S", type: "promotion" }
+      );
       const promoHtml = `<div style="background:#f0fff4; color:#276749; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>${midPromo.title}</b><br>${midPromo.message}</div>`;
       document.getElementById("gameLog").innerHTML = promoHtml + document.getElementById("gameLog").innerHTML;
     }
@@ -5330,7 +5482,7 @@ async function processMonthChunk(skipEvent = false) {
   }
   if (player.leagueMode === "MLB") {
     updateMLBSplitEffectiveSalary();
-    if (!isFastForward && player.current1.teamG >= 75 && player.current1.teamG < 162 && !player.nriOptOutCheckedThisYear) {
+    if (player.current1.teamG >= 75 && player.current1.teamG < 162 && !player.nriOptOutCheckedThisYear) {
       await checkJuneMinorOptOut();
     }
   }
@@ -5346,6 +5498,13 @@ async function processMonthChunk(skipEvent = false) {
   updatePlayerRank(player, { latestStats1: player.current1, minScoreFloor: curRankFloor });
   checkMilestones(null, []);
   await checkAndNotifyChallenges(skipEvent);
+  if (Array.isArray(player._pendingMonthStopAlerts) && player._pendingMonthStopAlerts.length > 0 && !skipEvent) {
+    const mAlerts = [...player._pendingMonthStopAlerts];
+    player._pendingMonthStopAlerts = [];
+    for (const ma of mAlerts) {
+      await showAlertModal(ma.title, ma.text, ma.btn || "確認する", { policyKey: ma.policyKey || "severe_injury", forceShow: true });
+    }
+  }
 }
 
 /**
@@ -5408,35 +5567,29 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
       player.uniformNumber = newNum;
       player.salary = Math.max(850, player.salary || 850);
       player.managerTrust = Math.min(72, (player.managerTrust || 45) + 15);
-      if (!skipEvent) {
-        await showAlertModal(
-          "🎉 【831洋將大限】育成洋將 ➔ 正式外国人枠へ緊急昇格！",
-          `8月31日のCPBL外国人最終登録期限直前、2軍での活躍が認められ【${curTeamNameIk}】の正式な外国人登録枠へ昇格しました！\n（背番号 ${oldNum} ➔ ${newNum} / 1軍出場解禁！）`,
-          "1軍のマウンド・打席へ！"
-        );
-      } else if (typeof queuePlaySeasonAlert === "function") {
-        queuePlaySeasonAlert(
-          "🎉 【831洋將大限】育成洋將 ➔ 正式外国人枠へ緊急昇格！",
-          `8月31日のCPBL外国人最終登録期限直前、2軍での活躍が認められ【${curTeamNameIk}】の正式な外国人登録枠へ昇格しました！\n（背番号 ${oldNum} ➔ ${newNum} / 1軍出場解禁！）`,
-          "1軍のマウンド・打席へ！"
-        );
-      }
+      await handleSeasonNotificationByPolicy(
+        "career_milestone_major",
+        {
+          title: "🎉 【831洋將大限】育成洋將 ➔ 正式外国人枠へ緊急昇格！",
+          text: `8月31日のCPBL外国人最終登録期限直前、2軍での活躍が認められ【${curTeamNameIk}】の正式な外国人登録枠へ昇格しました！\n（背番号 ${oldNum} ➔ ${newNum} / 1軍出場解禁！）`,
+          btn: "1軍のマウンド・打席へ！"
+        },
+        skipEvent,
+        { month: 8, text: `CPBL正式外国人枠へ昇格（#${newNum}）`, priority: "S", type: "promotion" }
+      );
       recordCareerHighlight(`🎉 CPBL 831期限直前に育成洋將から正式外国人枠へ昇格（${curTeamNameIk}・背番号${newNum}）。`);
       return `<span style="color:#0f766e; font-weight:bold;">🎉 【831洋將大限】 育成洋將から正式外国人登録枠へ昇格し、1軍出場が解禁されました！</span><br>`;
     } else {
-      if (!skipEvent) {
-        await showAlertModal(
-          "📋 【831洋將大限】育成洋將の正式登録見送り",
-          `8月31日のCPBL外国人最終登録期限を迎えましたが、今回は正式登録枠への昇格が見送られました。\n規定により今季残り試合での1軍昇格・出場は不可となります（来季の昇格を目指し2軍で調整を続けます）。`,
-          "2軍で来季へ備える"
-        );
-      } else if (typeof queuePlaySeasonAlert === "function") {
-        queuePlaySeasonAlert(
-          "📋 【831洋將大限】育成洋將の正式登録見送り",
-          `8月31日のCPBL外国人最終登録期限を迎えましたが、今回は正式登録枠への昇格が見送られました。\n規定により今季残り試合での1軍昇格・出場は不可となります（来季の昇格を目指し2軍で調整を続けます）。`,
-          "2軍で来季へ備える"
-        );
-      }
+      await handleSeasonNotificationByPolicy(
+        "routine_roster_move",
+        {
+          title: "📋 【831洋將大限】育成洋將の正式登録見送り",
+          text: `8月31日のCPBL外国人最終登録期限を迎えましたが、今回は正式登録枠への昇格が見送られました。\n規定により今季残り試合での1軍昇格・出場は不可となります（来季の昇格を目指し2軍で調整を続けます）。`,
+          btn: "2軍で来季へ備える"
+        },
+        skipEvent,
+        { month: 8, text: "CPBL 831期限での正式登録見送り", priority: "A", type: "negative" }
+      );
       return `<span style="color:#b45309; font-weight:bold;">📋 【831洋將大限】 育成洋將の正式登録は見送られました（今季1軍出場不可）。</span><br>`;
     }
   }
@@ -5503,32 +5656,27 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
   const claimKey = claimOffered ? otherKeys[Math.floor(Math.random() * otherKeys.length)] : null;
   const claimTeamName = claimKey ? poolObj[claimKey].name : "";
 
-  if (!skipEvent) {
-    await showAlertModal(
-      isKBO ? `✂️ 【KBO】ウェイバー公示（外国人枠交代）` : `✂️ 【CPBL】831外国人登録期限・枠外通告`,
-      isKBO
+  await handleSeasonNotificationByPolicy(
+    "release_and_survival",
+    {
+      title: isKBO ? `✂️ 【KBO】ウェイバー公示（外国人枠交代）` : `✂️ 【CPBL】831外国人登録期限・枠外通告`,
+      text: isKBO
         ? `${curTeamName}は後半戦に向けた戦力テコ入れとして新外国人選手の獲得を決め、あなたはウェイバー公示（退団）を通告されました……。\n\n【今季成績】 ${perfStr}`
         : `8月31日のCPBL外国人最終登録期限にて、${curTeamName}は最終登録3枠からあなたを外す決断を下しました（831デッドライン退団）……。\n\n【今季成績】 ${perfStr}`,
-      claimOffered ? "ウェイバー結果を確認する" : "現実を受け入れる"
-    );
-  } else if (typeof queuePlaySeasonAlert === "function") {
-    queuePlaySeasonAlert(
-      isKBO ? `✂️ 【KBO】ウェイバー公示（外国人枠交代）` : `✂️ 【CPBL】831外国人登録期限・枠外通告`,
-      isKBO
-        ? `${curTeamName}は後半戦に向けた戦力テコ入れとして新外国人選手の獲得を決め、あなたはウェイバー公示（退団）を通告されました……。\n\n【今季成績】 ${perfStr}`
-        : `8月31日のCPBL外国人最終登録期限にて、${curTeamName}は最終登録3枠からあなたを外す決断を下しました（831デッドライン退団）……。\n\n【今季成績】 ${perfStr}`,
-      claimOffered ? "ウェイバー結果を確認する" : "現実を受け入れる"
-    );
-  }
+      btn: claimOffered ? "ウェイバー結果を確認する" : "現実を受け入れる"
+    },
+    skipEvent
+  );
 
   if (claimOffered && claimKey) {
     let acceptClaim = true;
-    if (!skipEvent) {
+    if (!skipEvent || (typeof shouldStopInFastForward === "function" && shouldStopInFastForward("release_and_survival"))) {
       acceptClaim = await showConfirmModal(
         `🔥 【${labelMode}他球団から獲得オファー！】`,
         `退団通告を受けましたが、同じく外国人枠を探していた【${claimTeamName}】から獲得オファーが届きました！\n\n${claimTeamName}へ移籍してシーズン残りを戦いますか？`,
         `✈️ ${claimTeamName}へ移籍して現役続行！`,
-        "🏠 退団してシーズンを終える（オフ・帰国へ）"
+        "🏠 退団してシーズンを終える（オフ・帰国へ）",
+        { policyKey: "release_and_survival", forceShow: true }
       );
     }
     if (acceptClaim) {
@@ -5539,11 +5687,17 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
       recordPlayerTeamMove(false, false);
       if (typeof updateUI === "function") updateUI();
       recordCareerHighlight(`🔄 ${labelMode}の${deadlineLabel}で${curTeamName}を退団するも、${claimTeamName}に拾われ移籍。`);
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`${labelMode}枠外通告後に${claimTeamName}へ途中移籍`, { month: isKBO ? 7 : 8, priority: "S", type: "promotion" });
+      }
       return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>🔄 【${labelMode}移籍】</b> ${curTeamName}を枠外退団となりましたが、直後に<b>${claimTeamName}</b>が獲得！新天地でシーズン後半戦に挑みます。</div>`;
     }
   }
 
   recordCareerHighlight(`✂️ ${labelMode}の${deadlineLabel}により${curTeamName}を途中退団。`);
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(`${labelMode}の${deadlineLabel}により途中退団`, { month: isKBO ? 7 : 8, priority: "S", type: "injury" });
+  }
   player.asianMidSeasonReleased = true;
   player.isRetired = true;
   return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #e53e3e;"><b>✂️ 【${labelMode}途中退団】</b> ${deadlineLabel}により${curTeamName}を退団することとなりました（${perfStr}）。</div>`;
@@ -5571,6 +5725,8 @@ async function checkJuneMinorOptOut() {
   const curTeamName = getTeamInfo(player.teamKey).name;
   const optDecision = await triggerEvent({
     title: "🗽 6月・オプトアウト権の行使",
+    policyKey: "mlb_roster_rules",
+    forceShow: true,
     text: `${player.current1.teamG}試合消化時点で3A在籍が続いています。\nオプトアウトを行使して他球団での昇格チャンスを探しますか？（オファーがない場合は現球団と再契約）`,
     choices: [
       { label: "🔥 オプトアウトを行使して他球団を探す", value: "optout" },
@@ -5642,10 +5798,14 @@ async function checkJuneMinorOptOut() {
     ? "即時メジャー40人枠登録！"
     : "新天地3Aスタート（監督信頼リセット・昇格チャンス大）";
   recordCareerHighlight(`🔥 6月オプトアウトを行使し、${curTeamName}からMLB ${newTeam.name}へ移籍（${statusMsg}）。`);
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(`6月オプトアウトで${newTeam.name}へ移籍`, { month: 6, priority: "S", type: "promotion" });
+  }
   await showAlertModal(
     `🎉 オプトアウト移籍決定：${newTeam.name}`,
     `オプトアウト行使が実り、【${newTeam.name}】との契約が決定しました！\n\n【起用条件】 ${statusMsg}\n【メジャー年俸】 ${formatMoney(newMajSal)}円 / 3A年俸 ${formatMoney(newMinSal)}円`,
-    "新天地で勝負する！"
+    "新天地で勝負する！",
+    { policyKey: "mlb_roster_rules", forceShow: true }
   );
   document.getElementById("gameLog").innerHTML = `<span style="color: #2b6cb0; font-weight: bold;">🔥 【6月オプトアウト移籍】 ${curTeamName}からMLB ${newTeam.name}へ移籍！（${statusMsg}）</span><br>` + document.getElementById("gameLog").innerHTML;
 }
@@ -5834,11 +5994,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           const claimR5Key = otherR5Keys[Math.floor(Math.random() * otherR5Keys.length)];
           const claimR5Name = mlbTeamsData[claimR5Key].name;
           const r5ClaimMsg = `ルール5ドラフトで加入し26人枠維持義務がありましたが、${curRule5Name}の枠から外れてウェーバー公示にかけられた結果、他球団【${claimR5Name}】がウェーバー・クレームで獲得しました！\nルール5条件（26人枠維持義務）を引き継いだまま新天地へ移籍します（${curRule5Name} ➔ ${claimR5Name} メジャー26人枠）。`;
-          if (!skipEvent) {
-            await showAlertModal("📡 【MLB ルール5】ウェーバー・クレーム移籍！", r5ClaimMsg, `${claimR5Name}の26人枠へ合流`);
-          } else if (typeof queuePlaySeasonAlert === "function") {
-            queuePlaySeasonAlert("📡 【MLB ルール5】ウェーバー・クレーム移籍！", r5ClaimMsg, `${claimR5Name}の26人枠へ合流`);
-          }
+          await handleSeasonNotificationByPolicy(
+            "mlb_roster_rules",
+            { title: "📡 【MLB ルール5】ウェーバー・クレーム移籍！", text: r5ClaimMsg, btn: `${claimR5Name}の26人枠へ合流` },
+            skipEvent,
+            { text: `ルール5・ウェーバーで${claimR5Name}へ移籍`, priority: "S", type: "promotion" }
+          );
           recordMidSeasonTransferStint(player.teamKey, "MLB", "ルール5・ウェーバー移籍");
           player.teamKey = claimR5Key;
           player.tradedMidSeasonThisYear = true;
@@ -5857,11 +6018,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>📡 【ルール5・ウェーバー移籍】</b><br>${curRule5Name}の26人枠から外れてウェーバー公示されましたが、${claimR5Name}がクレーム獲得！ルール5条件を引き継ぎメジャー26人枠へ移籍しました。</div>`;
         }
         const r5Msg = `ルール5ドラフトで加入し26人枠維持義務がありましたが、不振により枠から外れて他球団ウェーバーを通過したため、規定に基づき旧球団【${origName}】へ返還されます！\n（${curRule5Name} ➔ ${origName} 傘下3Aマイナー）`;
-        if (!skipEvent) {
-          await showAlertModal("🔙 【MLB ルール5返還（Rule 5 Return）】", r5Msg, `${origName}傘下3Aへ戻る`);
-        } else if (typeof queuePlaySeasonAlert === "function") {
-          queuePlaySeasonAlert("🔙 【MLB ルール5返還（Rule 5 Return）】", r5Msg, `${origName}傘下3Aへ戻る`);
-        }
+        await handleSeasonNotificationByPolicy(
+          "mlb_roster_rules",
+          { title: "🔙 【MLB ルール5返還（Rule 5 Return）】", text: r5Msg, btn: `${origName}傘下3Aへ戻る` },
+          skipEvent,
+          { text: `ルール5返還規定により${origName}傘下3Aへ返還`, priority: "S", type: "negative" }
+        );
         recordMidSeasonTransferStint(player.teamKey, "MLB", "ルール5返還");
         player.teamKey = origKey;
         player.mlbSameTeamYears = 0;
@@ -5884,15 +6046,13 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
 
       // ② サービスタイム5年以上：本人のマイナー降格同意が必要
       if (typeof hasMlbMinorDemotionConsentRight === "function" && hasMlbMinorDemotionConsentRight(player)) {
-        let consentDemote = false;
-        if (!isFastForward) {
-          consentDemote = await showConfirmModal(
-            "🛡️ 【MLB】マイナー降格拒否権の行使判断（サービスタイム5年以上）",
-            `サービスタイム5年以上（${srvYears}年）のマイナー降格拒否権を保有していますが、球団からマイナー（3A）への降格を打診されました。\n\nマイナー降格に同意して3Aで再調整するか、降格を拒否してFA/DFA手続きへ進むかを選択してください。`,
-            "⬇️ マイナー降格に同意する（3A残留）",
-            "🚪 降格を拒否してFA/DFA手続きへ"
-          );
-        }
+        const consentDemote = await showConfirmModal(
+          "🛡️ 【MLB】マイナー降格拒否権の行使判断（サービスタイム5年以上）",
+          `サービスタイム5年以上（${srvYears}年）のマイナー降格拒否権を保有していますが、球団からマイナー（3A）への降格を打診されました。\n\nマイナー降格に同意して3Aで再調整するか、降格を拒否してFA/DFA手続きへ進むかを選択してください。`,
+          "⬇️ マイナー降格に同意する（3A残留）",
+          "🚪 降格を拒否してFA/DFA手続きへ",
+          { policyKey: "mlb_roster_rules", forceShow: true }
+        );
         if (consentDemote) {
           if (typeof canOptionMlbPlayerToMinors === "function" && canOptionMlbPlayerToMinors(player)) {
             player._mlbOptionDemotionsThisSeason = (player._mlbOptionDemotionsThisSeason || 0) + 1;
@@ -5943,8 +6103,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
         player.managerTrust = Math.max(20, (player.managerTrust || 50) - 18);
         const msg = `メジャーでの調整・枠繰りにより、球団から傘下マイナー（3A）へのオプション降格を通告されました…。（残りオプション: ${player.mlbOptionsRemaining}回 / 今季降格 ${player._mlbOptionDemotionsThisSeason}/5回）`;
-        if (!skipEvent) await showAlertModal("⬇️ 【MLB】マイナー（3A）オプション降格通告", msg, "3Aから這い上がる");
-        else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert("⬇️ 【MLB】マイナー（3A）オプション降格通告", msg, "3Aから這い上がる");
+        await handleSeasonNotificationByPolicy(
+          "routine_roster_move",
+          { title: "⬇️ 【MLB】マイナー（3A）オプション降格通告", text: msg, btn: "3Aから這い上がる" },
+          skipEvent,
+          { text: "MLBから3Aへオプション降格", priority: "A", type: "negative" }
+        );
         return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>⬇️ 【MLB】3Aオプション降格</b><br>${msg}</div>`;
       }
 
@@ -6026,8 +6190,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         updateMLBSplitEffectiveSalary();
         player.managerTrust = Math.min(70, (player.managerTrust || 45) + 5);
         const msg = "ドミニカ・サマーリーグ（DSL）での成長が認められ、米国本土の【ルーキーリーグ（R）】へ昇格しました！";
-        if (!skipEvent) await showAlertModal("⬆️ 【MLBマイナー】本土ルーキー（R）昇格！", msg, "米国本土で勝負する");
-        else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert("⬆️ 【MLBマイナー】本土ルーキー（R）昇格！", msg, "米国本土で勝負する");
+        await handleSeasonNotificationByPolicy(
+          "routine_roster_move",
+          { title: "⬆️ 【MLBマイナー】本土ルーキー（R）昇格！", text: msg, btn: "米国本土で勝負する" },
+          skipEvent,
+          { text: "DSLから米国本土ルーキー（R）へ昇格", priority: "A", type: "promotion" }
+        );
         return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>⬆️ 【MLB】DSL→本土R昇格！</b><br>${msg}</div>`;
       }
       const dslAge = player.age || 16;
@@ -6058,8 +6226,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         updateMLBSplitEffectiveSalary();
         player.managerTrust = Math.min(70, (player.managerTrust || 45) + 6);
         const msg = "ルーキーリーグでの活躍と順応が認められ、【1A（シングルA）】への昇格が決まりました！";
-        if (!skipEvent) await showAlertModal("⬆️ 【MLBマイナー】1A（シングルA）昇格！", msg, "1Aで実力を示す");
-        else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert("⬆️ 【MLBマイナー】1A（シングルA）昇格！", msg, "1Aで実力を示す");
+        await handleSeasonNotificationByPolicy(
+          "routine_roster_move",
+          { title: "⬆️ 【MLBマイナー】1A（シングルA）昇格！", text: msg, btn: "1Aで実力を示す" },
+          skipEvent,
+          { text: "マイナー1A（シングルA）へ昇格", priority: "A", type: "promotion" }
+        );
         return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>⬆️ 【MLB】1A昇格！</b><br>${msg}</div>`;
       }
       const minorCutR = await handleMlbMinorReleaseCheck("R", lvlStats, lvlOps, lvlEra, avgAbilityM, skipEvent);
@@ -6089,8 +6261,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         updateMLBSplitEffectiveSalary();
         player.managerTrust = Math.min(75, (player.managerTrust || 45) + 8);
         const msg = "1Aでの好成績と総合力が認められ、プロスペクトが集う【2A（ダブルA）】への昇格が決まりました！";
-        if (!skipEvent) await showAlertModal("⬆️ 【MLBマイナー】2A（ダブルA）昇格！", msg, "2Aでさらにアピールする");
-        else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert("⬆️ 【MLBマイナー】2A（ダブルA）昇格！", msg, "2Aでさらにアピールする");
+        await handleSeasonNotificationByPolicy(
+          "routine_roster_move",
+          { title: "⬆️ 【MLBマイナー】2A（ダブルA）昇格！", text: msg, btn: "2Aでさらにアピールする" },
+          skipEvent,
+          { text: "マイナー2A（ダブルA）へ昇格", priority: "A", type: "promotion" }
+        );
         return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>⬆️ 【MLB】2A昇格！</b><br>${msg}</div>`;
       }
       if (demoteToR && Math.random() < 0.55) {
@@ -6101,7 +6277,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         updateMLBSplitEffectiveSalary();
         player.managerTrust = Math.max(15, (player.managerTrust || 45) - 6);
         const msg = "1Aでの不振が続き、【ルーキーリーグ（R）】へ再調整のため降格となりました…。";
-        if (!skipEvent) await showAlertModal("⬇️ 【MLBマイナー】ルーキーリーグ降格通告", msg, "基礎からやり直す");
+        await handleSeasonNotificationByPolicy(
+          "routine_roster_move",
+          { title: "⬇️ 【MLBマイナー】ルーキーリーグ降格通告", text: msg, btn: "基礎からやり直す" },
+          skipEvent,
+          { text: "1Aからルーキーリーグ（R）へ降格", priority: "A", type: "negative" }
+        );
         return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>⬇️ 【MLB】ルーキーリーグ降格</b><br>${msg}</div>`;
       }
       const minorCut1A = await handleMlbMinorReleaseCheck("1A", lvlStats, lvlOps, lvlEra, avgAbilityM, skipEvent);
@@ -6131,12 +6312,14 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         jumpToMajor = false;
       }
       if (jumpToMajor && Math.random() < 0.18) {
+        const isFirstMaj2A = !player._firstMlbHighlightRecorded;
         player.mlbRosterStatus = "MAJOR";
         if ((player.mlbMajorSeasonsCount || 0) === 0) player.mlbMajorSeasonsCount = 1;
         player.mlbMinorLevel = "3A";
         player.mlbYearsAtCurrentLevel = 1;
         player.mlbLevelStartStats = saveLevelSnap();
         player.mlbHasReached40Man = true;
+        player._firstMlbHighlightRecorded = true;
         if (player.mlbContractType === "MINOR_INVITE") player.mlbContractType = "SPLIT_CONTRACT";
         player.mlbMajorSalary = Math.max(12000, player.mlbMajorSalary || 12000);
         updateMLBSplitEffectiveSalary();
@@ -6144,8 +6327,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         player.managerTrust = Math.min(78, (player.managerTrust || 50) + 18);
         const msg = `2Aでの圧巻の活躍により、3Aを経由せず【メジャー（40人枠）へ飛び級昇格】が決まりました！！\nメジャー昇格に伴い契約条件がメジャー年俸（${formatMoney(player.salary)}円）へ切り替わりました。`;
         recordCareerHighlight("🚀 MLB 2Aから3Aを経ずに飛び級でメジャー昇格（コールアップ）を達成！");
-        if (!skipEvent) await showAlertModal("🚀 【MLB】2Aからメジャー飛び級昇格！！", msg, "いざメジャーの舞台へ！");
-        else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert("🚀 【MLB】2Aからメジャー飛び級昇格！！", msg, "いざメジャーの舞台へ！");
+        await handleSeasonNotificationByPolicy(
+          "career_milestone_major",
+          { title: "🚀 【MLB】2Aからメジャー飛び級昇格！！", text: msg, btn: "いざメジャーの舞台へ！" },
+          skipEvent,
+          { text: isFirstMaj2A ? "2Aから飛び級で初MLB昇格を果たす" : "2Aからメジャーへ飛び級昇格", priority: "S", type: "promotion" }
+        );
         return `<div style="background:#f0fff4; color:#2f855a; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>🚀 【MLB】2A→メジャー飛び級昇格！</b><br>${msg}</div>`;
       }
       if (promoteTo3A) {
@@ -6156,8 +6343,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         updateMLBSplitEffectiveSalary();
         player.managerTrust = Math.min(75, (player.managerTrust || 45) + 10);
         const msg = "2Aでの好成績と実力が評価され、メジャー直前の【3A（トリプルA）】昇格が決まりました！";
-        if (!skipEvent) await showAlertModal("⬆️ 【MLBマイナー】3A（トリプルA）昇格！", msg, "メジャーまであと一歩！");
-        else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert("⬆️ 【MLBマイナー】3A（トリプルA）昇格！", msg, "メジャーまであと一歩！");
+        await handleSeasonNotificationByPolicy(
+          "routine_roster_move",
+          { title: "⬆️ 【MLBマイナー】3A（トリプルA）昇格！", text: msg, btn: "メジャーまであと一歩！" },
+          skipEvent,
+          { text: "マイナー3A（トリプルA）へ昇格", priority: "A", type: "promotion" }
+        );
         return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>⬆️ 【MLB】3A昇格！</b><br>${msg}</div>`;
       }
       if (demoteTo1A && Math.random() < 0.72) {
@@ -6168,7 +6359,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         updateMLBSplitEffectiveSalary();
         player.managerTrust = Math.max(15, (player.managerTrust || 45) - 8);
         const msg = "2Aでの深刻な成績不振が続き、【1A（シングルA）】へ再調整のため降格となりました…。";
-        if (!skipEvent) await showAlertModal("⬇️ 【MLBマイナー】1A降格通告", msg, "1Aから出直す");
+        await handleSeasonNotificationByPolicy(
+          "routine_roster_move",
+          { title: "⬇️ 【MLBマイナー】1A降格通告", text: msg, btn: "1Aから出直す" },
+          skipEvent,
+          { text: "2Aから1Aへ降格", priority: "A", type: "negative" }
+        );
         return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>⬇️ 【MLB】1A降格</b><br>${msg}</div>`;
       }
       const minorCut2A = await handleMlbMinorReleaseCheck("2A", lvlStats, lvlOps, lvlEra, avgAbilityM, skipEvent);
@@ -6233,10 +6429,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
       }
     }
     if (isDominating3A || isEmergencyCallup3A) {
+      const isFirstMaj3A = !player._firstMlbHighlightRecorded && (player.career1?.g || 0) === 0;
       player.mlbRosterStatus = "MAJOR";
       if ((player.mlbMajorSeasonsCount || 0) === 0) player.mlbMajorSeasonsCount = 1;
       player.mlbLevelStartStats = saveLevelSnap();
       player.mlbHasReached40Man = true;
+      player._firstMlbHighlightRecorded = true;
       if (player.mlbContractType === "MINOR_INVITE") {
         player.mlbContractType = "SPLIT_CONTRACT";
       }
@@ -6250,8 +6448,25 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           ? "3Aでの好投と総合力が認められ、メジャー（40人枠）昇格が決まりました！"
           : "3Aでの好成績と攻守の貢献が認められ、メジャー（40人枠）昇格が決まりました！");
       const msg = `${baseCallupMsg}\nメジャー昇格に伴い契約条件がメジャー年俸（${formatMoney(player.salary)}円）へ切り替わりました。`;
-      if (!skipEvent) await showAlertModal(isEmergencyCallup3A ? "🚑⬆️ 【MLB】緊急補充コールアップ！" : "⬆️ 【MLB】メジャー昇格（コールアップ）！", msg, "メジャーの舞台へ！");
-      else if (typeof queuePlaySeasonAlert === "function") queuePlaySeasonAlert(isEmergencyCallup3A ? "🚑⬆️ 【MLB】緊急補充コールアップ！" : "⬆️ 【MLB】メジャー昇格（コールアップ）！", msg, "メジャーの舞台へ！");
+      if (isFirstMaj3A) {
+        recordCareerHighlight("🗽 3Aでの活躍が認められ、念願のメジャー（40人枠）初昇格を果たす！");
+      }
+      await handleSeasonNotificationByPolicy(
+        isFirstMaj3A ? "career_milestone_major" : "routine_roster_move",
+        {
+          title: isFirstMaj3A
+            ? "🗽 【MLB】念願のメジャー初昇格（コールアップ）！"
+            : (isEmergencyCallup3A ? "🚑⬆️ 【MLB】緊急補充コールアップ！" : "⬆️ 【MLB】メジャー昇格（コールアップ）！"),
+          text: msg,
+          btn: "メジャーの舞台へ！"
+        },
+        skipEvent,
+        {
+          text: isFirstMaj3A ? "念願の初MLB昇格を果たす" : "3Aからメジャー昇格（コールアップ）",
+          priority: isFirstMaj3A ? "S" : "A",
+          type: "promotion"
+        }
+      );
       return `<div style="background:#f0fff4; color:#2f855a; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>${isEmergencyCallup3A ? "🚑⬆️ 【MLB】緊急コールアップ！" : "⬆️ 【MLB】メジャー昇格！"}</b><br>${msg}</div>`;
     }
     if (demoteTo2A && Math.random() < 0.72) {
@@ -6262,7 +6477,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
       updateMLBSplitEffectiveSalary();
       player.managerTrust = Math.max(18, (player.managerTrust || 45) - 8);
       const msg = "3Aでの打撃・投球不振が続き、【2A（ダブルA）】へ降格となりました…。";
-      if (!skipEvent) await showAlertModal("⬇️ 【MLBマイナー】2A降格通告", msg, "2Aで立て直す");
+      await handleSeasonNotificationByPolicy(
+        "routine_roster_move",
+        { title: "⬇️ 【MLBマイナー】2A降格通告", text: msg, btn: "2Aで立て直す" },
+        skipEvent,
+        { text: "3Aから2Aへ降格", priority: "A", type: "negative" }
+      );
       return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>⬇️ 【MLB】2A降格</b><br>${msg}</div>`;
     }
     // 40人枠入りのまま3Aにいる当落線上の選手（35〜40番目）は新戦力補強・60日IL復帰による押し出しDFA対象
@@ -6398,12 +6618,18 @@ async function handleMlbMinorReleaseCheck(curLevel, lvlStats, lvlOps, lvlEra, av
   await showAlertModal(
     `✂️ 【MLBマイナー】契約解除（リリース）通告`,
     `${phaseLabel}に伴い、${curTeamName}傘下（${curLevel}）から自由契約（リリース）を通告されました。\n\nマイナー契約にはDFAのような猶予期間やウェイバー公示がなく、即座に自由契約となります。次の進路を選択してください。`,
-    "次の進路を選ぶ"
+    "次の進路を選ぶ",
+    { policyKey: "mlb_roster_rules", forceShow: true }
   );
   recordCareerHighlight(`✂️ ${phaseLabel}により${curTeamName}傘下(${curLevel})を自由契約（リリース）。`);
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(`${curTeamName}傘下(${curLevel})をリリース`, { priority: "S", type: "injury" });
+  }
 
   const nextChoice = await triggerEvent({
     title: "🧭 マイナー自由契約（リリース）後の進路選択",
+    policyKey: "mlb_roster_rules",
+    forceShow: true,
     text: `${curTeamName}傘下をリリースされました。他球団探索とセカンドキャリアを比較して次の進路を選択してください。`,
     choices: [
       { label: `🗽 他球団のマイナー契約（${curLevel}・招待選手）オファーを探す`, value: "minor_offer" },
@@ -6507,13 +6733,14 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
 
   if (Math.random() >= callupProb) return "";
 
-  const isFirstMajor = !player.mlbHasReached40Man && (player.career1?.g || 0) === 0;
+  const isFirstMajor = (!player._firstMlbHighlightRecorded) && !player.mlbHasReached40Man && (player.career1?.g || 0) === 0;
   const wasOn40Man = Boolean(player.mlbHasReached40Man);
   player.mlbRosterStatus = "MAJOR";
   if ((player.mlbMajorSeasonsCount || 0) === 0) player.mlbMajorSeasonsCount = 1;
   player.mlbMinorLevel = "3A";
   player.mlbYearsAtCurrentLevel = 1;
   player.mlbHasReached40Man = true;
+  player._firstMlbHighlightRecorded = true;
   player.mlbSeptemberCallupThisYear = true;
   player.mlbSeptemberFirst40ManThisYear = !wasOn40Man;
   if (player.mlbContractType === "MINOR_INVITE") {
@@ -6531,12 +6758,17 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
   const callupMsg = `9月のロースター拡大枠（セプテンバー・コールアップ）に伴い、${curLevel}での活躍（${perfSummary}）が認められてメジャー昇格が決まりました！\nシーズン終盤のメジャーの舞台で爪痕を残しましょう！`;
   recordCareerHighlight(`🌟 9月ロースター拡大（セプテンバー・コールアップ）で${curLevel}から${isFirstMajor ? "メジャー初昇格" : "メジャー昇格"}！`);
 
-  if (skipEvent) {
-    if (!Array.isArray(player._pendingPlaySeasonAlerts)) player._pendingPlaySeasonAlerts = [];
-    player._pendingPlaySeasonAlerts.push({ title: callupTitle, text: callupMsg, btn: "メジャーの舞台へ！" });
-  } else {
-    await showAlertModal(callupTitle, callupMsg, "メジャーの舞台へ！");
-  }
+  await handleSeasonNotificationByPolicy(
+    isFirstMajor ? "career_milestone_major" : "routine_roster_move",
+    { title: callupTitle, text: callupMsg, btn: "メジャーの舞台へ！" },
+    skipEvent,
+    {
+      month: 9,
+      text: isFirstMajor ? "9月拡大枠で念願の初MLB昇格を果たす" : "9月拡大枠でメジャー昇格",
+      priority: isFirstMajor ? "S" : "A",
+      type: "promotion"
+    }
+  );
 
   return `<div style="background:#f0fff4; color:#2f855a; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>${callupTitle}</b><br>${callupMsg}</div>`;
 }
@@ -6545,8 +6777,7 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
  * 3A/2Aで活躍中の「4A選手」に対する、NPB/KBO/CPBLからのシーズン中バイアウト（譲渡金移籍）オファー判定
  */
 async function checkAsianBuyoutOfferFor4A(prevTeamG, skipEvent = false) {
-  const isFastForward = typeof isFastForwardMode !== "undefined" && Boolean(isFastForwardMode);
-  if (isFastForward || !player || player.leagueMode !== "MLB" || player.mlbRosterStatus !== "MINORS") return "";
+  if (!player || player.leagueMode !== "MLB" || player.mlbRosterStatus !== "MINORS") return "";
   // MLBメジャー契約（40人枠内）または高年俸（1億円以上）の選手にはバイアウト引き抜きを発生させない
   if (player.mlbContractType === "MAJOR_GUARANTEED" || player.mlbContractType === "MAJOR" || player.mlbRosterStatus === "40MAN" || (player.salary || 0) >= 10000) return "";
   // NPB等からMLBへ移籍した初年度（MLB在籍1年目）は昇格争いに専念し、バイアウト引き抜きを発生させない
@@ -6611,6 +6842,8 @@ async function checkAsianBuyoutOfferFor4A(prevTeamG, skipEvent = false) {
 
   const choice = await triggerEvent({
     title: `🌏 【4A選手引き抜き】${targetLg}球団からバイアウト移籍オファー！`,
+    policyKey: "mlb_roster_rules",
+    forceShow: true,
     text: `${buyoutReasonLine}\n\n${curLevel}での活躍（${perfTxt}）に注目した${targetLg}の【${tm.name}】が、現MLB球団へ譲渡金（バイアウト ${formatMoney(buyoutFee)}円）を支払ってでも「主軸助っ人」として獲得したいと打診してきました！\n\n`
       + `【提示条件】 単年 年俸 ${formatMoney(offerSal)}円（${slotLabel4A} / ${buyoutValuation}）\n`
       + `※現在の年俸（${formatMoney(player.salary || 560)}円）との比較を踏まえ、海を渡りアジアで勝負するか、MLB昇格の夢を追い続けるかを選択できます。`,
@@ -6640,6 +6873,9 @@ async function checkAsianBuyoutOfferFor4A(prevTeamG, skipEvent = false) {
   });
   if (typeof updateUI === "function") updateUI();
   recordCareerHighlight(`🌏 ${curLevel}（4A）からバイアウト移籍で${targetLg}・${tm.name}へ助っ人入団（年俸${formatMoney(offerSal)}円）。`);
+  if (typeof recordSeasonHighlight === "function") {
+    recordSeasonHighlight(`4Aバイアウトで${targetLg}・${tm.name}へ移籍`, { month: buyoutMonth, priority: "S", type: "promotion" });
+  }
   return `<div style="background:#eff6ff; color:#1e40af; padding:10px 14px; border-radius:6px; margin:8px 0; border-left:5px solid #2563eb;"><b>✈️ 【${targetLg}助っ人移籍成立！】</b> ${tm.name}がバイアウトを支払い獲得決定！（年俸 ${formatMoney(offerSal)}円）</div>`;
 }
 
@@ -6710,6 +6946,8 @@ async function handleMlbMidSeasonDFA(srvYears, opts = {}) {
   if (typeof updateUI === "function") updateUI();
   const dfaChoice = await triggerEvent({
     title: "🚨 【MLB】即DFA通告（40人枠外し）",
+    policyKey: "mlb_roster_rules",
+    forceShow: true,
     text: `${dfaLead}\n【状況】${refusalBasis}${deadlineNoteDfa}\n今後の去就を選択してください。`,
     choices: dfaChoices
   });
@@ -6785,12 +7023,16 @@ async function handleMlbMidSeasonDFA(srvYears, opts = {}) {
       recordCareerHighlight(isJourneyman
         ? `🧳 1季で複数球団を渡り歩く${waiverMoveLabel}（今季${player._mlbWaiverClaimsThisYear}球団目・${newTeamName}）。`
         : `📡 ${curTeamName}からDFA通告後、${waiverMoveLabel}経由でMLB ${newTeamName}へ電撃移籍。`);
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`DFA・${waiverMoveLabel}で${newTeamName}へ移籍`, { priority: "S", type: "promotion" });
+      }
       await showAlertModal(
         isJourneyman
           ? `🧳 ジャーニーマン移籍（今季${player._mlbWaiverClaimsThisYear}球団目）：${newTeamName}`
           : `🎉 ${isAfterTradeDeadline ? "ウェーバー・クレーム獲得成立" : "ウェイバー獲得成立"}：${newTeamName}`,
         claimMsg,
-        "新天地で再起する！"
+        "新天地で再起する！",
+        { policyKey: "mlb_roster_rules", forceShow: true }
       );
       return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>${isJourneyman ? `🧳 【DFA→${waiverMoveLabel}たらい回し移籍】` : `📡 【DFA→${waiverMoveLabel}】`}</b><br>${curTeamName}でのDFA公示を経て、MLB【${newTeamName}】が獲得しました！${isAfterPsDeadline ? "（8月31日以降移籍のためPS出場資格外）" : ""}</div>`;
     }
@@ -6801,7 +7043,8 @@ async function handleMlbMidSeasonDFA(srvYears, opts = {}) {
       await showAlertModal(
         "🚪 ウェイバー不成立 → 自由契約（リリース）",
         `年俸や年齢・チーム編成面の兼ね合いから他球団は獲得を見送り、${curTeamName}も3Aへ残さず自由契約（リリース）とする決断を下しました。`,
-        "今後の進路を選ぶ"
+        "今後の進路を選ぶ",
+        { policyKey: "mlb_roster_rules", forceShow: true }
       );
     } else {
       const outrightNote = (srvYears >= 3 || (player.mlbOutrightedCount || 0) >= 1)
@@ -7111,8 +7354,9 @@ async function playSeason() {
       await wrapUpSeason(true);
     } else if (player.isRetired) {
       await wrapUpSeason(true);
-    } else if (!player.isRetired && (player.current1.teamG || 0) >= getSeasonGames()) {
-      if (!player.retireAtSeasonEnd) {
+    }
+    if (!player.isRetired && (player.current1.teamG || 0) >= getSeasonGames()) {
+      if (!player.retireAtSeasonEnd && !(typeof shouldSkipInFastForward === "function" && shouldSkipInFastForward("routine_month_popup"))) {
         const evPool = buildSeasonEventPool();
         const pickedEv = pickSeasonEventFromPool(evPool);
         if (pickedEv) {
@@ -7135,6 +7379,7 @@ async function playSeason() {
     console.error("playSeason中にエラーが発生しました:", err);
   } finally {
     delete player._pendingPlaySeasonAlerts;
+    delete player._pendingMonthStopAlerts;
     isProcessing = false;
     setActionButtonsDisabled(false);
   }

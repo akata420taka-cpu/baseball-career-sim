@@ -1368,7 +1368,8 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
       await showAlertModal(
         "💐 功労者の引退セレモニー",
         `${teamDisp}の功労者として盛大な引退試合が開かれ、スタンドのファンから万雷の拍手に見送られてユニフォームを脱ぎました。\n（進路決定：${scLegend}）`,
-        "現役生活を終える"
+        "現役生活を終える",
+        { policyKey: "release_and_survival", forceShow: true }
       );
       return {
         retired: true,
@@ -1380,7 +1381,8 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     await showAlertModal(
       "🔥 引退勧告を固辞・自由契約へ",
       `「まだグラウンドで勝負したい！」と${teamDisp}からの引退勧告・指導者ポストを断り、自ら自由契約となって他球団からのオファーを待つ道を選びました！`,
-      "移籍先を探す！"
+      "移籍先を探す！",
+      { policyKey: "release_and_survival", forceShow: true }
     );
     return await startReleaseAndTryoutFlow("FREE_AGENT_BY_RECOMMEND", teamDisp, evaluation);
   }
@@ -1553,7 +1555,8 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
       await showAlertModal(
         "📭 自由契約：直接オファーなし",
         "自由契約となりましたが、他球団からの直接の獲得オファーは届きませんでした…。\n現役続行を懸けて選手会主催 合同トライアウト／球団個別テストおよび海外リーグの探索判断へ進みます。",
-        "選手会主催 合同トライアウト／球団個別テストへ"
+        "選手会主催 合同トライアウト／球団個別テストへ",
+        { policyKey: "tryout_and_career_path", forceShow: true }
       );
     }
     npbReleaseRates = {
@@ -1661,7 +1664,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
           ? `🏥 自由契約を経て${resTeamName}とリハビリ育成契約を締結（背番号#${player.uniformNumber}${prevUniRes}）。`
           : `🌱 戦力外通告後の育成打診を受け入れ${resTeamName}と育成再契約（背番号#${player.uniformNumber}${prevUniRes}）。`;
         recordCareerHighlight(resLogTxt);
-        await showAlertModal("🌱 育成再契約を締結", resMsg, "支配下復帰を目指す");
+        await showAlertModal("🌱 育成再契約を締結", resMsg, "支配下復帰を目指す", { policyKey: "release_and_survival", forceShow: true });
         return {
           retired: false,
           log: `<span style="color: #047857; font-weight: bold; font-size: 14px;">🌱 【育成再契約】 ${resMsg}（理由: ${cutReasonText}）</span><br>`
@@ -3354,6 +3357,10 @@ async function simulateMexicanLeague(startAge = (player && player.age) || 25) {
     player.current1 = createStatObject(player.isPitcher);
     player.current2 = createStatObject(player.isPitcher);
     player.currentMonthlyStats = [];
+    if (!isMidSeasonJoin) {
+      if (typeof resetSeasonHighlights === "function") resetSeasonHighlights(false);
+      else player.seasonHighlights = [];
+    }
     player._inOffseasonWrap = false;
     if (isMidSeasonJoin && player.current1) {
       const maxG = typeof getSeasonGames === "function" ? getSeasonGames() : 143;
@@ -3963,7 +3970,8 @@ async function simulateOverseasSurvivalForNPBReturn(routeType) {
       await showAlertModal(
         `🎉 ${cfg.label}からNPB復帰オファー！！`,
         `${cfg.label}【${pickedTeam}】での活躍がNPB球団の目に留まり、${oldTagSurv}【${newTeamName}】から獲得オファーが届きました！\n\n【今季成績（${player.age}歳）】 ${seasonRes.summaryText}${titleStr}\n【復帰先球団】 ${oldTagSurv}${newTeamName}（${contractKindLabel}・${yrSurvTxt} / 年俸${formatMoney(offeredSalary)}円${totSurvTxt}）`,
-        "NPBの舞台へ返り咲く！"
+        "NPBの舞台へ返り咲く！",
+        { policyKey: "tryout_and_career_path", forceShow: true }
       );
       return {
         retired: false,
@@ -4011,7 +4019,8 @@ async function simulateOverseasSurvivalForNPBReturn(routeType) {
       await showAlertModal(
         `🌏 ${cfg.label}・現役引退（${player.age}歳）`,
         `${cfg.label}【${pickedTeam}】で最後まで戦い抜き、現役引退を決断しました。\n\n【最終年成績（${player.age}歳）】 ${seasonRes.summaryText}${titleStr}`,
-        "引退を受け入れる"
+        "引退を受け入れる",
+        { policyKey: "tryout_and_career_path", forceShow: true }
       );
     }
 
@@ -4273,6 +4282,8 @@ async function simulateIndependentLeagueForNPBReturn(opts = {}) {
     player.current1 = createStatObject(player.isPitcher);
     player.current2 = createStatObject(player.isPitcher);
     player.currentMonthlyStats = [];
+    if (typeof resetSeasonHighlights === "function") resetSeasonHighlights(false);
+    else player.seasonHighlights = [];
     recordCareerHighlight(`⚾ ${entryRouteText}を経て日本独立L（${indieTeam}・${retIndieProf.leagueLevelLabel || "中堅L"}）へ入団し、再起を図る。`);
     return {
       retired: false,
@@ -4406,7 +4417,8 @@ async function simulateIndependentLeagueForNPBReturn(opts = {}) {
       await showAlertModal(
         `🎉 ${indiePlaceLabel}から${targetLeagueLabel}復帰オファー！！`,
         `${indiePlaceLabel}【${indieTeam}】での1年間の奮闘がスカウトの目に留まり、【${newTeamName}】から獲得オファーが届きました！\n\n【今季成績（${player.age}歳）】 ${seasonRes.summaryText}${titleStr}\n【復帰先球団】 ${newTeamName}（${contractKindLabel} / 年俸${formatMoney(offeredSalary)}円）`,
-        `${targetLeagueLabel}の舞台へ返り咲く！`
+        `${targetLeagueLabel}の舞台へ返り咲く！`,
+        { policyKey: "tryout_and_career_path", forceShow: true }
       );
       player.indieYearsInRow = 0;
       return {
@@ -4505,7 +4517,8 @@ async function simulateIndependentLeagueForNPBReturn(opts = {}) {
       await showAlertModal(
         `😢 ${indiePlaceLabel}・${targetLeagueLabel}復帰断念（現役引退）`,
         `独立リーグ【${indieTeam}】でNPB復帰を目指して最後まで戦い抜きましたが、NPB球団からのオファーは届かず、現役引退を決断しました。\n\n【今季独立L成績（${player.age}歳）】 ${seasonRes.summaryText}${titleStr}`,
-        "引退を受け入れる"
+        "引退を受け入れる",
+        { policyKey: "tryout_and_career_path", forceShow: true }
       );
     }
 
