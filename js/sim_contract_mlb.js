@@ -1,4 +1,213 @@
 /**
+ * NPB1軍での継続的な活躍期間（年数・連続性・主力級シーズン数）を評価する
+ */
+function evaluateNpbActiveTrackRecord(p = player, lastSeasonStats = null, lastTitles = []) {
+  const empty = {
+    npbSeasonsTotal: 0,
+    activeYearsTotal: 0,
+    strongYearsTotal: 0,
+    consecutiveActiveYears: 0,
+    activeYearsInLast4: 0,
+    activeYearsInLast3: 0,
+    hasSustained3Years: false,
+    hasSustained2Years: false,
+    latestSeasonActive: false,
+    latestSeasonStrong: false
+  };
+  if (!p) return empty;
+
+  const isValidTitle = (t) => {
+    if (!t) return false;
+    if (typeof isValidPreTransferNpbSeasonTitle === "function") {
+      return isValidPreTransferNpbSeasonTitle(t);
+    }
+    const nm = typeof t === "string" ? t : String(t.name || "");
+    return Boolean(nm) && !/月間MVP|2軍|二軍|ファーム|イースタン|ウエスタン|兵役完了/.test(nm);
+  };
+
+  const addNumericStats = (dst, src) => {
+    if (!src || typeof src !== "object") return;
+    for (const k of Object.keys(src)) {
+      if (k === "teamG") continue;
+      const v = src[k];
+      if (typeof v === "number" && Number.isFinite(v)) {
+        dst[k] = (typeof dst[k] === "number" ? dst[k] : 0) + v;
+      }
+    }
+  };
+
+  const byYear = new Map();
+  const allYearsSet = new Set();
+  const hist = Array.isArray(p.history) ? p.history : [];
+
+  hist.forEach((h, idx) => {
+    if (!h) return;
+    const yr = h.year != null ? h.year : `idx_${idx}`;
+    const tn = String(h.teamName || "");
+    if (tn.includes("尚武") || tn.includes("兵役") || tn.includes("一般現役兵")) return;
+    allYearsSet.add(yr);
+
+    const lg = h.leagueMode || (h.isMLB ? "MLB" : "NPB");
+    if (lg !== "NPB" || tn.includes("NPB2軍")) return;
+
+    let entry = byYear.get(yr);
+    if (!entry) {
+      entry = { year: yr, stats1: {}, war: 0, hasWar: false, titles: [] };
+      byYear.set(yr, entry);
+    }
+    addNumericStats(entry.stats1, h.stats1);
+    let w = typeof h.war === "number" && Number.isFinite(h.war) ? h.war : null;
+    if (w === null && typeof calculateHistoryRecordWAR === "function") {
+      const calc = calculateHistoryRecordWAR(h, p);
+      if (calc && typeof calc.war === "number" && Number.isFinite(calc.war)) {
+        w = calc.war;
+      }
+    }
+    if (w !== null) {
+      entry.war += w;
+      entry.hasWar = true;
+    }
+    if (Array.isArray(h.titles)) {
+      h.titles.forEach(t => {
+        if (isValidTitle(t)) entry.titles.push(t);
+      });
+    }
+  });
+
+  // 進行中シーズンまたは未記録シーズン（テスト・プレビュー時）を二重計上せず補完
+  const curYr = p.calendarYear ?? 2026;
+  if (p.leagueMode === "NPB" && !byYear.has(curYr)) {
+    const curSrc = lastSeasonStats || (!p._inOffseasonWrap ? p.current1 : null);
+    if (curSrc && ((curSrc.g || 0) > 0 || (curSrc.ipOuts || 0) > 0)) {
+      const entry = { year: curYr, stats1: {}, war: 0, hasWar: false, titles: [] };
+      addNumericStats(entry.stats1, curSrc);
+      if (typeof calculateHistoryRecordWAR === "function") {
+        const calc = calculateHistoryRecordWAR({ leagueMode: "NPB", posName: p.posName, posKey: p.posKey, stats1: curSrc }, p);
+        if (calc && typeof calc.war === "number" && Number.isFinite(calc.war)) {
+          entry.war = calc.war;
+          entry.hasWar = true;
+        }
+      }
+      if (Array.isArray(lastTitles)) {
+        lastTitles.forEach(t => {
+          if (isValidTitle(t)) entry.titles.push(t);
+        });
+      }
+      byYear.set(curYr, entry);
+      allYearsSet.add(curYr);
+    }
+  } else if (p.leagueMode === "NPB" && byYear.has(curYr) && Array.isArray(lastTitles) && lastTitles.length > 0) {
+    const curEntry = byYear.get(curYr);
+    if (curEntry.titles.length === 0) {
+      lastTitles.forEach(t => {
+        if (isValidTitle(t)) curEntry.titles.push(t);
+      });
+    }
+  }
+
+  const orderedYears = Array.from(allYearsSet).sort((a, b) => {
+    if (typeof a === "number" && typeof b === "number") return a - b;
+    return String(a).localeCompare(String(b));
+  });
+
+  if (orderedYears.length === 0) return empty;
+
+  const evalResults = orderedYears.map(yr => {
+    const entry = byYear.get(yr);
+    if (!entry) return { year: yr, isNpb: false, isActive: false, isStrong: false };
+
+    const s1 = entry.stats1;
+    const seasonWar = entry.hasWar ? entry.war : 0;
+    const hasTitle = entry.titles.length > 0;
+    const isPitcherYear = ((s1.ipOuts || 0) >= 30 && (s1.ab || 0) < 100)
+      || (Boolean(p.isPitcher) && (s1.ab || 0) <= 20);
+
+    let isActive = false;
+    let isStrong = false;
+    if (isPitcherYear) {
+      const g = s1.g || 0;
+      const gs = s1.gs || 0;
+      const ipOuts = s1.ipOuts || 0;
+      const sv = s1.sv || 0;
+      const hld = s1.hld || 0;
+      const era = typeof calcPitcherRates === "function" ? parseFloat(calcPitcherRates(s1).era) : NaN;
+      const isStarterYear = g > 0 ? (gs >= g * 0.5) : ((p.pitcherRole || "SP") === "SP");
+
+      if (isStarterYear) {
+        isActive = (hasTitle && ipOuts >= 240)
+          || (ipOuts >= 300 && !isNaN(era) && era <= 3.40)
+          || (ipOuts >= 270 && !isNaN(era) && era <= 3.10 && seasonWar >= 2.0)
+          || seasonWar >= 2.4;
+        isStrong = (hasTitle && ipOuts >= 300)
+          || (ipOuts >= 360 && !isNaN(era) && era <= 2.60)
+          || seasonWar >= 4.0;
+      } else {
+        isActive = (hasTitle && g >= 35)
+          || (g >= 40 && !isNaN(era) && era <= 3.10 && ((sv + hld) >= 18 || ipOuts >= 120))
+          || (g >= 35 && !isNaN(era) && era <= 2.70 && (sv >= 18 || hld >= 18))
+          || (g >= 35 && seasonWar >= 1.5);
+        isStrong = (hasTitle && g >= 40)
+          || (g >= 45 && !isNaN(era) && era <= 2.20 && (sv >= 25 || hld >= 25))
+          || seasonWar >= 2.5;
+      }
+    } else {
+      const pa = (s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0);
+      const hr = s1.hr || 0;
+      const ops = typeof calcRates === "function" ? (parseFloat(calcRates(s1).ops) || 0) : 0;
+      isActive = (hasTitle && pa >= 280)
+        || (pa >= 360 && ops >= 0.740)
+        || (pa >= 320 && ops >= 0.700 && seasonWar >= 2.0)
+        || seasonWar >= 2.3;
+      isStrong = (hasTitle && pa >= 360)
+        || (pa >= 400 && (ops >= 0.840 || hr >= 25))
+        || seasonWar >= 4.0;
+    }
+
+    return { year: yr, isNpb: true, isActive, isStrong };
+  });
+
+  const npbOnly = evalResults.filter(r => r.isNpb);
+  const npbSeasonsTotal = npbOnly.length;
+  const activeYearsTotal = npbOnly.filter(r => r.isActive).length;
+  const strongYearsTotal = npbOnly.filter(r => r.isStrong).length;
+
+  let consecutiveActiveYears = 0;
+  for (let i = evalResults.length - 1; i >= 0; i--) {
+    if (evalResults[i].isNpb && evalResults[i].isActive) {
+      consecutiveActiveYears += 1;
+    } else {
+      break;
+    }
+  }
+
+  const last4 = evalResults.slice(-4);
+  const last3 = evalResults.slice(-3);
+  const activeYearsInLast4 = last4.filter(r => r.isNpb && r.isActive).length;
+  const activeYearsInLast3 = last3.filter(r => r.isNpb && r.isActive).length;
+  const latest = evalResults[evalResults.length - 1];
+  const latestSeasonActive = Boolean(latest && latest.isNpb && latest.isActive);
+  const latestSeasonStrong = Boolean(latest && latest.isNpb && latest.isStrong);
+
+  const hasSustained3Years = consecutiveActiveYears >= 3
+    || (latestSeasonActive && activeYearsInLast4 >= 3 && activeYearsTotal >= 3);
+  const hasSustained2Years = consecutiveActiveYears >= 2
+    || (latestSeasonActive && activeYearsInLast3 >= 2 && activeYearsTotal >= 2);
+
+  return {
+    npbSeasonsTotal,
+    activeYearsTotal,
+    strongYearsTotal,
+    consecutiveActiveYears,
+    activeYearsInLast4,
+    activeYearsInLast3,
+    hasSustained3Years,
+    hasSustained2Years,
+    latestSeasonActive,
+    latestSeasonStrong
+  };
+}
+
+/**
  * MLB複数球団からのオファーを提示し、移籍先を選択させてMLBモード（162試合）へ移行する。
  * @param {string} routeLabel
  * @returns {Promise<{moved: boolean, log: string}>}
@@ -69,13 +278,27 @@ function getMlbAttentionProfile(p) {
   if (p.isIkusei) score -= 15;
   if ((p.age || 18) >= 34) score -= ((p.age - 33) * 2);
 
+  let npbTrack = null;
+  if (lg === "NPB") {
+    npbTrack = evaluateNpbActiveTrackRecord(p, refStats, refTitles);
+    if (npbTrack.activeYearsTotal === 0) score -= 12;
+    else if (!npbTrack.hasSustained2Years) score -= 7;
+    else if (!npbTrack.hasSustained3Years) score -= 3;
+    else score += npbTrack.strongYearsTotal >= 3 ? 5 : 3;
+  }
+
   const rounded = Math.round(score);
-  const tier = rounded >= 76 ? "特" : (rounded >= 66 ? "高" : (rounded >= 55 ? "中" : "低"));
-  return { score: rounded, tier };
+  let tier = rounded >= 76 ? "特" : (rounded >= 66 ? "高" : (rounded >= 55 ? "中" : "低"));
+  if (npbTrack) {
+    if (npbTrack.activeYearsTotal === 0 && (tier === "特" || tier === "高")) tier = "中";
+    else if (!npbTrack.hasSustained3Years && tier === "特") tier = "高";
+  }
+  return { score: rounded, tier, npbTrack };
 }
 
 /**
  * NPB→MLB 挑戦時の選手クラス・不成立率・契約形態割合を判定する（2026年基準）
+ * 大型契約（ELITE・フルCORE）には約3年以上の継続したNPB1軍活躍期間も要求する。
  */
 function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = []) {
   const keys = getStatKeys(Boolean(p && p.isPitcher));
@@ -102,16 +325,72 @@ function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = [
     const ops = parseFloat(calcRates(s).ops) || 0;
     isSlump = pa < 250 || ops < 0.700;
   }
+  const track = evaluateNpbActiveTrackRecord(p, s, nonMonthlyTitles);
+  const trackMeta = {
+    ovr,
+    seasonWar,
+    titleCount,
+    isSlump,
+    activeYearsTotal: track.activeYearsTotal,
+    strongYearsTotal: track.strongYearsTotal,
+    consecutiveActiveYears: track.consecutiveActiveYears,
+    hasSustained3Years: track.hasSustained3Years,
+    hasSustained2Years: track.hasSustained2Years
+  };
+  const isRestrictedMinorOnly = (typeof isNpbUnprovenForMlb3A === "function" && isNpbUnprovenForMlb3A(p, s))
+    || (typeof isNpbMinimalOnlyForMlb2A === "function" && isNpbMinimalOnlyForMlb2A(p, s));
+  if (isRestrictedMinorOnly) {
+    const tierMin = (!isSlump && (seasonWar >= 1.5 || ovr >= 58)) ? "ROTATION" : "THIN_SLUMP";
+    return {
+      ...trackMeta,
+      tier: tierMin,
+      trackTier: "RESTRICTED_MINOR",
+      failProb: tierMin === "ROTATION" ? 0.45 : 0.68,
+      majorProbGivenOffer: 0,
+      splitProbGivenOffer: 0
+    };
+  }
   if (!isSlump && (titleCount >= 2 || seasonWar >= 5.0 || ovr >= 72)) {
-    return { tier: "ELITE", failProb: 0.03, majorProbGivenOffer: 0.93, splitProbGivenOffer: 0.07, ovr, seasonWar, titleCount, isSlump };
+    if (track.hasSustained3Years) {
+      return { ...trackMeta, tier: "ELITE", trackTier: "SUSTAINED_3Y", failProb: 0.03, majorProbGivenOffer: 0.93, splitProbGivenOffer: 0.07 };
+    }
+    if (track.hasSustained2Years) {
+      return { ...trackMeta, tier: "CORE", trackTier: "SUSTAINED_2Y", failProb: 0.08, majorProbGivenOffer: 0.85, splitProbGivenOffer: 0.12 };
+    }
+    if (track.activeYearsTotal >= 1) {
+      return { ...trackMeta, tier: "CORE", trackTier: "SINGLE_YEAR", failProb: 0.15, majorProbGivenOffer: 0.68, splitProbGivenOffer: 0.22 };
+    }
+    return { ...trackMeta, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 };
   }
   if (!isSlump && (seasonWar >= 3.0 || ovr >= 64)) {
-    return { tier: "CORE", failProb: 0.17, majorProbGivenOffer: 0.76, splitProbGivenOffer: 0.14, ovr, seasonWar, titleCount, isSlump };
+    if (track.hasSustained3Years) {
+      return { ...trackMeta, tier: "CORE", trackTier: "SUSTAINED_3Y", failProb: 0.14, majorProbGivenOffer: 0.80, splitProbGivenOffer: 0.13 };
+    }
+    if (track.hasSustained2Years) {
+      return { ...trackMeta, tier: "CORE", trackTier: "SUSTAINED_2Y", failProb: 0.20, majorProbGivenOffer: 0.70, splitProbGivenOffer: 0.18 };
+    }
+    if (track.activeYearsTotal >= 1) {
+      return { ...trackMeta, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.32, majorProbGivenOffer: 0.45, splitProbGivenOffer: 0.25 };
+    }
+    return { ...trackMeta, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.50, majorProbGivenOffer: 0.18, splitProbGivenOffer: 0.22 };
   }
   if (!isSlump && (seasonWar >= 1.5 || ovr >= 58)) {
-    return { tier: "ROTATION", failProb: 0.40, majorProbGivenOffer: 0.33, splitProbGivenOffer: 0.17, ovr, seasonWar, titleCount, isSlump };
+    if (track.hasSustained3Years) {
+      return { ...trackMeta, tier: "ROTATION", trackTier: "SUSTAINED_3Y", failProb: 0.34, majorProbGivenOffer: 0.40, splitProbGivenOffer: 0.20 };
+    }
+    if (track.hasSustained2Years || track.activeYearsTotal >= 1) {
+      return { ...trackMeta, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.42, majorProbGivenOffer: 0.28, splitProbGivenOffer: 0.19 };
+    }
+    return { ...trackMeta, tier: "THIN_SLUMP", trackTier: "NO_ACTIVE_YEAR", failProb: 0.58, majorProbGivenOffer: 0.10, splitProbGivenOffer: 0.18 };
   }
-  return { tier: "THIN_SLUMP", failProb: 0.68, majorProbGivenOffer: 0.06, splitProbGivenOffer: 0.14, ovr, seasonWar, titleCount, isSlump };
+  return {
+    ...trackMeta,
+    tier: "THIN_SLUMP",
+    trackTier: track.hasSustained3Years ? "SUSTAINED_3Y" : "THIN_SLUMP",
+    failProb: 0.68,
+    majorProbGivenOffer: 0.06,
+    splitProbGivenOffer: 0.14
+  };
 }
 
 /**
@@ -148,9 +427,13 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
   const isRestrictedIntlAmateur = isIntlAmateurSubject && ((age < 25) || (proYears < 6));
   const agentMultCh = getAgentSalaryMultiplier(p);
   const unprovenMlb3A = isNpbUnprovenForMlb3A(p, opts.lastSeasonStats || null);
+  const minimalNpbFor2A = originLeague === "NPB"
+    && typeof isNpbMinimalOnlyForMlb2A === "function"
+    && isNpbMinimalOnlyForMlb2A(p, opts.lastSeasonStats || null);
 
-  if (unprovenMlb3A) {
-    const targetMinLvl = ovr >= 55 ? "2A" : "1A";
+  if (unprovenMlb3A || minimalNpbFor2A) {
+    const hasMinNpbExp = typeof hasMinimalNpbFirstTeamExperience === "function" && hasMinimalNpbFirstTeamExperience(p);
+    const targetMinLvl = (minimalNpbFor2A || ovr >= 55 || hasMinNpbExp) ? "2A" : "1A";
     const minSalUnp = targetMinLvl === "2A" ? 480 : 400;
     const bonusUnp = isRestrictedIntlAmateur ? Math.round((1500 + Math.max(0, ovr - 45) * 450) / 100) * 100 : 0;
     return {
@@ -270,15 +553,32 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
     if (originLeague === "NPB") {
       if (npbTierInfo.tier === "ELITE") {
         minSal = 150000; maxSal = 450000;
-        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((180000 + Math.max(0, ovr - 72) * 26000 + (hasTitles ? 25000 : 0) + Math.max(0, npbTierInfo.seasonWar - 5.0) * 18000) * agentMultCh) / 1000) * 1000));
+        const sustainBonus = Math.min(30000, Math.max(0, (npbTierInfo.strongYearsTotal || 0) - 2) * 10000);
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((180000 + Math.max(0, ovr - 72) * 26000 + (hasTitles ? 25000 : 0) + Math.max(0, npbTierInfo.seasonWar - 5.0) * 18000 + sustainBonus) * agentMultCh) / 1000) * 1000));
         years = age <= 28 ? 7 : (age <= 30 ? 5 : 4);
       } else if (npbTierInfo.tier === "CORE") {
-        minSal = 40000; maxSal = 160000;
-        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((55000 + Math.max(0, ovr - 64) * 11000 + (hasTitles ? 15000 : 0)) * agentMultCh) / 1000) * 1000));
-        years = (ovr >= 69 || npbTierInfo.seasonWar >= 4.2) ? (age <= 30 ? 4 : 3) : (ovr >= 66 ? 2 : 1);
+        if (npbTierInfo.trackTier === "SUSTAINED_3Y") {
+          minSal = 40000; maxSal = 160000;
+          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((55000 + Math.max(0, ovr - 64) * 11000 + (hasTitles ? 15000 : 0)) * agentMultCh) / 1000) * 1000));
+          years = (ovr >= 69 || npbTierInfo.seasonWar >= 4.2) ? (age <= 30 ? 4 : 3) : (ovr >= 66 ? 2 : 1);
+        } else if (npbTierInfo.trackTier === "SUSTAINED_2Y") {
+          minSal = 35000; maxSal = 110000;
+          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((46000 + Math.max(0, ovr - 64) * 8500 + (hasTitles ? 12000 : 0)) * agentMultCh) / 1000) * 1000));
+          years = (ovr >= 71 || npbTierInfo.seasonWar >= 4.8) ? (age <= 30 ? 3 : 2) : (ovr >= 66 ? 2 : 1);
+        } else if (npbTierInfo.trackTier === "SINGLE_YEAR") {
+          minSal = 22000; maxSal = 65000;
+          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((28000 + Math.max(0, ovr - 64) * 4500 + (hasTitles ? 8000 : 0)) * agentMultCh) / 1000) * 1000));
+          years = ((ovr >= 72 || npbTierInfo.seasonWar >= 5.0) && age <= 29) ? 2 : 1;
+        } else {
+          minSal = 15000; maxSal = 35000;
+          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 64) * 2000) * agentMultCh) / 500) * 500));
+          years = 1;
+        }
       } else if (npbTierInfo.tier === "ROTATION") {
-        minSal = 15000; maxSal = 45000;
-        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 58) * 4200) * agentMultCh) / 500) * 500));
+        const isShortTrackRot = npbTierInfo.trackTier === "SINGLE_YEAR" || npbTierInfo.trackTier === "NO_ACTIVE_YEAR";
+        minSal = isShortTrackRot ? 14000 : 15000;
+        maxSal = isShortTrackRot ? 35000 : 45000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 58) * (isShortTrackRot ? 2800 : 4200)) * agentMultCh) / 500) * 500));
         years = 1;
       } else {
         minSal = 12000; maxSal = 20000;
@@ -998,10 +1298,14 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
   }
   let offeredMinorLevel = "3A";
   const unprovenNonMlbFor3A = isNpbUnprovenForMlb3A(player, lastSeasonStats);
-  if (unprovenNonMlbFor3A) {
+  const minimalNpbNonMlbFor2A = player.leagueMode === "NPB"
+    && typeof isNpbMinimalOnlyForMlb2A === "function"
+    && isNpbMinimalOnlyForMlb2A(player, lastSeasonStats);
+  if (unprovenNonMlbFor3A || minimalNpbNonMlbFor2A) {
+    const hasMinNpbExpT = typeof hasMinimalNpbFirstTeamExperience === "function" && hasMinimalNpbFirstTeamExperience(player);
     contractType = "MINOR_INVITE";
     startStatus = "MINORS";
-    offeredMinorLevel = avgAbility >= 55 ? "2A" : "1A";
+    offeredMinorLevel = (minimalNpbNonMlbFor2A || avgAbility >= 55 || hasMinNpbExpT) ? "2A" : "1A";
   } else if (contractType === "MINOR_INVITE" || startStatus === "MINORS") {
     if (isMinorFaMove && player.leagueMode === "MLB") {
       const curMinLvl = player.mlbRosterStatus === "MINORS" ? getMlbMinorLevel(player) : "3A";

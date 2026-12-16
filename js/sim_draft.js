@@ -222,6 +222,10 @@ function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trus
   player.careerPeakSalary = salary || 0;
   player._ballEnvYear = null;
   player._ballEnvFactor = 1.0;
+  player.seasonVariance = (typeof rollSeasonVariance === "function") ? rollSeasonVariance(player) : null;
+  player.seasonScouting = null;
+  player._scoutingMarkCooldownUntilYear = 0;
+  player._preseasonReportQueue = [];
   player.seasonTrait = (typeof rollSeasonTrait === "function") ? rollSeasonTrait() : null;
   player.subPosOfferCheckedThisYear = false;
   if (initSub) {

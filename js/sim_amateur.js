@@ -477,6 +477,7 @@ function doAmateurPractice(type) {
 
 /**
  * 高校・大学・社会人編の最終学年ドラフト前に低確率（約4%）で「訳あり大物（評価落ち）」イベントを発生させる。
+ * 経歴・スカウト評価・実績と矛盾しないパターンのみを候補にする。
  * @param {"HS"|"COLLEGE"|"CORPORATE"} stageType
  * @param {object} [opts]
  */
@@ -488,17 +489,54 @@ async function maybeTriggerAmateurStealEvent(stageType, opts = {}) {
   if (amateur._stealCheckedStages[stageType]) return false;
   amateur._stealCheckedStages[stageType] = true;
 
+  const beforePt = amateur.scoutPoint || 40;
+  const tier = opts.tier || (stageType === "HS" ? (amateur.hsTier || "MEIMON") : (stageType === "COLLEGE" ? (amateur.collegeTier || "CHUKEN") : (amateur.corpTier || "CHUKEN")));
+  const isHiddenEnv = tier === "MUMEI" || tier === "SHINKO" || tier === "CLUB";
+
+  const stageCat = stageType === "HS" ? "高校野球" : (stageType === "COLLEGE" ? "大学野球" : "社会人野球");
+  const stageRecs = Array.isArray(amateur.seasonRecords)
+    ? amateur.seasonRecords.filter(r => r && r.category === stageCat)
+    : [];
+  const stageTitles = stageType === "HS"
+    ? (Array.isArray(amateur.hsTitles) ? amateur.hsTitles : [])
+    : (stageType === "COLLEGE"
+      ? (Array.isArray(amateur.collegeTitles) ? amateur.collegeTitles : [])
+      : (Array.isArray(amateur.corpTitles) ? amateur.corpTitles : []));
+
+  const majorExposureRegex = /甲子園|センバツ|U-18|全国|代表|都市対抗|日本選手権|ベストナイン|聯賽|大統領杯|鳳凰大旗|黒豹旗|玉山盃|爆米花/;
+  const hasMajorExposure = stageTitles.some(t => majorExposureRegex.test(t || ""))
+    || (stageType === "HS" && (amateur.hsKoshienAppearances || 0) > 0);
+
+  const benchCount = stageRecs.filter(r => /ベンチ外|控え/.test((r && r.note) || "")).length;
+  const nonRegCount = stageRecs.filter(r => /ベンチ外|控え|準レギュラー/.test((r && r.note) || "")).length;
+  const regCount = Math.max(0, stageRecs.length - nonRegCount);
+
+  // 各パターンの発動条件：
+  // ・INJURY_DROP: 一定以上（48pt〜）の有望株が最終学年の故障で急落
+  // ・HIDDEN_SCHOOL: 地方/無名/新興/クラブ環境で、評価A未満（<60pt）かつ全国・代表実績なし
+  // ・LATE_BLOOM: 評価A未満（<55pt）で全国・代表実績がなく、控え/ベンチ外経験あり＆非レギュラー期間が通算の半分以上
+  const canInjuryDrop = beforePt >= 48;
+  const canHiddenSchool = isHiddenEnv && beforePt >= 25 && beforePt < 60 && !hasMajorExposure;
+  const canLateBloom = beforePt >= 25 && beforePt < 55 && !hasMajorExposure && benchCount >= 1 && nonRegCount >= regCount;
+
+  const candidates = [];
+  if (canHiddenSchool) candidates.push({ reason: "HIDDEN_SCHOOL", weight: 0.58 });
+  if (canInjuryDrop) candidates.push({ reason: "INJURY_DROP", weight: isHiddenEnv ? 0.27 : 0.50 });
+  if (canLateBloom) candidates.push({ reason: "LATE_BLOOM", weight: isHiddenEnv ? 0.15 : 0.50 });
+  if (candidates.length === 0) return false;
+
   // 発生確率: 約4%（3〜5%帯）
   if (Math.random() >= 0.04) return false;
 
-  const tier = opts.tier || (stageType === "HS" ? (amateur.hsTier || "MEIMON") : (stageType === "COLLEGE" ? (amateur.collegeTier || "CHUKEN") : (amateur.corpTier || "CHUKEN")));
-  const isHiddenEnv = tier === "MUMEI" || tier === "SHINKO" || tier === "CLUB";
-  const r = Math.random();
-  let reason = "INJURY_DROP";
-  if (isHiddenEnv) {
-    reason = r < 0.58 ? "HIDDEN_SCHOOL" : (r < 0.85 ? "INJURY_DROP" : "LATE_BLOOM");
-  } else {
-    reason = r < 0.44 ? "INJURY_DROP" : (r < 0.88 ? "LATE_BLOOM" : "HIDDEN_SCHOOL");
+  const totalWeight = candidates.reduce((acc, c) => acc + c.weight, 0);
+  let roll = Math.random() * totalWeight;
+  let reason = candidates[candidates.length - 1].reason;
+  for (const cand of candidates) {
+    roll -= cand.weight;
+    if (roll <= 0) {
+      reason = cand.reason;
+      break;
+    }
   }
 
   player.stealReason = reason;
@@ -534,8 +572,10 @@ async function maybeTriggerAmateurStealEvent(stageType, opts = {}) {
   }
 
   // 一時的なスカウト評価の低下（ただしドラフト指名圏からは極端に落ちすぎないように下限を確保）
-  const beforePt = amateur.scoutPoint || 40;
-  const droppedPt = Math.max(30, Math.min(39, beforePt - (12 + Math.floor(Math.random() * 5))));
+  const rawDrop = reason === "INJURY_DROP"
+    ? (12 + Math.floor(Math.random() * 5))
+    : (beforePt >= 45 ? (8 + Math.floor(Math.random() * 5)) : (2 + Math.floor(Math.random() * 4)));
+  const droppedPt = Math.max(30, Math.min(39, beforePt - rawDrop));
   amateur.scoutPoint = droppedPt;
 
   const stageLabel = stageType === "HS" ? "高校最終学年" : (stageType === "COLLEGE" ? "大学最終学年" : "社会人ドラフト直前");

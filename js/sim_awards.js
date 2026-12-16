@@ -941,12 +941,14 @@ async function playPostseasonSeriesStage(cfg, psYearStats, psAwards) {
     modalHtml += `<div style="background:#fefcbf; border:1px solid #ecc94b; color:#744210; padding:8px 12px; border-radius:6px; margin-top:8px; font-weight:bold; font-size:13.5px;">👑 【${cfg.mvpTitleName} 受賞！】圧巻の活躍でシリーズMVPに選出されました！（賞金 +${formatMoney(mvpBonus)}円 / 支持率UP）</div>`;
   }
 
-  await triggerEvent({
-    title: outcomeTitle,
-    html: modalHtml,
-    wide: true,
-    choices: [{ label: seriesWon && cfg.nextBtnLabel ? cfg.nextBtnLabel : "次へ進む", value: true }]
-  });
+  if (canPlayPS) {
+    await triggerEvent({
+      title: outcomeTitle,
+      html: modalHtml,
+      wide: true,
+      choices: [{ label: seriesWon && cfg.nextBtnLabel ? cfg.nextBtnLabel : "次へ進む", value: true }]
+    });
+  }
 
   return { seriesWon, myWins, oppWins, mvpAwarded, mvpBonus };
 }
@@ -2324,17 +2326,12 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
     if (newlyProvenMlb) {
       resHtml += `<div style="background:#ebf8ff; border:1px solid #90cdf4; color:#2b6cb0; padding:6px 10px; border-radius:6px; margin-top:6px; font-size:12.5px;">🗽 <b>海外スカウト評価急上昇！</b>（海外移籍・ポスティング評価UP）</div>`;
     }
-    resHtml += `<div style="font-size:12px; color:#c53030; margin-top:6px;">⚠️ 大会疲労により調子が1段階低下（現在: ${conditionData[player.conditionIdx].name}）</div>`;
-
-    await triggerEvent({
-      title: `🏆 ${yearPlayed} WBSCプレミア12 結果レポート`,
-      html: resHtml,
-      wide: true,
-      choices: [{ label: "シーズン総括・オフへ進む", value: true }]
-    });
-
     const titleTxt = p12Titles.length > 0 ? ` / 👑<b>${p12Titles.join("・")}</b>` : "";
-    return `<span style="color: #0f766e; font-weight: bold;">🏆【${yearPlayed} WBSCプレミア12】 ${p12TeamName}最終結果: ${stageLabel}（報奨金 +${formatMoney(rewardBonus)}円${titleTxt}）</span><br>`;
+    const p12StatTxt = player.isPitcher
+      ? `${p12Stats.g || 0}登板 ${p12Stats.w || 0}勝${p12Stats.l || 0}敗 ${p12Stats.sv || 0}S ${formatInnings(p12Stats.ipOuts || 0)}回 防御率${calcPitcherRates(p12Stats).era}`
+      : `${p12Stats.g || 0}試合 ${p12Stats.ab || 0}打数${p12Stats.h || 0}安打 ${p12Stats.hr || 0}本 ${p12Stats.rbi || 0}打点 打率${calcRates(p12Stats).avg}`;
+    const p12MlbTxt = newlyProvenMlb ? " / 🗽海外スカウト評価UP" : "";
+    return `<span style="color: #0f766e; font-weight: bold;">🏆【${yearPlayed} WBSCプレミア12】 ${p12TeamName}最終結果: ${stageLabel}</span>（個人: ${p12StatTxt} / 報奨金 +${formatMoney(rewardBonus)}円${titleTxt}${p12MlbTxt} / 大会疲労により調子-1）<br>`;
   }
 
   // ② 2028, 2029, 2032, 2033... (year % 4 === 0 or 1)：🇯🇵 侍ジャパン強化試合（日本限定・秋・全3試合）
@@ -2427,31 +2424,13 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
   });
   updateUI();
 
-  let exResHtml = `
-    <div style="background:#2563eb; color:#fff; padding:10px 14px; border-radius:8px; margin-bottom:10px;">
-      <div style="font-size:12px; opacity:0.9;">${yearPlayed} ${seriesTheme}</div>
-      <div style="font-size:16px; font-weight:bold;">🇯🇵 侍ジャパン 強化シリーズ結果：${exStageLabel}</div>
-    </div>
-    <div style="font-size:12px; color:#475569; background:#f1f5f9; padding:7px 10px; border-radius:6px; margin-bottom:8px;">
-      <b>試合結果:</b> ${exLogs.join(" / ")}
-    </div>
-    ${formatTournamentStatsSummaryHtml(exStats, Boolean(player.isPitcher), `強化試合（全3戦）個人成績`)}
-    <div style="color:#b7791f; font-weight:bold; font-size:13.5px; margin-top:6px;">💰 代表出場手当: +${formatMoney(exBonus)}円 / ファン支持率 +${exFanGain}</div>
-  `;
-  if (newlyRegular) {
-    exResHtml += `<div style="background:#f0fff4; border:1px solid #9ae6b4; color:#22543d; padding:6px 10px; border-radius:6px; margin-top:6px; font-size:12.5px;">✨ <b>侍ジャパン常連評価を獲得！</b>（WBC・プレミア12の選出評価UP）</div>`;
-  } else if (isGoodAppeal && !player.samuraiRegularBonus) {
-    exResHtml += `<div style="background:#eff6ff; border:1px solid #bfdbfe; color:#1e40af; padding:6px 10px; border-radius:6px; margin-top:6px; font-size:12.5px;">📣 <b>代表で好アピール！</b>（あと1回の活躍で侍ジャパン常連評価を獲得）</div>`;
-  }
-
-  await triggerEvent({
-    title: `🇯🇵 ${yearPlayed} 侍ジャパン強化試合 結果レポート`,
-    html: exResHtml,
-    wide: true,
-    choices: [{ label: "シーズン総括・オフへ進む", value: true }]
-  });
-
-  return `<span style="color: #2563eb; font-weight: bold;">🇯🇵【${yearPlayed} 侍ジャパン強化試合】 ${exStageLabel}（出場手当 +${formatMoney(exBonus)}円${newlyRegular ? " / ✨代表常連評価獲得！" : (isGoodAppeal ? " / 📣代表アピール成功" : "")}）</span><br>`;
+  const exStatTxt = player.isPitcher
+    ? `${exStats.g || 0}登板 ${exStats.w || 0}勝${exStats.l || 0}敗 ${exStats.sv || 0}S ${formatInnings(exStats.ipOuts || 0)}回 防御率${calcPitcherRates(exStats).era}`
+    : `${exStats.g || 0}試合 ${exStats.ab || 0}打数${exStats.h || 0}安打 ${exStats.hr || 0}本 ${exStats.rbi || 0}打点 打率${calcRates(exStats).avg}`;
+  const exNoteTxt = newlyRegular
+    ? " / ✨侍ジャパン常連評価獲得！"
+    : (isGoodAppeal && !player.samuraiRegularBonus ? " / 📣代表アピール成功" : "");
+  return `<span style="color: #2563eb; font-weight: bold;">🇯🇵【${yearPlayed} 侍ジャパン強化試合】 ${exStageLabel}</span>（個人: ${exStatTxt} / 出場手当 +${formatMoney(exBonus)}円${exNoteTxt}）<br>`;
 }
 
 /**

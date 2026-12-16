@@ -800,6 +800,30 @@ function isDslOrRookieMinor(p = player) {
   return lvl === "DSL" || lvl === "R";
 }
 
+function getNpbCombinedFirstTeamStats(p = player) {
+  const c1 = p?.career1 || {};
+  const cur1 = p?.current1 || {};
+  // オフシーズン処理中(_inOffseasonWrap)は既にcareer1へ今季成績が加算済みのため二重計上しない
+  const addCur = !p?._inOffseasonWrap;
+  return {
+    g: (c1.g || 0) + (addCur ? (cur1.g || 0) : 0),
+    ab: (c1.ab || 0) + (addCur ? (cur1.ab || 0) : 0),
+    h: (c1.h || 0) + (addCur ? (cur1.h || 0) : 0),
+    ipOuts: (c1.ipOuts || 0) + (addCur ? (cur1.ipOuts || 0) : 0),
+    w: (c1.w || 0) + (addCur ? (cur1.w || 0) : 0),
+    sv: (c1.sv || 0) + (addCur ? (cur1.sv || 0) : 0),
+    hld: (c1.hld || 0) + (addCur ? (cur1.hld || 0) : 0)
+  };
+}
+
+function hasMinimalNpbFirstTeamExperience(p = player) {
+  if (!p || p.isIkusei || p.leagueMode === "JP_INDIE" || p.leagueMode === "NPB_FARM_EXP") return false;
+  const tot = getNpbCombinedFirstTeamStats(p);
+  return p.isPitcher
+    ? (tot.ipOuts >= 30 || tot.g >= 10)
+    : (tot.g >= 20 || tot.ab >= 40);
+}
+
 function isNpbUnprovenForMlb3A(p = player, refStats = null) {
   if (!p || p.leagueMode === "MLB" || p.hasPlayedMLB) return false;
   if (p.leagueMode === "JP_INDIE" || p.leagueMode === "NPB_FARM_EXP") return true;
@@ -809,13 +833,10 @@ function isNpbUnprovenForMlb3A(p = player, refStats = null) {
     ? getPlayerOvr(p)
     : (keys.reduce((acc, k) => acc + (p.stats?.[k] || 0), 0) / Math.max(1, keys.length));
   const hasTitles = (p.totalTitles || 0) > 0;
-  const c1 = p.career1 || {};
-  const cur1 = p.current1 || {};
-  const totG = (c1.g || 0) + (cur1.g || 0);
-  const totIp = (c1.ipOuts || 0) + (cur1.ipOuts || 0);
-  const lacksExp = p.isPitcher ? (totIp < 120 && totG < 25) : (totG < 50 && ((c1.ab || 0) + (cur1.ab || 0)) < 120);
+  const tot = getNpbCombinedFirstTeamStats(p);
+  const lacksExp = p.isPitcher ? (tot.ipOuts < 120 && tot.g < 25) : (tot.g < 50 && tot.ab < 120);
   let poorPerf = false;
-  const rs = refStats || cur1;
+  const rs = refStats || p.current1 || {};
   if (rs) {
     if (p.isPitcher) {
       const ipO = rs.ipOuts || 0;
@@ -830,6 +851,68 @@ function isNpbUnprovenForMlb3A(p = player, refStats = null) {
     }
   }
   return (lacksExp || poorPerf) && ovr < 68 && !hasTitles;
+}
+
+/**
+ * NPBからMLB挑戦時、最低限の1軍実績はあるが本格主力・3Aスタート基準に届かない選手を判定する。
+ * 該当選手はオファーが来てもメジャー保証・3Aではなく2Aスタートに制限する。
+ */
+function isNpbMinimalOnlyForMlb2A(p = player, refStats = null) {
+  if (!p || p.leagueMode !== "NPB" || p.hasPlayedMLB || p.isIkusei) return false;
+  if (isNpbUnprovenForMlb3A(p, refStats)) return false;
+
+  const keys = getStatKeys(Boolean(p.isPitcher));
+  const ovr = typeof getPlayerOvr === "function"
+    ? getPlayerOvr(p)
+    : (keys.reduce((acc, k) => acc + (p.stats?.[k] || 0), 0) / Math.max(1, keys.length));
+  const legacy = typeof evaluatePreTransferNpbLegacy === "function"
+    ? evaluatePreTransferNpbLegacy(p)
+    : { npbMajorTitles: 0, tier: "C" };
+  const hasTitles = (p.totalTitles || 0) > 0 || (legacy.npbMajorTitles || 0) > 0;
+  if (hasTitles) return false;
+  if (ovr >= 68) return false;
+
+  const tot = getNpbCombinedFirstTeamStats(p);
+  if (p.wbcProven && (ovr >= 60 || (p.isPitcher ? tot.g >= 35 : tot.g >= 50))) return false;
+
+  const rs = refStats || p.current1 || {};
+  let seasonWar = 0;
+  if (typeof getSeasonTotalWAR === "function" && rs) {
+    seasonWar = getSeasonTotalWAR(p, p.calendarYear || null, "NPB", rs);
+  }
+  let isStrongRecent = false;
+  let isSolidRecent = false;
+  let isPoorRecent = false;
+  if (rs) {
+    if (p.isPitcher) {
+      const ipO = rs.ipOuts || 0;
+      const gR = rs.g || 0;
+      const era = parseFloat(calcPitcherRates(rs).era);
+      if (!isNaN(era)) {
+        isStrongRecent = (ipO >= 300 && era <= 2.60) || (gR >= 45 && era <= 2.20) || seasonWar >= 3.2;
+        isSolidRecent = (ipO >= 240 && era <= 3.30) || (gR >= 40 && era <= 2.90) || seasonWar >= 2.2;
+        isPoorRecent = (ipO < 90 && gR < 20) || era >= 4.20;
+      }
+    } else {
+      const abR = rs.ab || 0;
+      const paR = abR + (rs.bb || 0) + (rs.hbp || 0) + (rs.sf || 0);
+      const ops = parseFloat(calcRates(rs).ops) || 0;
+      isStrongRecent = (paR >= 360 && ops >= 0.840) || seasonWar >= 3.2;
+      isSolidRecent = (paR >= 300 && ops >= 0.780) || seasonWar >= 2.2;
+      isPoorRecent = paR < 180 || ops < 0.680;
+    }
+  }
+
+  if (isStrongRecent || (ovr >= 65 && !isPoorRecent)) return false;
+
+  const hasEstablishedCoreTrack = p.isPitcher
+    ? (tot.ipOuts >= 450 || tot.g >= 80)
+    : (tot.g >= 200 || tot.ab >= 500);
+  if (hasEstablishedCoreTrack && !isPoorRecent && (ovr >= 58 || isSolidRecent)) {
+    return false;
+  }
+
+  return true;
 }
 
 function isEligibleForMinorToNpbIkuseiOffer(p = player) {
@@ -902,10 +985,12 @@ function evaluateUnifiedMarketOffers(p = player, opts = {}) {
         : (ovr < 72 ? `OVR(${ovr})・球界格がメジャー保証基準未達のため` : "実績・指標不足のため")
     },
     mlbMinor3A: {
-      eligible: !isCuLocked && !isNpbUnprovenForMlb3A(p) && (rankScore >= 60 || ovr >= 62 || has1stExp || Boolean(p.hasPlayedMLB)),
+      eligible: !isCuLocked && !isNpbUnprovenForMlb3A(p) && !isNpbMinimalOnlyForMlb2A(p) && (rankScore >= 60 || ovr >= 62 || has1stExp || Boolean(p.hasPlayedMLB)),
       reason: isCuLocked
         ? "キューバ野球連盟公式派遣中のためMLB移籍ロック"
-        : (isNpbUnprovenForMlb3A(p) ? "NPB1軍実績不足のため1A〜2Aスタートに制限" : "MLB 3A招待基準（OVR62+または1軍実績）に届かず")
+        : (isNpbUnprovenForMlb3A(p)
+          ? "NPB1軍実績不足のため1A〜2Aスタートに制限"
+          : (isNpbMinimalOnlyForMlb2A(p) ? "NPB主力実績不足のため2Aスタートに制限" : "MLB 3A招待基準（OVR62+または1軍実績）に届かず"))
     },
     npbLocalReg: {
       eligible: !blockAsianHighInDslR && (ovr >= 54 || has1stExp || goodFarm || Boolean(p.hasPlayedMLB) || mlbPedU.hasMlbPedigree || vetPedU.hasEliteTopLeaguePedigree),

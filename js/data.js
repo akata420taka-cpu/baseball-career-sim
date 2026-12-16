@@ -1,7 +1,47 @@
-const APP_VERSION = "Ver 3.00";
+const APP_VERSION = "Ver 3.20";
 
 // 新しい順（配列先頭）に追加してください
 const APP_CHANGELOG = [
+  {
+    version: "Ver 3.20",
+    date: "2026-12-16",
+    title: "開幕前展望レポート・投手順序別登板・年次調子揺らぎ ＆ MLB継続査定",
+    items: [
+      "開幕直前に球団見通し・予想起用・春季キャンプ/OP戦結果・補強や新体制トピック・注目記録/球界環境を一覧表示する「シーズン開幕前展望レポート」を新設",
+      "春季キャンプ・補強/有望株・監督交代・レア称号・侍ジャパン強化試合/プレミア12結果の個別ポップアップを削減・整理し、展望レポート・トースト通知・年間ログへ統合",
+      "シーズンごとの成績揺らぎ（「今季の巡り合わせ」振り返り＆スランプ時の下振れ緩和）と、大型FA/ブレイク翌年の1軍「マーク」・不振翌年の「リバウンド」補正を導入",
+      "投手1軍成績に起用・順序別の登板内訳（先発・抑え・勝ちパターン・中継ぎ・敗戦処理）を記録・各成績表やアーカイブへ表示し、ブルペン序列の昇降格基準を再調整",
+      "NPB 1軍での継続活躍年数（約2〜3年基準）に応じたMLB注目度・オファー数・契約形態（メジャー/スプリット/マイナー）・年俸年数の段階査定を導入",
+      "年間総括モーダルを「表彰・総括」「チーム・代表結果」へ再編し、サマリー画面からのポスティング挑戦/残留選択、1軍未出場時の月別ファーム成績表示、途中移籍（翌月合流）の月別同期に対応",
+      "戦力外判定・オファー確率算出ロジックを専用モジュールへ分割整理"
+    ]
+  },
+  {
+    version: "Ver 3.10",
+    date: "2026-12-16",
+    title: "弱点・クセ拡充、育成/支配下バッジ表示 ＆ 起用・移籍査定刷新",
+    items: [
+      "選手作成の「弱点・クセ」を野手7種・投手6種へ拡張し、悪球打ち・非力・制球偏重を追加、俊足貧打（旧：非力・短打型）や鈍足の能力・成長補正を再調整",
+      "通算成績表・年間総括・アーカイブの球団欄に育成（「育」）および同年途中の支配下昇格（「育→支」）バッジ表示と過去セーブデータの自動補完を追加",
+      "低打率・不振時の1軍起用／スタメン率／打順降格、規定到達・低打率時の専用役職名、ベテランの高負荷ポジション休養＆DH起用、MLB昇降格判定を調整",
+      "守護神（抑え）抜擢打診の条件を厳格化し、辞退時の2年間クールダウンを導入（先発→抑え転向条件も刷新）",
+      "直近トップリーグ（NPB/MLB/KBO/CPBL）活躍ランクの共通判定を導入し、NPB戦力外やKBO/CPBL退団からのNPBオファー条件・枠制限を厳格化",
+      "マイナーからのNPB復帰年俸査定を日本人（渡米前NPB実績基準）と外国人（3A実績基準）に分離し、NPB→MLB挑戦時の最低限1軍実績組に対する2Aスタート制限を追加",
+      "アマチュア「訳あり大物（評価落ち）」イベントに経歴・実績の整合性チェックと評価下落幅の緩和を導入"
+    ]
+  },
+  {
+    version: "Ver 3.01",
+    date: "2026-12-15",
+    title: "今季ハイライト実装 ＆ サクサク進行の停止ルール整理・保留対応",
+    items: [
+      "シーズン成績レポートに「✨ 今季ハイライト」を新設し、昇降格・移籍・大ケガ・タイトル・自己キャリアハイ更新・スランプ脱出などの節目（重要度S/A・色分け）を月別自動記録",
+      "サクサク進行（Fast-Forward）のイベント停止ポリシーを一元化し、重要イベントは必ず停止・軽微な昇降格や月間MVP等はトースト通知＆ハイライト記録、日常演出はスキップするよう整理",
+      "サクサク進行中でも契約更改での保留・越年交渉、MLBオプトアウト／降格拒否権／トレード拒否権／4Aバイアウト移籍、大ケガ等で確実に停止するよう改善",
+      "連続モーダル呼び出しの直列化ロックとボタン二重押し防止を実装し、サクサク進行時のモーダル遷移・祝賀演出待ちを短縮",
+      "引退時にNPB/MLB/KBO/CPBLの野球殿堂・名球会入りを判定・表彰するレジェンド栄誉通知を追加"
+    ]
+  },
   {
     version: "Ver 3.00",
     date: "2026-12-15",
@@ -65,9 +105,14 @@ const APP_CHANGELOG = [
   {
     version: "Ver 2.71",
     date: "2026-12-03",
-    title: "Web版公開",
+    title: "中南米ルート・チャレンジ・代理人 ＆ Web版公開",
     items: [
-      "ブラウザ公開版を初回アップロード"
+      "ドミニカ・ベネズエラ（16歳スタート）／キューバ出身キャリアとMLBマイナーDSL階級を導入",
+      "NPB2軍参入球団（オイシックス新潟・くふうハヤテ静岡）の130試合制直接プレイルートを実装",
+      "スタート画面に「チャレンジモード」と「代理人方針」（契約・年俸倍率補正）を追加",
+      "MLBマイナーオプションの年1回消費制御・サービスタイムによる降格拒否権・NPB実績乏しい選手の3A除外を実装",
+      "打者WAR内訳算出・選手個別の衰退プロファイル・マイナー⇄NPB復帰査定を拡充",
+      "シミュレーションのモジュール分割を実施し、ブラウザ公開版を初回アップロード"
     ]
   },
   {
@@ -1033,18 +1078,21 @@ const posInitModData = {
  */
 const weaknessData = {
   none:         { name: "標準",           isPitcher: null,  icon: "⚖️", desc: "クセのない標準型",           initMod: {},                                          growthMult: {} },
-  // 野手用（5種）
+  // 野手用（7種）
   lowContact:   { name: "粗削り",         isPitcher: false, icon: "💥", desc: "確実性△・一発と強肩○",     initMod: { contact: -10, power: 7, arm: 3 },            growthMult: { contact: 0.85, power: 1.12, arm: 1.06 } },
-  slowFoot:     { name: "鈍足",           isPitcher: false, icon: "🐢", desc: "足△・巧打と選球眼○",       initMod: { speed: -10, contact: 5, eye: 5 },            growthMult: { speed: 0.80, contact: 1.10, eye: 1.10 } },
+  slowFoot:     { name: "鈍足",           isPitcher: false, icon: "🐢", desc: "走力△・パワーと選球眼○",   initMod: { speed: -10, power: 5, eye: 5 },              growthMult: { speed: 0.80, power: 1.10, eye: 1.10 } },
   poorFielding: { name: "守備難",         isPitcher: false, icon: "🩹", desc: "守備△・打撃センス○",       initMod: { defense: -7, arm: -3, contact: 6, eye: 4 },  growthMult: { defense: 0.82, contact: 1.10, eye: 1.08 } },
   armSpeedType: { name: "身体能力特化",   isPitcher: false, icon: "⚡", desc: "ミート△・脚と肩○",         initMod: { contact: -10, speed: 5, arm: 5 },          growthMult: { contact: 0.82, speed: 1.10, arm: 1.10 } },
-  slapHitter:   { name: "非力・短打型",   isPitcher: false, icon: "🧱", desc: "長打△・巧打と俊足○",       initMod: { power: -10, contact: 6, speed: 4 },          growthMult: { power: 0.80, contact: 1.12, speed: 1.08 } },
-  // 投手用（5種）
+  slapHitter:   { name: "俊足貧打",       isPitcher: false, icon: "👟", desc: "ミートとパワー△・走力○",   initMod: { speed: 10, contact: -5, power: -5 },         growthMult: { speed: 1.12, contact: 0.88, power: 0.88 } },
+  freeSwinger:  { name: "悪球打ち",       isPitcher: false, icon: "😤", desc: "選球眼△・ミート○",         initMod: { eye: -10, contact: 10 },                     growthMult: { eye: 0.80, contact: 1.15 } },
+  lowPower:     { name: "非力",           isPitcher: false, icon: "🪶", desc: "パワー△・走力と守備○",     initMod: { power: -10, speed: 5, defense: 5 },          growthMult: { power: 0.80, speed: 1.10, defense: 1.10 } },
+  // 投手用（6種）
   wildPitch:    { name: "ノーコン",       isPitcher: true,  icon: "🔥", desc: "制球△・剛速球と変化○",     initMod: { control: -10, velocity: 6, breaking: 4 },    growthMult: { control: 0.82, velocity: 1.12, breaking: 1.08 } },
   slowBall:     { name: "軟投・遅球",     isPitcher: true,  icon: "🌀", desc: "球速△・変化球と制球○",     initMod: { velocity: -10, breaking: 6, control: 4 },    growthMult: { velocity: 0.80, breaking: 1.12, control: 1.10 } },
   lowStamina:   { name: "スタミナ不足",   isPitcher: true,  icon: "💨", desc: "スタミナ△・球速と変化○",   initMod: { stamina: -10, velocity: 6, breaking: 4 },    growthMult: { stamina: 0.82, velocity: 1.10, breaking: 1.08 } },
   fragileBody:  { name: "虚弱",           isPitcher: true,  icon: "🧊", desc: "回復△・制球と変化球○",     initMod: { recovery: -10, control: 5, breaking: 5 },    growthMult: { recovery: 0.82, control: 1.10, breaking: 1.10 } },
-  straightOnly: { name: "直球ゴリ押し",   isPitcher: true,  icon: "🎈", desc: "変化球△・剛球とスタミナ○", initMod: { breaking: -10, velocity: 6, stamina: 4 },    growthMult: { breaking: 0.80, velocity: 1.12, stamina: 1.08 } }
+  straightOnly: { name: "直球ゴリ押し",   isPitcher: true,  icon: "🎈", desc: "変化球△・剛球とスタミナ○", initMod: { breaking: -10, velocity: 6, stamina: 4 },    growthMult: { breaking: 0.80, velocity: 1.12, stamina: 1.08 } },
+  controlFirst: { name: "制球偏重",       isPitcher: true,  icon: "🪡", desc: "球速とスタミナ△・制球○", initMod: { velocity: -5, stamina: -5, control: 10 },    growthMult: { velocity: 0.88, stamina: 0.88, control: 1.15 } }
 };
 
 /**

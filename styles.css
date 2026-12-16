@@ -1556,6 +1556,28 @@ th {
 .uzr-minus { color: #b91c1c; font-weight: 800; }
 .money-text { color: #b45309; font-weight: 800; }
 .table-team { font-weight: 800; border-radius: 4px; padding: 2px 6px; color: white; font-size: 10.5px; text-shadow: 0 1px 1px rgba(0,0,0,0.4); }
+.contract-status-badge {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.2;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-left: 3px;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+.contract-status-badge.is-ikusei {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+.contract-status-badge.is-ikusei-promoted {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #6ee7b7;
+}
 
 .title-badge { display: inline-block; padding: 2px 5px; margin: 1px; border-radius: 4px; font-size: 10px; font-weight: 800; color: white; }
 .t-bat { background: #dc2626; }
@@ -2000,6 +2022,144 @@ th {
 .season-highlight-item.hl-good .hl-month {
   color: #166534;
 }
+/* シーズン開幕前展望レポート */
+.preseason-report-hero {
+  background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.preseason-report-hero-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.preseason-report-team {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f2942;
+}
+.preseason-report-sub {
+  font-size: 12px;
+  color: #475569;
+  margin-top: 2px;
+}
+.preseason-report-roster-badge {
+  background: #1e40af;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.preseason-report-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12.5px;
+  color: #1e293b;
+  padding-top: 6px;
+  border-top: 1px dashed #cbd5e1;
+}
+.preseason-report-section {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 9px 11px;
+  margin-bottom: 9px;
+}
+.preseason-report-sec-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f2942;
+  margin-bottom: 6px;
+}
+.preseason-report-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.preseason-report-item {
+  padding: 6px 9px;
+  border-radius: 7px;
+  border-left: 3.5px solid #94a3b8;
+  background: #f8fafc;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #1e293b;
+}
+.preseason-report-item.tone-good {
+  background: #f0fdf4;
+  border-left-color: #16a34a;
+  color: #14532d;
+}
+.preseason-report-item.tone-warn {
+  background: #fff7ed;
+  border-left-color: #ea580c;
+  color: #7c2d12;
+}
+.preseason-report-item.tone-info {
+  background: #eff6ff;
+  border-left-color: #2563eb;
+  color: #1e3a8a;
+}
+.preseason-report-item.tone-special {
+  background: #fefce8;
+  border-left-color: #ca8a04;
+  color: #713f12;
+}
+.preseason-report-item-head {
+  font-weight: 700;
+}
+.preseason-report-item-body {
+  font-size: 12px;
+  margin-top: 2px;
+  opacity: 0.92;
+}
+.preseason-log-card {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid #1e40af;
+  border-radius: 7px;
+  padding: 9px 11px;
+  margin: 8px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #1e293b;
+}
+.preseason-log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  color: #1e3a8a;
+  margin-bottom: 3px;
+}
+.preseason-log-badge {
+  background: #dbeafe;
+  color: #1e40af;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.preseason-log-sub {
+  font-size: 12px;
+  color: #475569;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed #cbd5e1;
+}
+.preseason-log-line {
+  margin-top: 3px;
+}
+
 .season-highlight-item .hl-prio-badge {
   display: inline-block;
   padding: 1px 6px;
@@ -3701,6 +3861,21 @@ body.mobile-ui .app-version-badge {
   background: #ecfdf5;
   border-color: #a7f3d0;
   color: #065f46;
+}
+.pos-game-pill.is-setup {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  color: #075985;
+}
+.pos-game-pill.is-closer {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+.pos-game-pill.is-mopup {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #475569;
 }
 .pos-subline {
   font-size: 9.5px;

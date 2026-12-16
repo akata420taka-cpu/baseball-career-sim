@@ -292,12 +292,27 @@ function calculateCrossLeagueOfferChance(p = player, targetLeague = "NPB", conte
         baseProb = mlbLegC.isLegend ? 0.76 : (mlbLegC.isProven ? 0.58 : (0.24 + ovrNorm * 0.22));
       }
     } else if (fromLeague === "KBO") {
-      if (targetLeague === "CPBL") baseProb = 0.25 + ovrNorm * 0.25;
-      else if (targetLeague === "NPB" && hasPlayedHomeTarget) baseProb = 0.15 + ovrNorm * 0.15;
-      else baseProb = isYouthStepUpException ? 0.08 : 0;
+      if (targetLeague === "NPB") {
+        if (typeof evaluateLowerLeagueReleaseNpbOffer === "function") {
+          return evaluateLowerLeagueReleaseNpbOffer(p, "KBO", { isSlotOrAgeCut: age >= 28 }).totalProb;
+        }
+        baseProb = hasPlayedHomeTarget ? (0.12 + ovrNorm * 0.12) : 0;
+      } else if (targetLeague === "CPBL") {
+        baseProb = 0.25 + ovrNorm * 0.25;
+      } else {
+        baseProb = isYouthStepUpException ? 0.08 : 0;
+      }
     } else if (fromLeague === "CPBL") {
-      if ((targetLeague === "NPB" || targetLeague === "KBO") && hasPlayedHomeTarget) baseProb = 0.10 + ovrNorm * 0.15;
-      else baseProb = isYouthStepUpException ? 0.08 : 0;
+      if (targetLeague === "NPB") {
+        if (typeof evaluateLowerLeagueReleaseNpbOffer === "function") {
+          return evaluateLowerLeagueReleaseNpbOffer(p, "CPBL", { isSlotOrAgeCut: age >= 28 }).totalProb;
+        }
+        baseProb = hasPlayedHomeTarget ? (0.08 + ovrNorm * 0.10) : 0;
+      } else if (targetLeague === "KBO" && hasPlayedHomeTarget) {
+        baseProb = 0.10 + ovrNorm * 0.15;
+      } else {
+        baseProb = isYouthStepUpException ? 0.08 : 0;
+      }
     } else {
       baseProb = isYouthStepUpException ? 0.08 : 0.15;
     }
@@ -799,53 +814,151 @@ function calculateNpbReturnContract(p = player, opts = {}) {
     const isPrimeForeign = !isJp && age <= 33 && hasPlayedNpb
       && (npbTitles > 0 || npbHistYears >= 2 || ovr >= 64);
 
-    if (minorEval.isMinorJourneyWithoutTopTier && !vetPedNpb.hasEliteTopLeaguePedigree && mlbLegNpb.isThin && legacy.tier === "C") {
+    const isMinorToNpbReturnJp = isJp
+      && hasPlayedNpb
+      && !isPrimeJp
+      && !mlbLegNpb.isLegend
+      && !mlbLegNpb.isProven
+      && !mlbPed.hasMlbPedigree
+      && mlbGames < 20
+      && (p.mlbRosterStatus === "MINORS" || !has40ManOrMajor);
+
+    if (!isJp && minorEval.isMinorJourneyWithoutTopTier && !vetPedNpb.hasEliteTopLeaguePedigree && mlbLegNpb.isThin && legacy.tier === "C") {
       minYears = 1;
       maxYears = 1;
       years = 1;
       isBiddingWar = false;
-      if (isJp) {
-        tier = "MINOR_JOURNEY_REBUILD";
-        tierLabel = "マイナー帰り・再起枠";
-        if (age >= 35 || minorEval.minorRank === "POOR") {
-          minSal = 500;
-          maxSal = 800;
-          salary = Math.max(minSal, Math.min(maxSal, Math.round((500 + Math.max(0, ovr - 45) * 15) / 50) * 50));
-        } else if (minorEval.minorRank === "AVERAGE") {
-          minSal = 650;
-          maxSal = 1200;
-          salary = Math.max(minSal, Math.min(maxSal, Math.round((700 + Math.max(0, ovr - 46) * 25) / 50) * 50));
-        } else if (minorEval.minorRank === "GREAT" && age <= 32) {
-          minSal = 1200;
-          maxSal = 1800;
-          salary = Math.max(minSal, Math.min(maxSal, Math.round((1250 + Math.max(0, ovr - 48) * 35) / 50) * 50));
-        } else {
-          minSal = 800;
-          maxSal = 1500;
-          salary = Math.max(minSal, Math.min(maxSal, Math.round((850 + Math.max(0, ovr - 46) * 35) / 50) * 50));
-        }
-        if ((age >= 34 || minorEval.minorRank === "POOR") && !mlbPed.forbidNpbIkusei) {
-          ikuseiSalary = Math.max(350, Math.min(450, Math.round((360 + Math.max(0, ovr - 42) * 5) / 10) * 10));
-        }
+      const isGood3ANpb = minorEval.minorRank === "GREAT" || minorEval.minorRank === "GOOD" || opts.minorPerfTier === "GOOD";
+      tier = "MINOR_ONLY";
+      tierLabel = isGood3ANpb ? "3A主力・新外国人枠" : "3Aデプス・格安助っ人枠";
+      if (isGood3ANpb) {
+        minSal = 10000;
+        maxSal = 22000;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((10500 + Math.max(0, ovr - 50) * 650 + (minorEval.minorRank === "GREAT" ? 2500 : 0)) / 500) * 500));
       } else {
-        const isGood3ANpb = minorEval.minorRank === "GREAT" || minorEval.minorRank === "GOOD" || opts.minorPerfTier === "GOOD";
-        tier = "MINOR_ONLY";
-        tierLabel = isGood3ANpb ? "3A主力・新外国人枠" : "3Aデプス・格安助っ人枠";
-        if (isGood3ANpb) {
-          minSal = 10000;
-          maxSal = 22000;
-          salary = Math.max(minSal, Math.min(maxSal, Math.round((10500 + Math.max(0, ovr - 50) * 650 + (minorEval.minorRank === "GREAT" ? 2500 : 0)) / 500) * 500));
-        } else {
-          minSal = 5500;
-          maxSal = 9500;
-          salary = Math.max(minSal, Math.min(maxSal, Math.round((6000 + Math.max(0, ovr - 48) * 300) / 500) * 500));
-        }
-        if (age <= 25 && !mlbPed.forbidNpbIkusei) {
-          ikuseiSalary = Math.max(350, Math.min(900, Math.round((420 + Math.max(0, ovr - 42) * 35) / 10) * 10));
-        }
+        minSal = 5500;
+        maxSal = 9500;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round((6000 + Math.max(0, ovr - 48) * 300) / 500) * 500));
+      }
+      if (age <= 25 && !mlbPed.forbidNpbIkusei) {
+        ikuseiSalary = Math.max(350, Math.min(900, Math.round((420 + Math.max(0, ovr - 42) * 35) / 10) * 10));
       }
     } else if (isJp) {
-      if (mlbLegNpb.isLegend && age >= 34 && age <= 38) {
+      if (isMinorToNpbReturnJp) {
+        // マイナーからNPB復帰時は移籍前のNPB実績（ピーク年俸・通算1軍成績・タイトル・WAR）を基準に査定
+        const npbVolRet = legacy.npbFirstTeamVolume || {};
+        const npbCareerWarRet = Math.max(0, vetPedNpb.npbCareerWar || 0);
+        const npbMajorAwardsRet = vetPedNpb.npbMajorAwards || 0;
+        const hasNpbSubstantial1st = p.isPitcher
+          ? ((npbVolRet.ip || 0) >= 30 || (npbVolRet.g || 0) >= 20)
+          : ((npbVolRet.g || 0) >= 40 || (npbVolRet.ab || 0) >= 90);
+        const fallbackPeakNpb = legacy.tier === "S"
+          ? 20000
+          : (legacy.tier === "A" ? 8500 : (legacy.tier === "B" ? 4000 : (hasNpbSubstantial1st ? 1500 : 600)));
+        const peakNpbSal = legacy.peakNpbSalary > 0 ? legacy.peakNpbSalary : fallbackPeakNpb;
+        const effPeakNpb = peakNpbSal > 30000 ? 30000 + (peakNpbSal - 30000) * 0.45 : peakNpbSal;
+
+        const npbVolScore = p.isPitcher
+          ? ((npbVolRet.ip || 0) / 150 + (npbVolRet.w || 0) / 15 + ((npbVolRet.sv || 0) + (npbVolRet.hld || 0)) / 40)
+          : ((npbVolRet.h || 0) / 150 + (npbVolRet.hr || 0) / 25 + (npbVolRet.g || 0) / 150);
+
+        let keepRatio = 0.78;
+        let npbTrackBonus = 0;
+        if (legacy.tier === "S") {
+          keepRatio = (legacy.hasNpbMvpOrSawamura || npbTitles >= 2) ? 0.72 : 0.66;
+          npbTrackBonus = Math.min(3500, npbTitles * 800 + (legacy.hasNpbMvpOrSawamura ? 1500 : 0) + Math.round(npbCareerWarRet * 35));
+        } else if (legacy.tier === "A") {
+          keepRatio = npbTitles >= 1 ? 0.66 : 0.60;
+          npbTrackBonus = Math.min(1800, npbTitles * 600 + npbMajorAwardsRet * 800 + Math.round(npbCareerWarRet * 40));
+        } else if (legacy.tier === "B") {
+          keepRatio = 0.62;
+          npbTrackBonus = Math.min(700, Math.round(npbVolScore * 160));
+        } else if (hasNpbSubstantial1st) {
+          keepRatio = 0.78;
+          npbTrackBonus = Math.min(350, Math.round(npbVolScore * 140));
+        } else {
+          keepRatio = 0.90;
+          npbTrackBonus = minorEval.minorRank === "GREAT" && age <= 32
+            ? Math.min(700, Math.round(Math.max(0, ovr - 48) * 45 + 250))
+            : (minorEval.minorRank === "GOOD" ? Math.min(350, Math.round(Math.max(0, ovr - 46) * 25 + 100)) : 0);
+        }
+
+        const minorPerfMultRet = minorEval.minorRank === "GREAT"
+          ? 1.10
+          : (minorEval.minorRank === "GOOD" ? 1.04 : (minorEval.minorRank === "POOR" ? 0.82 : 0.95));
+        const ageDecayMinorRet = age <= 32
+          ? 1.00
+          : (age === 33 ? 0.95 : (age === 34 ? 0.90 : (age === 35 ? 0.82 : (age === 36 ? 0.73 : (age === 37 ? 0.63 : Math.max(0.32, 0.50 - (age - 38) * 0.08))))));
+        const ovYrsMinorRet = legacy.overseasYears || 0;
+        const blankDecayMinorRet = ovYrsMinorRet <= 1
+          ? 1.00
+          : (ovYrsMinorRet === 2 ? 0.94 : (ovYrsMinorRet === 3 ? 0.88 : (ovYrsMinorRet === 4 ? 0.82 : Math.max(0.58, 0.82 - (ovYrsMinorRet - 4) * 0.06))));
+        const injDeclineMinorRet = hasMajorInjuryGuard ? 0.72 : (isExtremeDecline ? 0.58 : (ovr < 50 && legacy.tier !== "C" ? 0.85 : 1.00));
+        const fortyManNudge = has40ManOrMajor ? 1.06 : 1.00;
+
+        const rawMinorRetSal = (effPeakNpb * keepRatio + npbTrackBonus)
+          * minorPerfMultRet
+          * ageDecayMinorRet
+          * blankDecayMinorRet
+          * injDeclineMinorRet
+          * fortyManNudge;
+
+        if (legacy.tier === "S") {
+          tier = "MINOR_RETURN_NPB_S";
+          tierLabel = "マイナー復帰（元NPBスター実績）";
+          minSal = (isExtremeDecline || hasMajorInjuryGuard || age >= 38) ? 3500 : 8000;
+          maxSal = 36000;
+          minYears = 1;
+          maxYears = (!isExtremeDecline && !hasMajorInjuryGuard && age <= 35) ? 3 : 1;
+          years = (!isExtremeDecline && !hasMajorInjuryGuard && age <= 34) ? (ovr >= 62 ? 3 : 2) : 1;
+          isBiddingWar = age <= 35 && !isExtremeDecline;
+        } else if (legacy.tier === "A") {
+          tier = "MINOR_RETURN_NPB_A";
+          tierLabel = "マイナー復帰（元NPB主力実績）";
+          minSal = (isExtremeDecline || hasMajorInjuryGuard || age >= 38) ? 2000 : 4000;
+          maxSal = 22000;
+          minYears = 1;
+          maxYears = (!isExtremeDecline && !hasMajorInjuryGuard && age <= 35) ? 2 : 1;
+          years = (!isExtremeDecline && !hasMajorInjuryGuard && age <= 34 && ovr >= 56) ? 2 : 1;
+          isBiddingWar = age <= 34 && !isExtremeDecline;
+        } else if (legacy.tier === "B") {
+          tier = "MINOR_RETURN_NPB_B";
+          tierLabel = "マイナー復帰（元NPB中堅実績）";
+          minSal = (isExtremeDecline || hasMajorInjuryGuard || age >= 38) ? 800 : 1600;
+          maxSal = Math.max(4000, Math.min(9500, Math.round((peakNpbSal * 1.15) / 100) * 100));
+          minYears = 1;
+          maxYears = (age <= 31 && minorEval.minorRank === "GREAT" && !isExtremeDecline) ? 2 : 1;
+          years = 1;
+          isBiddingWar = false;
+        } else if (hasNpbSubstantial1st) {
+          tier = "MINOR_RETURN_NPB_C";
+          tierLabel = "マイナー復帰（NPB1軍実績少・再起枠）";
+          minSal = 550;
+          maxSal = Math.max(1800, Math.min(4000, Math.round((peakNpbSal * 1.15 + (minorEval.minorRank === "GREAT" ? 500 : 0)) / 100) * 100));
+          minYears = 1;
+          maxYears = 1;
+          years = 1;
+          isBiddingWar = false;
+          if ((age >= 34 || minorEval.minorRank === "POOR") && !mlbPed.forbidNpbIkusei) {
+            ikuseiSalary = Math.max(350, Math.min(450, Math.round((360 + Math.max(0, ovr - 42) * 5) / 10) * 10));
+          }
+        } else {
+          tier = "MINOR_JOURNEY_REBUILD";
+          tierLabel = "マイナー帰り・再起枠";
+          minSal = 500;
+          maxSal = Math.max(1000, Math.min(1800, Math.round((peakNpbSal * 1.25 + (minorEval.minorRank === "GREAT" ? 600 : 300)) / 50) * 50));
+          minYears = 1;
+          maxYears = 1;
+          years = 1;
+          isBiddingWar = false;
+          if ((age >= 34 || minorEval.minorRank === "POOR") && !mlbPed.forbidNpbIkusei) {
+            ikuseiSalary = Math.max(350, Math.min(450, Math.round((360 + Math.max(0, ovr - 42) * 5) / 10) * 10));
+          }
+        }
+
+        const unitMinRet = rawMinorRetSal < 1000 ? 50 : 100;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round(rawMinorRetSal / unitMinRet) * unitMinRet));
+      } else if (mlbLegNpb.isLegend && age >= 34 && age <= 38) {
         tier = "VETERAN_RETURN";
         if (isSlumpOrLowWarNpb) {
           tierLabel = "MLBレジェンド大物復帰（不振緩和）";

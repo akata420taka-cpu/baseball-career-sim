@@ -3374,9 +3374,10 @@ async function openNpbStandingsAndColorsModal() {
   });
 }
 
-function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, monthlyStats, teamLogHtml, titlesWon, salaryPreview = null) {
+function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, monthlyStats, teamLogHtml, titlesWon, salaryPreview = null, extra = {}) {
   let html = "";
   const isP = Boolean(player.isPitcher);
+  const opt = (extra && typeof extra === "object") ? extra : {};
 
   const isMlbReport = player.leagueMode === "MLB";
   const majorLabel = isMlbReport ? "MLB" : "1軍";
@@ -3384,13 +3385,20 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
     ? `マイナー(${(Array.isArray(player.mlbMinorSeasonHistory) && player.mlbMinorSeasonHistory.length > 0) ? player.mlbMinorSeasonHistory.join("→") : (typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(player) : "3A")})`
     : "2軍";
 
+  const sumCsBadge = renderContractStatusBadgeHtml(getCurrentSeasonContractStatus(player), false);
   html += `<div class="season-summary-card">`;
-  html += `<div style="font-weight:700; color:#1e40af; margin-bottom:4px;">【年間成績】（${teamPlayedName}）</div>`;
+  html += `<div style="font-weight:700; color:#1e40af; margin-bottom:4px;">【年間成績】（${teamPlayedName}${sumCsBadge}）</div>`;
   if (isP) {
     const pr1 = calcPitcherRates(stats1);
     if (stats1.g > 0) {
       const reliefG1 = Math.max(0, (stats1.g || 0) - (stats1.gs || 0));
       html += `${majorLabel}登板: <b>${stats1.g}試合</b>（先発${stats1.gs || 0} / 救援${reliefG1}） / <b>${stats1.w}勝${stats1.l}敗</b> ${stats1.hld}H ${stats1.sv}S / <b>${formatInnings(stats1.ipOuts)}回</b> <b>${stats1.so}奪三振</b><br>`;
+      if (typeof formatPitcherRoleGamesText === "function") {
+        const sumPitchRoleText = formatPitcherRoleGamesText(stats1, player.posName, { compact: false });
+        if (sumPitchRoleText) {
+          html += `起用・順序別: <b>${sumPitchRoleText}</b><br>`;
+        }
+      }
       html += `防御率: <b>${pr1.era}</b> ｜ WHIP: <b>${pr1.whip}</b> ｜ 奪三振率: <b>${pr1.k9}</b> ｜ 勝率: <b>${pr1.winPct}</b>`;
       if ((stats1.gs || 0) > 0) {
         const qsPct = Math.round(((stats1.qs || 0) / stats1.gs) * 100);
@@ -3430,19 +3438,12 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
       html += `${majorLabel}出場なし（${minorLabel}: <b>${stats2.g}試合</b> / ${stats2.ab}打数 ${stats2.h}安打 ${stats2.hr}本塁打 / 打率 <b>${r2.avg}</b>）`;
     }
   }
-  if (teamLogHtml) {
-    html += `<div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">${teamLogHtml}</div>`;
-  }
-  if (titlesWon && titlesWon.length > 0) {
-    const titleNames = titlesWon.map(t => t.name).join("・");
-    html += `<div style="margin-top:4px; color:#b45309; font-weight:700;">👑 獲得タイトル: ${titleNames}</div>`;
-  }
   const seasonInjG = player.seasonInjuryGames || 0;
   const remInjG = player.injuryGamesLeft || 0;
   const injStatusText = (seasonInjG > 0 || remInjG > 0)
     ? `<span style="color:#c53030; font-weight:700;">今季 ${seasonInjG}試合離脱${remInjG > 0 ? `（現在も負傷中・残り約${remInjG}試合）` : ""}</span>`
     : `<span style="color:#047857; font-weight:700;">なし（全試合健康）</span>`;
-  html += `<div style="margin-top:4px; font-size:13px;">🏥 <b>ケガ・離脱:</b> ${injStatusText}</div>`;
+  html += `<div style="margin-top:6px; font-size:13px;">🏥 <b>ケガ・離脱:</b> ${injStatusText}</div>`;
   if (salaryPreview) {
     html += `<div style="margin-top:8px; padding-top:8px; border-top:1px dashed #cbd5e1;">`;
     if (salaryPreview.newSal === null) {
@@ -3464,6 +3465,88 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   }
   html += `</div>`;
 
+  // ② 表彰・レア称号・総括（沢村賞・ファームタイトル・V字復活・巡り合わせ）
+  const summaryTopics = [];
+  if (Array.isArray(opt.newlyUnlockedRare) && opt.newlyUnlockedRare.length > 0) {
+    opt.newlyUnlockedRare.forEach(m => {
+      const tierLabel = m.tier === "mythic" ? "MYTHIC" : "RARE";
+      summaryTopics.push({
+        icon: m.icon || "🌟",
+        tone: "special",
+        title: `新規レア称号獲得 [${tierLabel}]：${m.name}`,
+        text: m.desc || ""
+      });
+    });
+  }
+  if (Array.isArray(titlesWon) && titlesWon.length > 0) {
+    summaryTopics.push({
+      icon: "👑",
+      tone: "special",
+      title: `獲得タイトル：${titlesWon.map(t => t.name).join("・")}`,
+      text: opt.mlbBonusNote || ""
+    });
+  }
+  if (Array.isArray(opt.farmTitlesWon) && opt.farmTitlesWon.length > 0) {
+    summaryTopics.push({
+      icon: "🏅",
+      tone: "good",
+      title: `ファームタイトル：${opt.farmTitlesWon.map(t => t.name).join("・")}`,
+      text: player.leagueMode === "NPB" ? "監督信頼+6 / 来季春季キャンプA班抜擢ボーナス" : "監督信頼+6"
+    });
+  }
+  if (opt.sawamuraReport) {
+    const sw = opt.sawamuraReport;
+    if (sw.noWinner && !sw.won) {
+      summaryTopics.push({
+        icon: "📋",
+        tone: "info",
+        title: "沢村賞：該当者なし",
+        text: `選考基準 ${sw.count}/7項目達成（先発陣全体が規定水準に届かず）`
+      });
+    } else {
+      const missedTxt = sw.missedLabels && sw.missedLabels.length > 0
+        ? ` / 未達: ${sw.missedLabels.join("・")}`
+        : " / 満場一致7項目完全達成！";
+      summaryTopics.push({
+        icon: sw.won ? "🏆" : "📋",
+        tone: sw.won ? "special" : "info",
+        title: sw.won ? `沢村賞受賞（${sw.count}/7項目達成）` : `沢村賞選考（${sw.count}/7項目達成・選外）`,
+        text: `達成: ${(sw.metLabels || []).join("・")}${missedTxt}`
+      });
+    }
+  }
+  if (opt.isVComebackSeason) {
+    summaryTopics.push({
+      icon: "✨",
+      tone: "good",
+      title: "スランプ脱出・V字復活シーズン",
+      text: "昨季までの苦境を乗り越え、見事な復活の成績を残しました。"
+    });
+  }
+  if (opt.varianceHintHtml) {
+    const plainVar = String(opt.varianceHintHtml).replace(/<[^>]*>/g, "").replace(/^([✨🌧️]\s*)?【今季の巡り合わせ】\s*/, "").trim();
+    const isGoodVar = String(opt.varianceHintHtml).includes("✨");
+    summaryTopics.push({
+      icon: isGoodVar ? "✨" : "🌧️",
+      tone: isGoodVar ? "good" : "warn",
+      title: "今季の巡り合わせ",
+      text: plainVar
+    });
+  }
+  if (summaryTopics.length > 0) {
+    html += `<div class="preseason-report-section">`;
+    html += `<div class="preseason-report-sec-title">🏆 表彰・称号・シーズン総括</div>`;
+    html += `<div class="preseason-report-list">${renderPreseasonReportItemsHtml(summaryTopics)}</div>`;
+    html += `</div>`;
+  }
+
+  if (teamLogHtml) {
+    html += `<div class="preseason-report-section">`;
+    html += `<div class="preseason-report-sec-title">🏟️ チーム成績・ポストシーズン・代表結果</div>`;
+    html += `<div style="font-size:12.5px; line-height:1.55; color:#1e293b;">${teamLogHtml}</div>`;
+    html += `</div>`;
+  }
+
   const displayHighlights = typeof getDisplaySeasonHighlights === "function"
     ? getDisplaySeasonHighlights(player, 6)
     : [];
@@ -3483,28 +3566,61 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   });
   html += `</div></div>`;
   if (Array.isArray(monthlyStats) && monthlyStats.length > 0) {
-    html += `<div style="font-weight:700; color:#0f2942; margin-bottom:4px; font-size:13px;">【月別成績（1軍）】</div>`;
+    const hasAnyMajorInMonthly = monthlyStats.some(ms => (ms.g || 0) > 0 && ms.leagueMode !== "JP_INDIE");
+    const hasMajorAppearances = Boolean((stats1 && (stats1.g || 0) > 0) || hasAnyMajorInMonthly);
+    const useFarmMonthly = !hasMajorAppearances;
+    const monthLabelMap = {
+      1: "3・4月",
+      2: "5月",
+      3: "6月",
+      4: "7月",
+      5: "8月",
+      6: "9・10月"
+    };
+    const distinctLeagues = new Set(monthlyStats.map(ms => ms && ms.leagueMode).filter(Boolean));
+    const hasCrossLeagueMonthly = distinctLeagues.size >= 2 || monthlyStats.some(ms => Boolean(ms && ms.movedAfterMonth));
+    const getMonthLeagueBadge = (ms) => {
+      if (!hasCrossLeagueMonthly || !ms || !ms.leagueMode) return "";
+      const lgTag = ms.leagueMode === "JP_INDIE" ? "独立L" : ms.leagueMode;
+      return ` <span style="font-size:10px; font-weight:600; color:#475569; background:#e2e8f0; padding:1px 4px; border-radius:3px;">${escapeEventModalHtml(lgTag)}</span>`;
+    };
+    const getMonthlyRowLabel = (ms) => {
+      const base = (ms && ms.monthLabel) || monthLabelMap[ms?.monthNo] || `${ms?.monthNo}ヶ月目`;
+      return `<b>${base}</b>${getMonthLeagueBadge(ms)}`;
+    };
+    const fallbackRow = isP
+      ? { g: 0, w: 0, l: 0, hld: 0, sv: 0, ipOuts: 0, so: 0, era: "-.--" }
+      : { g: 0, ab: 0, h: 0, hr: 0, rbi: 0, sb: 0, avg: ".000" };
+
+    html += `<div style="font-weight:700; color:#0f2942; margin-bottom:4px; font-size:13px;">【月別成績（${useFarmMonthly ? minorLabel : majorLabel}）】</div>`;
     html += `<div class="stat-table-wrap"><table style="margin-top:0;"><thead><tr>`;
     if (isP) {
       html += `<th>月</th><th>登板</th><th>勝</th><th>敗</th><th>H</th><th>S</th><th>投球回</th><th>奪三振</th><th>防御率</th>`;
       html += `</tr></thead><tbody>`;
       monthlyStats.forEach(ms => {
+        const isIndieRow = Boolean(ms && ms.leagueMode === "JP_INDIE");
+        const row = (useFarmMonthly && !isIndieRow) ? (ms.farm || fallbackRow) : ms;
         html += `<tr>`;
-        html += `<td><b>${ms.monthNo}ヶ月目</b></td>`;
-        html += `<td>${ms.g}</td><td>${ms.w}</td><td>${ms.l}</td><td>${ms.hld}</td><td>${ms.sv}</td><td>${formatInnings(ms.ipOuts)}</td><td>${ms.so}</td><td><b>${ms.era}</b></td>`;
+        html += `<td>${getMonthlyRowLabel(ms)}</td>`;
+        html += `<td>${row.g || 0}</td><td>${row.w || 0}</td><td>${row.l || 0}</td><td>${row.hld || 0}</td><td>${row.sv || 0}</td><td>${formatInnings(row.ipOuts || 0)}</td><td>${row.so || 0}</td><td><b>${row.era || "-.--"}</b></td>`;
         html += `</tr>`;
       });
     } else {
       html += `<th>月</th><th>試合</th><th>打数</th><th>安打</th><th>本塁打</th><th>打点</th><th>盗塁</th><th>打率</th>`;
       html += `</tr></thead><tbody>`;
       monthlyStats.forEach(ms => {
+        const isIndieRow = Boolean(ms && ms.leagueMode === "JP_INDIE");
+        const row = (useFarmMonthly && !isIndieRow) ? (ms.farm || fallbackRow) : ms;
         html += `<tr>`;
-        html += `<td><b>${ms.monthNo}ヶ月目</b></td>`;
-        html += `<td>${ms.g}</td><td>${ms.ab}</td><td>${ms.h}</td><td>${ms.hr}</td><td>${ms.rbi}</td><td>${ms.sb}</td><td><b>${ms.avg}</b></td>`;
+        html += `<td>${getMonthlyRowLabel(ms)}</td>`;
+        html += `<td>${row.g || 0}</td><td>${row.ab || 0}</td><td>${row.h || 0}</td><td>${row.hr || 0}</td><td>${row.rbi || 0}</td><td>${row.sb || 0}</td><td><b>${row.avg || ".000"}</b></td>`;
         html += `</tr>`;
       });
     }
     html += `</tbody></table></div>`;
+    if (hasCrossLeagueMonthly) {
+      html += `<div style="font-size:11.5px; color:#64748b; margin-top:4px; margin-bottom:6px;">※シーズン途中のリーグ移籍に伴い、移籍決定月で出場を打ち切り、移籍準備・契約交渉期間を経て翌月から新リーグに出場しています。</div>`;
+    }
   }
 
   if (player.leagueMode === "NPB" && player.lastNpbStandings && player.lastNpbStandings.year === yearPlayed) {
@@ -3517,11 +3633,43 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
     html += renderForeignStandingsHtml(player.lastCpblStandings, true);
   }
 
-  const summaryChoices = [];
-  if (!player.petitionUsedThisYear && !player.isRetired) {
-    summaryChoices.push({ label: player.leagueMode === "NPB" ? "🗣️ 球団・監督へ要望（直訴）する（コンバート・起用法・ポスティング）" : "🗣️ 球団・監督へ要望（直訴）する（コンバート・起用法）", value: "petition" });
+  const ps = opt.postingStatus && typeof opt.postingStatus === "object" ? opt.postingStatus : null;
+  if (ps && ps.approved && !player.isRetired) {
+    const under25Txt = ps.isUnder25Or6Rule
+      ? `<br><span style="font-size:12px; color:#64748b;">※あなたは25歳未満またはプロ実働6年未満のため、MLBのインターナショナル・ボーナスプール規定によりマイナー契約からのスタートになります。</span>`
+      : "";
+    const postApproveBody = ps.approvedByPetition
+      ? "球団フロントが事前の約束通りポスティングによるMLB挑戦を正式に容認しました！海を渡り、メジャーリーグの球団からオファーを受けますか？"
+      : "今季の活躍を受け、球団がポスティングシステムによるメジャー挑戦を容認しました！海を渡ってMLB球団のオファーを聞きますか？";
+    html += `<div class="preseason-report-section" style="border-color:#93c5fd; background:#eff6ff; margin-top:10px;">`;
+    html += `<div class="preseason-report-sec-title" style="color:#1e40af;">🗽 ポスティング挑戦の容認</div>`;
+    html += `<div style="font-size:12.5px; line-height:1.55; color:#1e293b;">${postApproveBody}${under25Txt}</div>`;
+    html += `</div>`;
+  } else if (ps && ps.canPetitionPosting && !player.isRetired) {
+    html += `<div class="preseason-report-section" style="border-color:#fde68a; background:#fffbeb; margin-top:10px;">`;
+    html += `<div class="preseason-report-sec-title" style="color:#92400e;">🗽 ポスティング移籍について</div>`;
+    html += `<div style="font-size:12.5px; line-height:1.55; color:#78350f;">球団からの自動容認は届いていません。ポスティングでMLB挑戦を目指す場合は、下の「🗣️ 球団・監督へ要望（直訴）する」から申請しよう！<br><span style="font-size:11.5px; color:#92400e;">（※球団のポスティング姿勢・通算/今季成績・監督信頼度によって容認されるか判断されます）</span></div>`;
+    html += `</div>`;
+  } else if (ps && ps.petitionRejectedThisYear && !player.isRetired) {
+    html += `<div class="preseason-report-section" style="border-color:#e2e8f0; background:#f8fafc; margin-top:10px;">`;
+    html += `<div class="preseason-report-sec-title" style="color:#475569;">🗽 ポスティング移籍について</div>`;
+    html += `<div style="font-size:12.5px; line-height:1.55; color:#475569;">今オフのポスティング容認は得られませんでした。通常の契約更改・オフシーズンへ進みます。</div>`;
+    html += `</div>`;
   }
-  summaryChoices.push({ label: player.isRetired ? "🎤 現役引退・セカンドキャリアへ進む" : "➡️ オフシーズン（契約更改）へ進む", value: "next" });
+
+  const summaryChoices = [];
+  if (ps && ps.approved && !player.isRetired) {
+    summaryChoices.push({ label: "✈️ ポスティングでMLBオファーを聞く", value: "posting_go" });
+    summaryChoices.push({ label: "🇯🇵 まだ日本球界で記録を追い続ける（通常オフへ）", value: "posting_skip" });
+    if (!player.petitionUsedThisYear) {
+      summaryChoices.push({ label: "🗣️ 球団・監督へ要望（直訴）する（コンバート・起用法）", value: "petition" });
+    }
+  } else {
+    if (!player.petitionUsedThisYear && !player.isRetired) {
+      summaryChoices.push({ label: player.leagueMode === "NPB" ? "🗣️ 球団・監督へ要望（直訴）する（コンバート・起用法・ポスティング）" : "🗣️ 球団・監督へ要望（直訴）する（コンバート・起用法）", value: "petition" });
+    }
+    summaryChoices.push({ label: player.isRetired ? "🎤 現役引退・セカンドキャリアへ進む" : "➡️ オフシーズン（契約更改）へ進む", value: "next" });
+  }
 
   return triggerEvent({
     title: `📊 ${yearPlayed}年 シーズン成績レポート`,
@@ -3530,6 +3678,121 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
     html,
     wide: true,
     choices: summaryChoices
+  });
+}
+
+function renderPreseasonReportItemsHtml(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return "";
+  return items.map(it => {
+    const toneCls = ["good", "warn", "info", "special"].includes(it.tone) ? `tone-${it.tone}` : "tone-normal";
+    const icon = escapeEventModalHtml(it.icon || "📰");
+    const title = escapeEventModalHtml(it.title || "");
+    const text = escapeEventModalHtml(it.text || "");
+    return `
+      <div class="preseason-report-item ${toneCls}">
+        <div class="preseason-report-item-head">${icon} <span>${title}</span></div>
+        ${text ? `<div class="preseason-report-item-body">${text}</div>` : ""}
+      </div>
+    `;
+  }).join("");
+}
+
+function renderPreseasonReportHtml(report) {
+  if (!report) return "";
+  const safeTeam = escapeEventModalHtml(report.teamName || "");
+  const safeOutlook = escapeEventModalHtml(report.teamOutlookText || "");
+  const safeSub = escapeEventModalHtml(report.teamSubText || "");
+  const safeRoster = escapeEventModalHtml(report.rosterBadgeText || "");
+  const safeRole = escapeEventModalHtml(report.roleText || "");
+  const safeContract = escapeEventModalHtml(report.contractText || "");
+
+  let html = `
+    <div class="preseason-report-hero">
+      <div class="preseason-report-hero-top">
+        <div>
+          <div class="preseason-report-team">${safeTeam}</div>
+          <div class="preseason-report-sub">${safeOutlook}${safeSub ? ` ｜ ${safeSub}` : ""}</div>
+        </div>
+        <span class="preseason-report-roster-badge">${safeRoster}</span>
+      </div>
+      <div class="preseason-report-meta-row">
+        <div><b>予想起用：</b>${safeRole}</div>
+        <div><b>契約・背番号：</b>${safeContract}</div>
+      </div>
+    </div>
+  `;
+
+  if (Array.isArray(report.campItems) && report.campItems.length > 0) {
+    html += `
+      <div class="preseason-report-section">
+        <div class="preseason-report-sec-title">🏕️ 春季キャンプ・オープン戦結果</div>
+        <div class="preseason-report-list">${renderPreseasonReportItemsHtml(report.campItems)}</div>
+      </div>
+    `;
+  }
+
+  html += `
+    <div class="preseason-report-section">
+      <div class="preseason-report-sec-title">🏟️ 球団・補強・首脳陣トピック</div>
+      <div class="preseason-report-list">${renderPreseasonReportItemsHtml(report.teamItems)}</div>
+    </div>
+    <div class="preseason-report-section">
+      <div class="preseason-report-sec-title">🎯 コンディション＆今季の焦点</div>
+      <div class="preseason-report-list">${renderPreseasonReportItemsHtml(report.conditionItems)}</div>
+    </div>
+  `;
+
+  if (Array.isArray(report.recordItems) && report.recordItems.length > 0) {
+    html += `
+      <div class="preseason-report-section">
+        <div class="preseason-report-sec-title">🔥 達成目前の記録・球界トピック</div>
+        <div class="preseason-report-list">${renderPreseasonReportItemsHtml(report.recordItems)}</div>
+      </div>
+    `;
+  }
+  return html;
+}
+
+function renderPreseasonReportLogCard(report) {
+  if (!report) return "";
+  const safeTeam = escapeEventModalHtml(report.teamName || "");
+  const safeRoster = escapeEventModalHtml(report.rosterBadgeText || "");
+  const safeRole = escapeEventModalHtml(report.roleText || "");
+  const allHighlights = [
+    ...(Array.isArray(report.campItems) ? report.campItems : []),
+    ...(Array.isArray(report.teamItems) ? report.teamItems : []),
+    ...(Array.isArray(report.conditionItems) ? report.conditionItems : []),
+    ...(Array.isArray(report.recordItems) ? report.recordItems : [])
+  ];
+  const linesHtml = allHighlights.map(it => {
+    const ic = escapeEventModalHtml(it.icon || "📰");
+    const tt = escapeEventModalHtml(it.title || "");
+    const tx = escapeEventModalHtml(it.text || "");
+    return `<div class="preseason-log-line">${ic} <b>${tt}</b>${tx ? `：${tx}` : ""}</div>`;
+  }).join("");
+
+  return `
+    <div class="preseason-log-card">
+      <div class="preseason-log-head">
+        <span>📰 【${report.year}年 シーズン開幕前展望レポート】 ${safeTeam}</span>
+        <span class="preseason-log-badge">${safeRoster}</span>
+      </div>
+      <div class="preseason-log-sub">${escapeEventModalHtml(report.teamOutlookText || "")} ／ ${safeRole}</div>
+      ${linesHtml}
+    </div>
+  `;
+}
+
+function showPreseasonReportModal(report) {
+  if (!report) return Promise.resolve("start");
+  return triggerEvent({
+    title: `📰 ${report.year}年 シーズン開幕前展望レポート`,
+    phaseLabel: `プロ${report.proYear}年目・${report.age}歳`,
+    phaseIcon: "⚾",
+    html: renderPreseasonReportHtml(report),
+    wide: true,
+    forceShow: true,
+    choices: [{ label: "⚾ シーズン開幕へ進む！", value: "start" }]
   });
 }
 
@@ -4155,7 +4418,7 @@ function getTransferRulesLines(p = player, a = amateur) {
       const isIk = Boolean(p.isIkusei);
       lines.push({ k: "現在の立場", v: `🇯🇵 NPB ローカル枠（${isIk ? "育成選手" : "支配下登録"}）` });
       lines.push({ k: "国内移籍", v: isIk ? "7月末までに支配下登録を目指す（3年経過で自由契約・再契約判定）" : "国内FA権取得で他球団と交渉可（1軍負傷時は最大60日の故障者特例あり）" });
-      lines.push({ k: "海外移籍", v: isIk ? "支配下昇格後にポスティング／海外FA資格が進行" : "海外FA権取得、または球団承認によるポスティングでMLB等へ挑戦可能" });
+      lines.push({ k: "海外移籍", v: isIk ? "支配下昇格後にポスティング／海外FA資格が進行" : "海外FA権取得、または球団承認によるポスティングでMLB等へ挑戦可能（大型契約には満25歳以上・プロ6年以上＋NPB1軍での約3年以上の継続活躍が目安）" });
       lines.push({ k: "特例", v: p.studyAbroadLocalLeague ? `野球留学特例により ${elig.localEligibleLeagues.join("・")} でローカル枠扱い` : "オフに現役ドラフト・FA人的補償の対象となる場合あり" });
     }
   }
@@ -5386,6 +5649,13 @@ function updateUI() {
       : (projRole.cls === "role-reg" ? "#0d9488"
       : (projRole.cls === "role-plat" ? "#dd6b20"
       : (projRole.cls === "role-farm" ? "#64748b" : "#4a5568"))));
+    if (player.isPitcher && (player.pitcherRole === "RP" || player.pitcherRole === "CP") && typeof getBullpenTier === "function") {
+      const bpTierNow = getBullpenTier(false);
+      const bpLabels = { CLOSER: "守護神（抑え）", SETUP: "勝ちパターン（セットアッパー）", MIDDLE: "接戦・中継ぎ", MOPUP: "敗戦処理・ビハインド" };
+      roleBadgeEl.title = `現在のブルペン起用序列: ${bpLabels[bpTierNow] || bpTierNow}（敗戦処理 → 接戦・中継ぎ → 勝ちパターン → 抑え）`;
+    } else {
+      roleBadgeEl.title = "現在のチーム内起用序列";
+    }
   }
   const rivalBadgeEl = document.getElementById("rivalBadge");
   if (rivalBadgeEl && typeof getRivalLabel === "function") {
@@ -5696,6 +5966,11 @@ function updateUI() {
           : `海外FA: 残${remainOvY}年${remainOvD}日（ポスティング可）｜ MLB注目: ${mlbInterestLabel}`;
         overseasBadge.style.color = "#1e40af";
       }
+      if (mlbAtt && mlbAtt.npbTrack && !player.isIkusei) {
+        overseasBadge.title = `NPB1軍継続活躍: ${mlbAtt.npbTrack.consecutiveActiveYears}年（通算${mlbAtt.npbTrack.activeYearsTotal}年 / MLB大型契約目安: 継続3年）`;
+      } else {
+        overseasBadge.title = "";
+      }
     }
     if (ovMiniBar && ovMiniFill) {
       if (ovPct === null) {
@@ -5985,11 +6260,12 @@ function updateUI() {
   const curLineupLabel = (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "";
   const curRole1 = getRoleInfo(curDisplay1.ab, curDisplay1.bb, curDisplay1.hbp, curDisplay1.sf, player.leagueMode === "MLB", curDisplay1, curLineupLabel, { posName: player.posName, age: player.age, ovr: getPlayerOvr(player), isCurrent: true });
 
+  const curCsBadgeB = renderContractStatusBadgeHtml(getCurrentSeasonContractStatus(player), false);
   document.getElementById("statYear1").innerHTML = hasMidStints ? `<span style="color:#64748b;">〃</span>` : player.calendarYear;
   document.getElementById("statAge1").innerText = player.age;
-  document.getElementById("statTeam1").innerHTML = hasMidStints
+  document.getElementById("statTeam1").innerHTML = (hasMidStints
     ? `${tInfo.name} <span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px;">途中</span>`
-    : tInfo.name;
+    : tInfo.name) + curCsBadgeB;
   document.getElementById("statSalary1").innerHTML = hasMidStints ? `<span style="color:#64748b;">-</span>` : formatMoney(player.salary);
   const curPosSubHtml = (curDisplay1.g || 0) > 0 ? buildPosSublineHtml(curDisplay1, player.posKey, player.posName) : "";
   document.getElementById("statGPPA1").innerHTML = `${curDisplay1.g} / ${curPA1} <span class="role-badge ${curRole1.cls}">${curRole1.name}</span>${curPosSubHtml}`;
@@ -6110,9 +6386,9 @@ function updateUI() {
   document.getElementById("statYear2").innerHTML = hasMidStints ? `<span style="color:#64748b;">〃</span>` : player.calendarYear;
   document.getElementById("statAge2").innerText = player.age;
   const baseTeam2Name = mViewB.curLevelTag ? `${tInfo.name} (${mViewB.curLevelTag})` : tInfo.name;
-  document.getElementById("statTeam2").innerHTML = hasMidStints
+  document.getElementById("statTeam2").innerHTML = (hasMidStints
     ? `${baseTeam2Name} <span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px;">移籍後</span>`
-    : baseTeam2Name;
+    : baseTeam2Name) + curCsBadgeB;
   document.getElementById("statG2").innerText = `${mViewB.cur.g}試合`;
   document.getElementById("statAB2").innerText = mViewB.cur.ab;
   document.getElementById("statH2").innerText = mViewB.cur.h;
@@ -6263,7 +6539,8 @@ function updateUI() {
         : (h.stintSubLabel
           ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
           : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-      const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
+      const csTagRow1 = renderContractStatusBadgeHtml(h, Boolean(h.isSeasonTotalRow));
+      const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}${csTagRow1}`;
       const pBadgeHtml = `<span style="font-size:10px; background:#e2e8f0; color:#4a5568; padding:2px 4px; border-radius:3px; margin-left:3px;">${h.posName}</span>`;
       const yearCell = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
       const salaryCell = h.isContinuationStint ? `<span style="color:#64748b;">-</span>` : formatMoney(h.salary);
@@ -6359,7 +6636,8 @@ function updateUI() {
         : (h.stintSubLabel
           ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
           : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-      const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
+      const csTagB2 = renderContractStatusBadgeHtml(h, Boolean(h.isSeasonTotalRow));
+      const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}${csTagB2}`;
       const yearCell2 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
 
       tr.innerHTML = `
@@ -6416,6 +6694,31 @@ function resolveRowLeagueMode(st) {
   if (typeof kboTeamsData !== "undefined" && kboTeamsData && Object.values(kboTeamsData).some(k => k.name === st.teamName)) return "KBO";
   if (typeof cpblTeamsData !== "undefined" && cpblTeamsData && Object.values(cpblTeamsData).some(c => c.name === st.teamName)) return "CPBL";
   return "NPB";
+}
+
+function getCurrentSeasonContractStatus(p = player) {
+  if (!p) return "shihaika";
+  const lg = p.leagueMode || "NPB";
+  if (lg !== "NPB" && lg !== "CPBL") return "shihaika";
+  if (p.isIkusei) return "ikusei";
+  if (p._promotedFromIkuseiCalendarYear === p.calendarYear) return "ikusei_promoted";
+  return "shihaika";
+}
+
+function renderContractStatusBadgeHtml(rowOrStatus, isSeasonTotal = false) {
+  if (isSeasonTotal) return "";
+  const status = typeof rowOrStatus === "string"
+    ? rowOrStatus
+    : (typeof resolveHistoryContractStatus === "function"
+      ? resolveHistoryContractStatus(rowOrStatus, typeof player !== "undefined" ? player : null)
+      : ((rowOrStatus && (rowOrStatus.cs || rowOrStatus.contractStatus)) || "shihaika"));
+  if (status === "ikusei") {
+    return `<span class="contract-status-badge is-ikusei" title="育成選手契約">育</span>`;
+  }
+  if (status === "ikusei_promoted") {
+    return `<span class="contract-status-badge is-ikusei-promoted" title="シーズン途中に育成から支配下登録へ昇格">育→支</span>`;
+  }
+  return "";
 }
 
 function setMinorLevelFilter(lvl) {
@@ -6589,19 +6892,38 @@ function getFilteredMinorViewData(isP) {
 }
 
 function updatePitcherTables(tInfo) {
+  const buildPitchSublineHtml = (roleMapOrStats, fallbackPosName) => {
+    if (typeof formatPitcherRoleGamesText !== "function") return "";
+    const compactTxt = formatPitcherRoleGamesText(roleMapOrStats, fallbackPosName, { compact: true });
+    if (!compactTxt) return "";
+    const fullTxt = formatPitcherRoleGamesText(roleMapOrStats, fallbackPosName, { compact: false });
+    return `<div class="pos-subline" title="起用・順序別登板: ${fullTxt}">${compactTxt}</div>`;
+  };
+  const buildPitchPillsHtml = (roleMap) => {
+    if (typeof getPitcherRoleGamesEntries !== "function") return "";
+    const entries = getPitcherRoleGamesEntries(roleMap);
+    if (entries.length === 0) return "";
+    return entries.map(e => {
+      const cls = e.pillCls ? ` ${e.pillCls}` : "";
+      return `<span class="pos-game-pill${cls}">${e.label} ${e.count}</span>`;
+    }).join("");
+  };
+
   const hasMidStintsP = !player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints) && player.currentSeasonStints.length > 0;
   const c1 = (hasMidStintsP && typeof diffStatObjects === "function")
     ? diffStatObjects(player.current1, player.stintBase1)
     : player.current1;
   const cr1 = calcPitcherRates(c1);
   const curPRole1 = getPitcherRoleInfo(c1, player.posName, player.leagueMode === "MLB", true);
+  const curCsBadgeP = renderContractStatusBadgeHtml(getCurrentSeasonContractStatus(player), false);
   document.getElementById("pStatYear1").innerHTML = hasMidStintsP ? `<span style="color:#64748b;">〃</span>` : player.calendarYear;
   document.getElementById("pStatAge1").innerText = player.age;
-  document.getElementById("pStatTeam1").innerHTML = hasMidStintsP
+  document.getElementById("pStatTeam1").innerHTML = (hasMidStintsP
     ? `${tInfo.name} <span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px;">途中</span>`
-    : tInfo.name;
+    : tInfo.name) + curCsBadgeP;
   document.getElementById("pStatSalary1").innerHTML = hasMidStintsP ? `<span style="color:#64748b;">-</span>` : formatMoney(player.salary);
-  document.getElementById("pStatG1").innerHTML = `${c1.g}(${c1.gs || 0}) <span class="role-badge ${curPRole1.cls}">${curPRole1.name}</span>`;
+  const curPitchSubHtml = (c1.g || 0) > 0 ? buildPitchSublineHtml(c1, player.posName) : "";
+  document.getElementById("pStatG1").innerHTML = `${c1.g}(${c1.gs || 0}) <span class="role-badge ${curPRole1.cls}">${curPRole1.name}</span>${curPitchSubHtml}`;
   document.getElementById("pStatW1").innerText = c1.w;
   document.getElementById("pStatL1").innerText = c1.l;
   document.getElementById("pStatHLD1").innerText = c1.hld;
@@ -6629,7 +6951,9 @@ function updatePitcherTables(tInfo) {
   const car1 = player.career1;
   const carR1 = calcPitcherRates(car1);
   document.getElementById("pCareerTotalSalary").innerText = formatMoney(player.totalSalary);
-  document.getElementById("pCareerG1").innerText = `${car1.g}(${car1.gs || 0})`;
+  const careerPitchMap1 = typeof getCareerPitcherRoleGamesMap === "function" ? getCareerPitcherRoleGamesMap(player, { includeCurrent: true }) : null;
+  const careerPitchSubHtml = (car1.g || 0) > 0 && careerPitchMap1 ? buildPitchSublineHtml(careerPitchMap1, player.posName) : "";
+  document.getElementById("pCareerG1").innerHTML = `${car1.g}(${car1.gs || 0})${careerPitchSubHtml}`;
   document.getElementById("pCareerW1").innerText = car1.w;
   document.getElementById("pCareerL1").innerText = car1.l;
   document.getElementById("pCareerHLD1").innerText = car1.hld;
@@ -6661,22 +6985,21 @@ function updatePitcherTables(tInfo) {
   document.getElementById("pCareerTitlesCount").innerText = `計 ${player.totalTitles}個`;
   const pitRoleSumEl = document.getElementById("pitcherRoleGamesSummary");
   if (pitRoleSumEl) {
-    const carG = car1.g || 0;
-    const carGs = car1.gs || 0;
-    const carRel = Math.max(0, carG - carGs);
-    const curG = c1.g || 0;
-    const curGs = c1.gs || 0;
-    const curRel = Math.max(0, curG - curGs);
-    if (carG <= 0 && curG <= 0) {
+    const carPillsP = careerPitchMap1 ? buildPitchPillsHtml(careerPitchMap1) : "";
+    const curPitchMap = (typeof getPitcherRoleGamesMap === "function" && (c1.g || 0) > 0)
+      ? getPitcherRoleGamesMap(c1, player.posName)
+      : null;
+    const curPillsP = curPitchMap ? buildPitchPillsHtml(curPitchMap) : "";
+    if (!carPillsP && !curPillsP) {
       pitRoleSumEl.style.display = "none";
       pitRoleSumEl.innerHTML = "";
     } else {
       let pSumHtml = "";
-      if (carG > 0) {
-        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">⚾ 1軍通算 起用別登板:</span><span class="pos-game-pill">先発 ${carGs}</span><span class="pos-game-pill is-relief">救援 ${carRel}</span></div>`;
+      if (carPillsP) {
+        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">⚾ 1軍通算 起用・順序別登板:</span>${carPillsP}</div>`;
       }
-      if (curG > 0) {
-        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">📌 今季内訳:</span><span class="pos-game-pill">先発 ${curGs}</span><span class="pos-game-pill is-relief">救援 ${curRel}</span></div>`;
+      if (curPillsP) {
+        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">📌 今季内訳:</span>${curPillsP}</div>`;
       }
       pitRoleSumEl.innerHTML = pSumHtml;
       pitRoleSumEl.style.display = "flex";
@@ -6689,9 +7012,9 @@ function updatePitcherTables(tInfo) {
   document.getElementById("pStatYear2").innerHTML = hasMidStintsP ? `<span style="color:#64748b;">〃</span>` : player.calendarYear;
   document.getElementById("pStatAge2").innerText = player.age;
   const basePTeam2Name = mViewP.curLevelTag ? `${tInfo.name} (${mViewP.curLevelTag})` : tInfo.name;
-  document.getElementById("pStatTeam2").innerHTML = hasMidStintsP
+  document.getElementById("pStatTeam2").innerHTML = (hasMidStintsP
     ? `${basePTeam2Name} <span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px;">移籍後</span>`
-    : basePTeam2Name;
+    : basePTeam2Name) + curCsBadgeP;
   document.getElementById("pStatG2").innerText = `${c2.g}試合`;
   document.getElementById("pStatW2").innerText = c2.w;
   document.getElementById("pStatL2").innerText = c2.l;
@@ -6807,7 +7130,8 @@ function updatePitcherTables(tInfo) {
         : (h.stintSubLabel
           ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
           : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-      const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}`;
+      const csTagRow1 = renderContractStatusBadgeHtml(h, Boolean(h.isSeasonTotalRow));
+      const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}${csTagRow1}`;
       const pBadgeHtml = `<span style="font-size:10px; background:#e2e8f0; color:#4a5568; padding:2px 4px; border-radius:3px; margin-left:3px;">${h.posName}</span>`;
       const yearCellP1 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
       const salaryCellP1 = h.isContinuationStint ? `<span style="color:#64748b;">-</span>` : formatMoney(h.salary);
@@ -6822,12 +7146,13 @@ function updatePitcherTables(tInfo) {
         tr.classList.add("is-sub-stint-row");
       }
       setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
+      const hPitchSubHtml = (s1.g || 0) > 0 ? buildPitchSublineHtml(s1, h.posName || "") : "";
       tr.innerHTML = `
         <td>${yearCellP1}</td>
         <td>${h.age}</td>
         <td>${tBadgeHtml}</td>
         <td class="money-text">${salaryCellP1}</td>
-        <td>${s1.g}(${s1.gs || 0}) <span class="role-badge ${rowRole.cls}">${rowRole.name}</span>${pBadgeHtml}</td>
+        <td>${s1.g}(${s1.gs || 0}) <span class="role-badge ${rowRole.cls}">${rowRole.name}</span>${pBadgeHtml}${hPitchSubHtml}</td>
         <td>${s1.w}</td>
         <td>${s1.l}</td>
         <td>${s1.hld}</td>
@@ -6881,7 +7206,8 @@ function updatePitcherTables(tInfo) {
         : (h.stintSubLabel
           ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
           : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
-      const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTagP2}`;
+      const csTagP2 = renderContractStatusBadgeHtml(h, Boolean(h.isSeasonTotalRow));
+      const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTagP2}${csTagP2}`;
       const yearCellP2 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
       const tr = document.createElement("tr");
       tr.className = "history-row";
@@ -7859,6 +8185,13 @@ function processRetirement() {
     const pr = calcPitcherRates(c1);
     const cRel1 = Math.max(0, cG1 - (c1.gs || 0));
     statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍登板:</b> ${cG1}試合（先発 ${c1.gs || 0} / 救援 ${cRel1} / ${formatInnings(c1.ipOuts)}回） / <b>2軍登板:</b> ${cG2}試合</span><br>`;
+    if (typeof getCareerPitcherRoleGamesMap === "function" && typeof formatPitcherRoleGamesText === "function") {
+      const retPitchMap = getCareerPitcherRoleGamesMap(player, { includeCurrent: false });
+      const retPitchText = formatPitcherRoleGamesText(retPitchMap, player.posName, { compact: false });
+      if (retPitchText) {
+        statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍起用・順序別:</b> ${retPitchText}</span><br>`;
+      }
+    }
     statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>通算:</b> ${c1.w || 0}勝${c1.l || 0}敗 ${c1.hld || 0}H ${c1.sv || 0}S / ${c1.so || 0}奪三振 / 防御率 ${pr.era} / WHIP ${pr.whip} / K/9 ${pr.k9}</span><br>`;
     if ((c1.gs || 0) > 0 || (c1.noHitters || 0) > 0 || (c1.perfectGames || 0) > 0) {
       let extraP = [];
@@ -8541,6 +8874,9 @@ function renderLeagueSplitRows() {
     const posAcc = (!isP && typeof getBatterPosGamesMap === "function")
       ? { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 }
       : null;
+    const pitchRoleAcc = (isP && typeof getPitcherRoleGamesMap === "function")
+      ? { SP: 0, CLOSER: 0, SETUP: 0, MIDDLE: 0, MOPUP: 0, RELIEF: 0 }
+      : null;
     let titlesCount = 0;
     const yearSalaryMap = {};
     let warSum = 0;
@@ -8559,6 +8895,9 @@ function renderLeagueSplitRows() {
       if (posAcc && (s.g || 0) > 0 && typeof mergeBatterPosGamesMaps === "function") {
         mergeBatterPosGamesMaps(posAcc, getBatterPosGamesMap(s, h.posKey || "", h.posName || ""));
       }
+      if (pitchRoleAcc && (s.g || 0) > 0 && typeof mergePitcherRoleGamesMaps === "function") {
+        mergePitcherRoleGamesMaps(pitchRoleAcc, getPitcherRoleGamesMap(s, h.posName || ""));
+      }
       titlesCount += Array.isArray(h.titles)
         ? h.titles.filter(t => t && typeof t.name === "string" && !t.name.startsWith("月間MVP") && !t.name.startsWith("兵役完了")).length
         : 0;
@@ -8572,7 +8911,7 @@ function renderLeagueSplitRows() {
       }
     });
     const salarySum = Object.values(yearSalaryMap).reduce((sum, v) => sum + v, 0);
-    return { stats: acc, posAcc, titlesCount, salarySum, warSum, rowsCount };
+    return { stats: acc, posAcc, pitchRoleAcc, titlesCount, salarySum, warSum, rowsCount };
   };
 
   const npb = sumBucket("NPB");
@@ -8585,10 +8924,17 @@ function renderLeagueSplitRows() {
     const warText = Number(data.warSum || 0).toFixed(1);
     if (isP) {
       const r = calcPitcherRates(s);
+      const lgPitchSub = (data.pitchRoleAcc && (s.g || 0) > 0 && typeof formatPitcherRoleGamesText === "function")
+        ? (() => {
+            const cTxt = formatPitcherRoleGamesText(data.pitchRoleAcc, "", { compact: true });
+            const fTxt = formatPitcherRoleGamesText(data.pitchRoleAcc, "", { compact: false });
+            return cTxt ? `<div class="pos-subline" title="起用・順序別登板: ${fTxt}">${cTxt}</div>` : "";
+          })()
+        : "";
       return `<tr style="background:${bg}; font-weight:700;">
         <td colspan="3">${label}</td>
         <td class="money-text">${formatMoney(data.salarySum)}</td>
-        <td>${s.g}(${s.gs || 0})</td>
+        <td>${s.g}(${s.gs || 0})${lgPitchSub}</td>
         <td>${s.w}</td><td>${s.l}</td><td>${s.hld}</td><td>${s.sv}</td><td>${s.cg}</td><td>${s.sho}</td>
         <td>${formatInnings(s.ipOuts)}</td><td>${s.h}</td><td>${s.hr}</td><td>${s.so}</td>
         <td>${s.bb + (s.hbp || 0)}</td><td>${s.r}</td><td>${s.er}</td>
@@ -10210,11 +10556,15 @@ function renderArchiveDetailPanelHtml(item, d) {
     const yearsWithNonTot = new Set(rows.filter(r => !r.tot && r.y).map(r => r.y));
     const careerHighFlags = computeArchiveCareerHighRowFlags(rows, d.isPitcher);
     const sumStats = {
-      g: 0, gs: 0, ab: 0, h: 0, double: 0, triple: 0, hr: 0, rbi: 0, bb: 0, hbp: 0, sf: 0, sb: 0, so: 0, tb: 0,
+      g: 0, gs: 0, gCloser: 0, gSetup: 0, gMiddle: 0, gMopup: 0,
+      ab: 0, h: 0, double: 0, triple: 0, hr: 0, rbi: 0, bb: 0, hbp: 0, sf: 0, sb: 0, so: 0, tb: 0,
       w: 0, l: 0, hld: 0, sv: 0, cg: 0, sho: 0, ipOuts: 0, er: 0
     };
     const sumPosMap = (!d.isPitcher && typeof getBatterPosGamesMap === "function")
       ? { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 }
+      : null;
+    const sumPitRoleMap = (d.isPitcher && typeof getPitcherRoleGamesMap === "function")
+      ? { SP: 0, CLOSER: 0, SETUP: 0, MIDDLE: 0, MOPUP: 0, RELIEF: 0 }
       : null;
     let warSum = 0;
     let hasWarAny = false;
@@ -10230,6 +10580,9 @@ function renderArchiveDetailPanelHtml(item, d) {
         });
         if (sumPosMap && (s1.g || 0) > 0 && typeof mergeBatterPosGamesMaps === "function") {
           mergeBatterPosGamesMaps(sumPosMap, getBatterPosGamesMap(s1, "", row.pos || item.posName || ""));
+        }
+        if (sumPitRoleMap && (s1.g || 0) > 0 && typeof mergePitcherRoleGamesMaps === "function") {
+          mergePitcherRoleGamesMaps(sumPitRoleMap, getPitcherRoleGamesMap(s1, row.pos || item.posName || ""));
         }
         if (typeof row.war === "number" && Number.isFinite(row.war)) {
           warSum += row.war;
@@ -10300,7 +10653,8 @@ function renderArchiveDetailPanelHtml(item, d) {
         ? `<span class="archive-team-dot" style="background:${escapeEventModalHtml(stageMeta.teamColor)};"></span>`
         : "";
       const prefixArrow = row.mc ? `<span style="color:#64748b; margin-right:2px;">↳</span>` : "";
-      const teamCellHtml = `${prefixArrow}${lgPillHtml}${teamDotHtml}${escapeEventModalHtml(teamText)}`;
+      const csBadgeArch = renderContractStatusBadgeHtml(row, Boolean(row.tot));
+      const teamCellHtml = `${prefixArrow}${lgPillHtml}${teamDotHtml}${escapeEventModalHtml(teamText)}${csBadgeArch}`;
 
       const salText = row.mc ? "—" : (row.sal > 0 ? `${fmtMoneySafe(row.sal)}円` : "-");
       const warText = typeof row.war === "number" && Number.isFinite(row.war) ? row.war.toFixed(1) : "-";
@@ -10376,12 +10730,21 @@ function renderArchiveDetailPanelHtml(item, d) {
           ? ((s1.gs || 0) >= (s1.g || 1) * 0.4 ? "先発" : ((s1.sv || 0) > 0 ? "抑え" : "中継ぎ"))
           : "-";
         const roleText = row.pos || roleFallback;
+        let archPitchSub = "";
+        if (hasFirstTeam && typeof formatPitcherRoleGamesText === "function" && typeof getPitcherRoleGamesMap === "function") {
+          const rowPitMap = getPitcherRoleGamesMap(s1, roleText);
+          const rowPitCompact = formatPitcherRoleGamesText(rowPitMap, roleText, { compact: true });
+          const rowPitFull = formatPitcherRoleGamesText(rowPitMap, roleText, { compact: false });
+          if (rowPitCompact) {
+            archPitchSub = `<div class="pos-subline" title="起用・順序別登板: ${escapeEventModalHtml(rowPitFull)}">${escapeEventModalHtml(rowPitCompact)}</div>`;
+          }
+        }
         return `
           <tr class="${trClasses}">
             <td class="col-sticky archive-col-year" style="--archive-lg-color:${stageMeta.barColor};">${yearHtml}</td>
             <td class="col-sticky col-center">${row.a || "-"}</td>
             <td class="col-sticky col-sticky-last col-left">${teamCellHtml}</td>
-            <td class="col-left">${escapeEventModalHtml(roleText)}</td>
+            <td class="col-left">${escapeEventModalHtml(roleText)}${archPitchSub}</td>
             <td${hiAttr("sal", "archive-sal-cell")}>${escapeEventModalHtml(salText)}</td>
             <td${hiAttr("g")}>${hasFirstTeam ? (s1.g || 0) : "-"}</td>
             <td${hiAttr("w")}>${hasFirstTeam ? (s1.w || 0) : "-"}</td>
@@ -10478,9 +10841,15 @@ function renderArchiveDetailPanelHtml(item, d) {
           <th class="col-left">タイトル・優勝実績</th>
         </tr>
       `;
-      const pitRoleSubFooter = (sumStats.g || 0) > 0
-        ? `<div class="pos-subline">先発${sumStats.gs || 0} / 救援${Math.max(0, (sumStats.g || 0) - (sumStats.gs || 0))}</div>`
-        : "-";
+      const pitRoleSubFooter = (sumPitRoleMap && (sumStats.g || 0) > 0 && typeof formatPitcherRoleGamesText === "function")
+        ? (() => {
+            const cTxt = formatPitcherRoleGamesText(sumPitRoleMap, "", { compact: true });
+            const fTxt = formatPitcherRoleGamesText(sumPitRoleMap, "", { compact: false });
+            return cTxt ? `<div class="pos-subline" title="起用・順序別登板: ${escapeEventModalHtml(fTxt)}">${escapeEventModalHtml(cTxt)}</div>` : "-";
+          })()
+        : ((sumStats.g || 0) > 0
+          ? `<div class="pos-subline">先発${sumStats.gs || 0} / 救援${Math.max(0, (sumStats.g || 0) - (sumStats.gs || 0))}</div>`
+          : "-");
       tfootHtml = `
         <tr>
           <td class="col-sticky col-left">通算</td>

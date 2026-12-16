@@ -743,6 +743,33 @@ function normalizeSeasonSlump(raw) {
   return { kind: raw.kind, streak, stickiness };
 }
 
+const SEASON_SCOUTING_KINDS = ["MARK_FA", "MARK_BREAKOUT", "REBOUND"];
+
+function normalizeSeasonVariance(raw, fallbackYear = 2026) {
+  if (!raw || typeof raw !== "object") return null;
+  const clamp = (v, min, max, def) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
+  };
+  return {
+    year: Number.isFinite(Number(raw.year)) ? Math.round(Number(raw.year)) : fallbackYear,
+    babipDelta: clamp(raw.babipDelta, -0.04, 0.04, 0),
+    hrMult: clamp(raw.hrMult, 0.70, 1.35, 1),
+    xbhMult: clamp(raw.xbhMult, 0.70, 1.35, 1),
+    bipHitMult: clamp(raw.bipHitMult, 0.80, 1.20, 1),
+    pitHrMult: clamp(raw.pitHrMult, 0.70, 1.35, 1),
+    clutchMult: clamp(raw.clutchMult, 0.75, 1.25, 1)
+  };
+}
+
+function normalizeSeasonScouting(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (!SEASON_SCOUTING_KINDS.includes(raw.kind)) return null;
+  const yr = Number(raw.year);
+  if (!Number.isFinite(yr)) return null;
+  return { year: Math.round(yr), kind: raw.kind };
+}
+
 /**
  * localStorage からセーブデータを読み込む。
  * @returns {object|null}
@@ -853,6 +880,10 @@ function loadGameState() {
       if (!["OVER", "THREE_QUARTER", "SIDE", "UNDER"].includes(p.pitchForm)) p.pitchForm = "THREE_QUARTER";
       if (typeof p.formSwitchAdaptYears !== "number") p.formSwitchAdaptYears = 0;
       p.seasonSlump = normalizeSeasonSlump(p.seasonSlump);
+      p.seasonVariance = normalizeSeasonVariance(p.seasonVariance, typeof p.calendarYear === "number" ? p.calendarYear : 2026);
+      p.seasonScouting = normalizeSeasonScouting(p.seasonScouting);
+      if (typeof p._scoutingMarkCooldownUntilYear !== "number") p._scoutingMarkCooldownUntilYear = 0;
+      if (!Array.isArray(p._preseasonReportQueue)) p._preseasonReportQueue = [];
       const targetWarVer = typeof WAR_FORMULA_VERSION === "number" ? WAR_FORMULA_VERSION : 2;
       if (Array.isArray(p.history) && typeof calculateHistoryRecordWAR === "function") {
         const needsWarRecalc = p.warFormulaVersion !== targetWarVer;
@@ -1033,6 +1064,16 @@ function loadGameState() {
           p.previousUniformNumber = null;
         }
         if (p.ikuseiType === "TRANSFER") p.previousUniformNumber = null;
+      }
+      if (typeof p.closerOfferCooldownYears !== "number" || !Number.isFinite(p.closerOfferCooldownYears) || p.closerOfferCooldownYears < 0) {
+        p.closerOfferCooldownYears = 0;
+      }
+      if (Array.isArray(p.history)) {
+        p.history.forEach(h => {
+          if (h && typeof h === "object" && !h.contractStatus) {
+            h.contractStatus = resolveHistoryContractStatus(h, p);
+          }
+        });
       }
     }
     if (data.phase === "pro" && p) {
@@ -1271,12 +1312,42 @@ const ARCHIVE_BATTER_STAT_KEYS = [
 ];
 
 const ARCHIVE_PITCHER_STAT_KEYS = [
-  "g", "gs", "w", "l", "hld", "sv", "cg", "sho", "ipOuts", "h", "hr", "so", "bb", "hbp", "r", "er", "noHitters", "perfectGames"
+  "g", "gs", "gCloser", "gSetup", "gMiddle", "gMopup",
+  "w", "l", "hld", "sv", "cg", "sho", "ipOuts", "h", "hr", "so", "bb", "hbp", "r", "er", "noHitters", "perfectGames"
 ];
 
 const ARCHIVE_FARM_STAT_KEYS = [
   "g", "ab", "h", "hr", "rbi", "sb", "w", "l", "sv", "hld", "ipOuts", "so", "er"
 ];
+
+function isThreeDigitUniformNumber(uni) {
+  if (uni === null || uni === undefined || uni === "") return false;
+  if (typeof uni === "string") {
+    const trimmed = uni.trim().replace(/^#/, "");
+    return /^\d{3,}$/.test(trimmed);
+  }
+  if (typeof uni === "number" && Number.isFinite(uni)) {
+    return uni >= 100;
+  }
+  return false;
+}
+
+function resolveHistoryContractStatus(rec, fallbackPlayer = null) {
+  if (!rec || typeof rec !== "object") return "shihaika";
+  const rawCs = rec.cs || rec.contractStatus;
+  if (rawCs === "ikusei" || rawCs === "ikusei_promoted" || rawCs === "shihaika") {
+    return rawCs;
+  }
+  const lg = rec.lg || rec.leagueMode || (fallbackPlayer && fallbackPlayer.leagueMode) || "NPB";
+  const tmName = String(rec.tm || rec.teamName || "");
+  const isNpb = lg === "NPB" || (!rec.lg && !rec.leagueMode && typeof teamsData !== "undefined" && Object.values(teamsData).some(t => t && t.name === tmName));
+  if (rec.isIkusei === true) return "ikusei";
+  const uni = rec.uniformNumber !== undefined ? rec.uniformNumber : rec.uni;
+  if (isNpb && isThreeDigitUniformNumber(uni)) {
+    return "ikusei";
+  }
+  return "shihaika";
+}
 
 function compactArchiveStatMap(src, keys) {
   if (!src || typeof src !== "object") return null;
@@ -1335,6 +1406,14 @@ function sanitizeArchiveSeasonHistory(list, isPitcherHint) {
     if (row.tot || row.isSeasonTotal) item.tot = true;
     const war = row.war;
     if (typeof war === "number" && Number.isFinite(war)) item.war = Math.round(war * 10) / 10;
+    const rawUni = row.uni !== undefined ? row.uni : row.uniformNumber;
+    if (rawUni !== undefined && rawUni !== null && rawUni !== "") {
+      item.uni = rawUni;
+    }
+    const resolvedCs = resolveHistoryContractStatus(row);
+    if (resolvedCs === "ikusei" || resolvedCs === "ikusei_promoted") {
+      item.cs = resolvedCs;
+    }
 
     const rawS1 = row.s1 || row.stats1;
     const s1 = compactArchiveStatMap(rawS1, allStatKeys);
@@ -1416,6 +1495,8 @@ function buildCompactSeasonHistoryForArchive(history, psHistory, isPitcher) {
       mc: Boolean(h.isContinuationStint),
       tot: Boolean(h.isSeasonTotal),
       war: typeof h.war === "number" ? h.war : null,
+      uni: h.uniformNumber !== undefined && h.uniformNumber !== null && h.uniformNumber !== "" ? h.uniformNumber : undefined,
+      cs: resolveHistoryContractStatus(h),
       s1: h.stats1 || null,
       s2: h.stats2 || null,
       t: Array.isArray(h.titles) ? h.titles : []
