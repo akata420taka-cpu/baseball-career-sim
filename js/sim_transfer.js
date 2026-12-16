@@ -1,3 +1,127 @@
+function evaluatePostingPetitionApproval(p = player) {
+  if (!p) {
+    return {
+      approved: false,
+      isEarlyYears: true,
+      tol: 1.0,
+      postScore: 0,
+      reqThreshold: 74,
+      perfLackReason: "",
+      hasCareerTrack: false,
+      hasGoodRecentPerf: false,
+      canApproveEarly: false,
+      canApproveNormal: false
+    };
+  }
+  const keys = getStatKeys(p.isPitcher);
+  const avgStat = keys.reduce((acc, k) => acc + ((p.stats && p.stats[k]) || 0), 0) / Math.max(1, keys.length);
+  const tProfPost = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(p.teamKey) : { postingTolerance: 1.0 };
+  const tol = tProfPost.postingTolerance || 1.0;
+  const isEarlyYears = (p.proYear || 1) < 6;
+
+  // 成績参照（今季一軍成績が一定以上あれば今季、シーズン終了後・リセット後なら直近履歴を使用）
+  const c1Now = p.current1 || {};
+  const hasCurSample = p.isPitcher
+    ? ((c1Now.ipOuts || 0) >= 45 || (c1Now.g || 0) >= 10)
+    : (((c1Now.ab || 0) + (c1Now.bb || 0)) >= 60 || (c1Now.g || 0) >= 20);
+  const lastHistStats = (Array.isArray(p.history) && p.history.length > 0)
+    ? p.history[p.history.length - 1]?.stats1
+    : null;
+  const evalStats = hasCurSample ? c1Now : (lastHistStats || c1Now);
+
+  const careerBase = p.career1 || {};
+  // オフシーズンまとめ(_inOffseasonWrap)中は既にcareer1へ今季分が合算済みのため二重加算しない
+  const addCurForCareer = hasCurSample && !p._inOffseasonWrap;
+  const totalIpOuts = (careerBase.ipOuts || 0) + (addCurForCareer ? (c1Now.ipOuts || 0) : 0);
+  const totalPitchG = (careerBase.g || 0) + (addCurForCareer ? (c1Now.g || 0) : 0);
+  const totalHits = (careerBase.h || 0) + (addCurForCareer ? (c1Now.h || 0) : 0);
+  const totalBatG = (careerBase.g || 0) + (addCurForCareer ? (c1Now.g || 0) : 0);
+
+  let perfScore = 0;
+  let hasCareerTrack = false;
+  let hasGoodRecentPerf = false;
+  let hasEarlyPerfQual = false;
+  let perfLackReason = "";
+
+  if (p.isPitcher) {
+    const ip = (evalStats.ipOuts || 0) / 3;
+    const g = evalStats.g || 0;
+    const eraVal = parseFloat(calcPitcherRates(evalStats).era);
+    const isReliever = (p.pitcherRole || "SP") !== "SP";
+    hasCareerTrack = isEarlyYears
+      ? (totalIpOuts >= 540 || totalPitchG >= 90)
+      : (totalIpOuts >= 1050 || totalPitchG >= 160);
+
+    if (!isNaN(eraVal) && (ip >= 30 || g >= 20)) {
+      if (eraVal <= 2.10) perfScore += 14;
+      else if (eraVal <= 2.60) perfScore += 9;
+      else if (eraVal <= 3.15) perfScore += 4;
+      else if (eraVal >= 3.90) perfScore -= 8;
+      if ((evalStats.w || 0) >= 12 || (evalStats.sv || 0) >= 25 || (evalStats.hld || 0) >= 25) perfScore += 4;
+
+      hasGoodRecentPerf = isReliever
+        ? (g >= 25 && eraVal <= 3.10)
+        : (ip >= 70 && eraVal <= 3.30);
+      hasEarlyPerfQual = isReliever
+        ? (g >= 35 && eraVal <= 2.30)
+        : (ip >= 100 && eraVal <= 2.60);
+    } else {
+      perfScore -= 10;
+    }
+    if (!hasCareerTrack) perfLackReason = "一軍での通算登板・投球回実績がまだ不足している";
+    else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
+  } else {
+    const pa = (evalStats.ab || 0) + (evalStats.bb || 0) + (evalStats.hbp || 0) + (evalStats.sf || 0);
+    const rates = calcRates(evalStats);
+    const opsVal = parseFloat(rates.ops) || 0;
+    const avgVal = parseFloat(rates.avg) || 0;
+    hasCareerTrack = isEarlyYears
+      ? (totalHits >= 180 && totalBatG >= 180)
+      : (totalHits >= 350 && totalBatG >= 350);
+
+    if (pa >= 120) {
+      if (opsVal >= 0.920) perfScore += 14;
+      else if (opsVal >= 0.850) perfScore += 9;
+      else if (opsVal >= 0.780) perfScore += 4;
+      else if (opsVal < 0.680) perfScore -= 8;
+      if ((evalStats.hr || 0) >= 25 || avgVal >= 0.310) perfScore += 4;
+
+      hasGoodRecentPerf = pa >= 180 && (opsVal >= 0.760 || avgVal >= 0.280 || (evalStats.hr || 0) >= 18);
+      hasEarlyPerfQual = pa >= 220 && (opsVal >= 0.840 || (evalStats.hr || 0) >= 22);
+    } else {
+      perfScore -= 10;
+    }
+    if (!hasCareerTrack) perfLackReason = "一軍での通算安打・試合数実績がまだ不足している";
+    else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
+  }
+
+  const hasEarlyQual = Boolean(p.wbcProven) || (p.totalTitles || 0) >= 1 || (p.japanChampions || 0) >= 1 || hasEarlyPerfQual;
+  const postScore = (p.managerTrust || 50) * 0.35
+    + avgStat * 0.45
+    + perfScore
+    + (hasCareerTrack ? 6 : -8)
+    + (p.totalTitles || 0) * 5
+    + (p.wbcProven ? 10 : 0)
+    + (p.japanChampions || 0) * 4
+    + (tol - 1.0) * 28;
+  const reqThreshold = isEarlyYears ? 74 : 62;
+  const canApproveEarly = !isEarlyYears || (hasCareerTrack && hasEarlyQual && hasGoodRecentPerf && avgStat >= 60);
+  const canApproveNormal = isEarlyYears || (hasCareerTrack && (hasGoodRecentPerf || (p.totalTitles || 0) >= 2));
+
+  return {
+    approved: canApproveEarly && canApproveNormal && postScore >= reqThreshold,
+    isEarlyYears,
+    tol,
+    postScore,
+    reqThreshold,
+    perfLackReason,
+    hasCareerTrack,
+    hasGoodRecentPerf,
+    canApproveEarly,
+    canApproveNormal
+  };
+}
+
 async function openTeamPetitionModal(fromReview = false) {
   if ((!fromReview && isProcessing) || player.isRetired) return false;
   if (player.petitionUsedThisYear) {
@@ -331,99 +455,14 @@ async function openTeamPetitionModal(fromReview = false) {
         resMsg = `「現在のチーム編成と適性を考えると、もう少し今の役割で結果を出してほしい」と却下されました。${roleHint}`;
       }
     } else if (action === "req_posting") {
-      const tProfPost = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(player.teamKey) : { postingTolerance: 1.0 };
-      const tol = tProfPost.postingTolerance || 1.0;
-      const isEarlyYears = (player.proYear || 1) < 6;
+      const postRes = evaluatePostingPetitionApproval(player);
+      const tol = postRes.tol;
+      const isEarlyYears = postRes.isEarlyYears;
+      const perfLackReason = postRes.perfLackReason;
 
-      // 成績参照（今季一軍成績が一定以上あれば今季、シーズン終了後・リセット後なら直近履歴を使用）
-      const c1Now = player.current1 || {};
-      const hasCurSample = player.isPitcher
-        ? ((c1Now.ipOuts || 0) >= 45 || (c1Now.g || 0) >= 10)
-        : (((c1Now.ab || 0) + (c1Now.bb || 0)) >= 60 || (c1Now.g || 0) >= 20);
-      const lastHistStats = (Array.isArray(player.history) && player.history.length > 0)
-        ? player.history[player.history.length - 1]?.stats1
-        : null;
-      const evalStats = hasCurSample ? c1Now : (lastHistStats || c1Now);
-
-      const careerBase = player.career1 || {};
-      const totalIpOuts = (careerBase.ipOuts || 0) + (hasCurSample ? (c1Now.ipOuts || 0) : 0);
-      const totalPitchG = (careerBase.g || 0) + (hasCurSample ? (c1Now.g || 0) : 0);
-      const totalHits = (careerBase.h || 0) + (hasCurSample ? (c1Now.h || 0) : 0);
-      const totalBatG = (careerBase.g || 0) + (hasCurSample ? (c1Now.g || 0) : 0);
-
-      let perfScore = 0;
-      let hasCareerTrack = false;
-      let hasGoodRecentPerf = false;
-      let hasEarlyPerfQual = false;
-      let perfLackReason = "";
-
-      if (player.isPitcher) {
-        const ip = (evalStats.ipOuts || 0) / 3;
-        const g = evalStats.g || 0;
-        const eraVal = parseFloat(calcPitcherRates(evalStats).era);
-        const isReliever = (player.pitcherRole || "SP") !== "SP";
-        hasCareerTrack = isEarlyYears
-          ? (totalIpOuts >= 540 || totalPitchG >= 90)
-          : (totalIpOuts >= 1050 || totalPitchG >= 160);
-
-        if (!isNaN(eraVal) && (ip >= 30 || g >= 20)) {
-          if (eraVal <= 2.10) perfScore += 14;
-          else if (eraVal <= 2.60) perfScore += 9;
-          else if (eraVal <= 3.15) perfScore += 4;
-          else if (eraVal >= 3.90) perfScore -= 8;
-          if ((evalStats.w || 0) >= 12 || (evalStats.sv || 0) >= 25 || (evalStats.hld || 0) >= 25) perfScore += 4;
-
-          hasGoodRecentPerf = isReliever
-            ? (g >= 25 && eraVal <= 3.10)
-            : (ip >= 70 && eraVal <= 3.30);
-          hasEarlyPerfQual = isReliever
-            ? (g >= 35 && eraVal <= 2.30)
-            : (ip >= 100 && eraVal <= 2.60);
-        } else {
-          perfScore -= 10;
-        }
-        if (!hasCareerTrack) perfLackReason = "一軍での通算登板・投球回実績がまだ不足している";
-        else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
-      } else {
-        const pa = (evalStats.ab || 0) + (evalStats.bb || 0) + (evalStats.hbp || 0) + (evalStats.sf || 0);
-        const rates = calcRates(evalStats);
-        const opsVal = parseFloat(rates.ops) || 0;
-        const avgVal = parseFloat(rates.avg) || 0;
-        hasCareerTrack = isEarlyYears
-          ? (totalHits >= 180 && totalBatG >= 180)
-          : (totalHits >= 350 && totalBatG >= 350);
-
-        if (pa >= 120) {
-          if (opsVal >= 0.920) perfScore += 14;
-          else if (opsVal >= 0.850) perfScore += 9;
-          else if (opsVal >= 0.780) perfScore += 4;
-          else if (opsVal < 0.680) perfScore -= 8;
-          if ((evalStats.hr || 0) >= 25 || avgVal >= 0.310) perfScore += 4;
-
-          hasGoodRecentPerf = pa >= 180 && (opsVal >= 0.760 || avgVal >= 0.280 || (evalStats.hr || 0) >= 18);
-          hasEarlyPerfQual = pa >= 220 && (opsVal >= 0.840 || (evalStats.hr || 0) >= 22);
-        } else {
-          perfScore -= 10;
-        }
-        if (!hasCareerTrack) perfLackReason = "一軍での通算安打・試合数実績がまだ不足している";
-        else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
-      }
-
-      const hasEarlyQual = Boolean(player.wbcProven) || (player.totalTitles || 0) >= 1 || (player.japanChampions || 0) >= 1 || hasEarlyPerfQual;
-      const postScore = (player.managerTrust || 50) * 0.35
-        + avgStat * 0.45
-        + perfScore
-        + (hasCareerTrack ? 6 : -8)
-        + (player.totalTitles || 0) * 5
-        + (player.wbcProven ? 10 : 0)
-        + (player.japanChampions || 0) * 4
-        + (tol - 1.0) * 28;
-      const reqThreshold = isEarlyYears ? 74 : 62;
-      const canApproveEarly = !isEarlyYears || (hasCareerTrack && hasEarlyQual && hasGoodRecentPerf && avgStat >= 60);
-      const canApproveNormal = isEarlyYears || (hasCareerTrack && (hasGoodRecentPerf || (player.totalTitles || 0) >= 2));
-
-      if (canApproveEarly && canApproveNormal && postScore >= reqThreshold) {
+      if (postRes.approved) {
         player.postingApproved = true;
+        delete player._postingPetitionRejectedYear;
         if (typeof recordSeasonHighlight === "function") {
           recordSeasonHighlight("直訴によりポスティング移籍容認の確約を獲得", { priority: "A", type: "promotion" });
         }
@@ -438,6 +477,7 @@ async function openTeamPetitionModal(fromReview = false) {
           : "";
         resMsg = `球団フロント（ポスティング姿勢: ${tol >= 1.15 ? "寛容" : (tol <= 0.85 ? "慎重" : "標準")}）がこれまでの成績と貢献を評価し、「今季終了後のポスティングによるMLB挑戦を容認する」と約束してくれました！${under25Warn}`;
       } else {
+        player._postingPetitionRejectedYear = player.calendarYear;
         resTitle = "❌ ポスティング容認は保留・却下";
         const reasonDetail = perfLackReason ? `（${perfLackReason}）` : "";
         resMsg = isEarlyYears

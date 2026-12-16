@@ -1185,61 +1185,21 @@ function evaluateNpbOffseasonPostingState(lastSeasonStats, lastTitles = [], opts
 
   const isUnder25Or6Rule = (player.age || 25) < 25 || (player.proYear || 1) < 6;
 
-  if (!player.postingApproved && player._naturalPostingRollYear !== player.calendarYear && (player.proYear || 1) >= 4 && (player.age || 25) >= 21 && lastSeasonStats) {
-    player._naturalPostingRollYear = player.calendarYear;
-    let postingEligible = false;
-    const isEarlyPostingAge = (player.proYear || 1) < 6;
-    const tProfPosting = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(player.teamKey) : { postingTolerance: 1.0 };
-    const postingTol = tProfPosting.postingTolerance || 1.0;
-
-    if (player.isPitcher) {
-      const pr = calcPitcherRates(lastSeasonStats);
-      const lastEra = parseFloat(pr.era);
-      const hasMajorTitle = lastTitles.some(t => ["MVP", "沢村賞", "最優秀防御率", "最多勝利", "最多奪三振", "最多セーブ", "最優秀中継ぎ"].includes(t.name));
-      const hasCareerTrack = isEarlyPostingAge
-        ? ((player.career1?.ipOuts || 0) >= 600 || (player.career1?.g || 0) >= 100)
-        : ((player.career1?.ipOuts || 0) >= 1000 || (player.career1?.g || 0) >= 160);
-      const isSuperstarPerf = isEarlyPostingAge
-        ? (((lastSeasonStats.ipOuts || 0) >= 360 || (lastSeasonStats.g || 0) >= 45) && (((!isNaN(lastEra) && lastEra <= 2.00) && hasMajorTitle) || (Boolean(player.wbcProven) && !isNaN(lastEra) && lastEra <= 2.45)))
-        : (((lastSeasonStats.ipOuts || 0) >= 360 || (lastSeasonStats.g || 0) >= 45) && ((!isNaN(lastEra) && lastEra <= 2.40) || hasMajorTitle));
-      postingEligible = hasCareerTrack && isSuperstarPerf;
-    } else {
-      const lastPa = lastSeasonStats.ab + lastSeasonStats.bb + (lastSeasonStats.hbp || 0) + (lastSeasonStats.sf || 0);
-      const lastOps = parseFloat(calcRates(lastSeasonStats).ops) || 0;
-      const hasMajorTitle = lastTitles.some(t => ["MVP", "首位打者", "本塁打王", "打点王"].includes(t.name));
-      const hasCareerTrack = isEarlyPostingAge
-        ? ((player.career1?.g || 0) >= 240 && (player.career1?.h || 0) >= 240)
-        : ((player.career1?.g || 0) >= 350 && (player.career1?.h || 0) >= 350);
-      const isSuperstarPerf = isEarlyPostingAge
-        ? (lastPa >= 420 && ((lastOps >= 0.940 && hasMajorTitle) || (Boolean(player.wbcProven) && lastOps >= 0.860)))
-        : (lastPa >= 420 && (lastOps >= 0.860 || hasMajorTitle));
-      const normPosPost = resolveEvalPosKey(player);
-      const hasGgPost = lastTitles.some(t => t && t.name && (t.name.startsWith("GG") || t.name.startsWith("金手套")));
-      const hasSbTitlePost = lastTitles.some(t => t && t.name && t.name.startsWith("盗塁王"));
-      const isDefSpdElite = lastPa >= 420 && lastOps >= 0.750 && !isEarlyPostingAge
-        && ((["C", "SS", "CF"].includes(normPosPost) && ((lastSeasonStats.uzr || 0) >= 8.0 || (player.stats.defense || 0) >= 76))
-          || (lastSeasonStats.sb || 0) >= 30 || hasGgPost || hasSbTitlePost);
-      postingEligible = hasCareerTrack && (isSuperstarPerf || isDefSpdElite);
-    }
-
-    const naturalPostingProb = Math.min(0.55, 0.30 * postingTol);
-    if ((player.age || 25) >= 25 && (player.proYear || 1) >= 6 && postingEligible && player.managerTrust >= 55 && Math.random() < naturalPostingProb) {
-      player._naturalPostingApprovedYear = player.calendarYear;
-    }
-  }
-
   const approvedByPetition = Boolean(player.postingApproved);
-  const approvedNaturally = !approvedByPetition && (player._naturalPostingApprovedYear === player.calendarYear);
-  const approved = approvedByPetition || approvedNaturally;
+  const approvedNaturally = false;
+  const approved = approvedByPetition;
   const inPetitionRange = (player.proYear || 1) >= 4 && (!player.npbJoinedAsForeign || Boolean(player.hasNpbDomesticForeignExempt));
+  const petitionEval = (!approved && inPetitionRange && !player.petitionUsedThisYear && typeof evaluatePostingPetitionApproval === "function")
+    ? evaluatePostingPetitionApproval(player)
+    : { approved: false };
 
   return {
     approved,
     approvedByPetition,
     approvedNaturally,
     isUnder25Or6Rule,
-    canPetitionPosting: !approved && inPetitionRange && !player.petitionUsedThisYear,
-    petitionRejectedThisYear: !approved && inPetitionRange && Boolean(player.petitionUsedThisYear)
+    canPetitionPosting: !approved && inPetitionRange && !player.petitionUsedThisYear && Boolean(petitionEval.approved),
+    petitionRejectedThisYear: !approved && inPetitionRange && (player._postingPetitionRejectedYear === player.calendarYear)
   };
 }
 
@@ -9079,6 +9039,7 @@ async function wrapUpSeason(isVoluntaryRetire = false) {
     player.midSeasonRivalCheckedThisYear = false;
     player.petitionUsedThisYear = false;
     player.postingApproved = false;
+    delete player._postingPetitionRejectedYear;
     delete player._postingChoiceFromSummary;
     delete player._naturalPostingRollYear;
     delete player._naturalPostingApprovedYear;

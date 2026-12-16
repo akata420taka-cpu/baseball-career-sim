@@ -408,7 +408,7 @@ function collectPlayerContextBadges(opts = {}) {
 function buildEventSummarySpecData(evData, phaseInfo, currentFunds, hasPaidChoice, parsedChoices = []) {
   const ev = evData && typeof evData === "object" ? evData : {};
   const htmlStr = String(ev.html ?? "");
-  if (/draft-contract-grid|season-summary-card/i.test(htmlStr) || phaseInfo.key === "info") {
+  if (/draft-contract-grid|season-summary-card|season-summary-wrap|preseason-report-hero/i.test(htmlStr) || phaseInfo.key === "info") {
     return null;
   }
 
@@ -3375,7 +3375,7 @@ async function openNpbStandingsAndColorsModal() {
 }
 
 function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, monthlyStats, teamLogHtml, titlesWon, salaryPreview = null, extra = {}) {
-  let html = "";
+  let html = `<div class="season-summary-wrap">`;
   const isP = Boolean(player.isPitcher);
   const opt = (extra && typeof extra === "object") ? extra : {};
 
@@ -3543,7 +3543,7 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   if (teamLogHtml) {
     html += `<div class="preseason-report-section">`;
     html += `<div class="preseason-report-sec-title">🏟️ チーム成績・ポストシーズン・代表結果</div>`;
-    html += `<div style="font-size:12.5px; line-height:1.55; color:#1e293b;">${teamLogHtml}</div>`;
+    html += `<div style="font-size:13px; line-height:1.65; color:#0f172a;">${teamLogHtml}</div>`;
     html += `</div>`;
   }
 
@@ -3592,7 +3592,8 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
       ? { g: 0, w: 0, l: 0, hld: 0, sv: 0, ipOuts: 0, so: 0, era: "-.--" }
       : { g: 0, ab: 0, h: 0, hr: 0, rbi: 0, sb: 0, avg: ".000" };
 
-    html += `<div style="font-weight:700; color:#0f2942; margin-bottom:4px; font-size:13px;">【月別成績（${useFarmMonthly ? minorLabel : majorLabel}）】</div>`;
+    html += `<div class="preseason-report-section">`;
+    html += `<div class="preseason-report-sec-title">📊 月別成績（${useFarmMonthly ? minorLabel : majorLabel}）</div>`;
     html += `<div class="stat-table-wrap"><table style="margin-top:0;"><thead><tr>`;
     if (isP) {
       html += `<th>月</th><th>登板</th><th>勝</th><th>敗</th><th>H</th><th>S</th><th>投球回</th><th>奪三振</th><th>防御率</th>`;
@@ -3619,8 +3620,9 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
     }
     html += `</tbody></table></div>`;
     if (hasCrossLeagueMonthly) {
-      html += `<div style="font-size:11.5px; color:#64748b; margin-top:4px; margin-bottom:6px;">※シーズン途中のリーグ移籍に伴い、移籍決定月で出場を打ち切り、移籍準備・契約交渉期間を経て翌月から新リーグに出場しています。</div>`;
+      html += `<div style="font-size:12px; color:#475569; line-height:1.5; margin-top:6px;">※シーズン途中のリーグ移籍に伴い、移籍決定月で出場を打ち切り、移籍準備・契約交渉期間を経て翌月から新リーグに出場しています。</div>`;
     }
+    html += `</div>`;
   }
 
   if (player.leagueMode === "NPB" && player.lastNpbStandings && player.lastNpbStandings.year === yearPlayed) {
@@ -3636,26 +3638,27 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   const ps = opt.postingStatus && typeof opt.postingStatus === "object" ? opt.postingStatus : null;
   if (ps && ps.approved && !player.isRetired) {
     const under25Txt = ps.isUnder25Or6Rule
-      ? `<br><span style="font-size:12px; color:#64748b;">※あなたは25歳未満またはプロ実働6年未満のため、MLBのインターナショナル・ボーナスプール規定によりマイナー契約からのスタートになります。</span>`
+      ? `<div style="font-size:12px; color:#475569; margin-top:4px;">※あなたは25歳未満またはプロ実働6年未満のため、MLBのインターナショナル・ボーナスプール規定によりマイナー契約からのスタートになります。</div>`
       : "";
     const postApproveBody = ps.approvedByPetition
       ? "球団フロントが事前の約束通りポスティングによるMLB挑戦を正式に容認しました！海を渡り、メジャーリーグの球団からオファーを受けますか？"
       : "今季の活躍を受け、球団がポスティングシステムによるメジャー挑戦を容認しました！海を渡ってMLB球団のオファーを聞きますか？";
-    html += `<div class="preseason-report-section" style="border-color:#93c5fd; background:#eff6ff; margin-top:10px;">`;
+    html += `<div class="preseason-report-section">`;
     html += `<div class="preseason-report-sec-title" style="color:#1e40af;">🗽 ポスティング挑戦の容認</div>`;
-    html += `<div style="font-size:12.5px; line-height:1.55; color:#1e293b;">${postApproveBody}${under25Txt}</div>`;
+    html += `<div class="preseason-report-item tone-info"><div class="preseason-report-item-body" style="margin-top:0; color:#1e293b;">${postApproveBody}${under25Txt}</div></div>`;
     html += `</div>`;
   } else if (ps && ps.canPetitionPosting && !player.isRetired) {
-    html += `<div class="preseason-report-section" style="border-color:#fde68a; background:#fffbeb; margin-top:10px;">`;
+    html += `<div class="preseason-report-section">`;
     html += `<div class="preseason-report-sec-title" style="color:#92400e;">🗽 ポスティング移籍について</div>`;
-    html += `<div style="font-size:12.5px; line-height:1.55; color:#78350f;">球団からの自動容認は届いていません。ポスティングでMLB挑戦を目指す場合は、下の「🗣️ 球団・監督へ要望（直訴）する」から申請しよう！<br><span style="font-size:11.5px; color:#92400e;">（※球団のポスティング姿勢・通算/今季成績・監督信頼度によって容認されるか判断されます）</span></div>`;
+    html += `<div class="preseason-report-item tone-special"><div class="preseason-report-item-body" style="margin-top:0; color:#78350f;">ポスティングによるMLB挑戦を球団から容認してもらえる見込みがあります。挑戦を目指す場合は、下の「🗣️ 球団・監督へ要望（直訴）する」から申請しよう！<div style="font-size:12px; color:#92400e; margin-top:3px;">（※球団のポスティング姿勢・通算/今季成績・監督信頼度によって容認されるか判断されます）</div></div></div>`;
     html += `</div>`;
   } else if (ps && ps.petitionRejectedThisYear && !player.isRetired) {
-    html += `<div class="preseason-report-section" style="border-color:#e2e8f0; background:#f8fafc; margin-top:10px;">`;
+    html += `<div class="preseason-report-section">`;
     html += `<div class="preseason-report-sec-title" style="color:#475569;">🗽 ポスティング移籍について</div>`;
-    html += `<div style="font-size:12.5px; line-height:1.55; color:#475569;">今オフのポスティング容認は得られませんでした。通常の契約更改・オフシーズンへ進みます。</div>`;
+    html += `<div class="preseason-report-item tone-normal"><div class="preseason-report-item-body" style="margin-top:0; color:#334155;">今オフのポスティング容認は得られませんでした。通常の契約更改・オフシーズンへ進みます。</div></div>`;
     html += `</div>`;
   }
+  html += `</div>`;
 
   const summaryChoices = [];
   if (ps && ps.approved && !player.isRetired) {
@@ -3707,19 +3710,20 @@ function renderPreseasonReportHtml(report) {
   const safeContract = escapeEventModalHtml(report.contractText || "");
 
   let html = `
-    <div class="preseason-report-hero">
-      <div class="preseason-report-hero-top">
-        <div>
-          <div class="preseason-report-team">${safeTeam}</div>
-          <div class="preseason-report-sub">${safeOutlook}${safeSub ? ` ｜ ${safeSub}` : ""}</div>
+    <div class="preseason-report-wrap">
+      <div class="preseason-report-hero">
+        <div class="preseason-report-hero-top">
+          <div>
+            <div class="preseason-report-team">${safeTeam}</div>
+            <div class="preseason-report-sub">${safeOutlook}${safeSub ? ` ｜ ${safeSub}` : ""}</div>
+          </div>
+          <span class="preseason-report-roster-badge">${safeRoster}</span>
         </div>
-        <span class="preseason-report-roster-badge">${safeRoster}</span>
+        <div class="preseason-report-meta-row">
+          <div><b>予想起用：</b>${safeRole}</div>
+          <div><b>契約・背番号：</b>${safeContract}</div>
+        </div>
       </div>
-      <div class="preseason-report-meta-row">
-        <div><b>予想起用：</b>${safeRole}</div>
-        <div><b>契約・背番号：</b>${safeContract}</div>
-      </div>
-    </div>
   `;
 
   if (Array.isArray(report.campItems) && report.campItems.length > 0) {
@@ -3750,6 +3754,7 @@ function renderPreseasonReportHtml(report) {
       </div>
     `;
   }
+  html += `</div>`;
   return html;
 }
 
@@ -5607,17 +5612,17 @@ function updateUI() {
       const tProfUi = getTeamIdentityProfile(player.teamKey);
       const shortIdentity = (tProfUi.identity || "").split("・")[0];
       tIdentityBadge.style.display = "inline-flex";
-      tIdentityBadge.innerText = `🏟️ ${shortIdentity}`;
-      tIdentityBadge.title = `${tInfo.name}｜${tProfUi.identity}（${tProfUi.needNote}）`;
+      tIdentityBadge.innerText = `🎨 ${shortIdentity} ▸`;
+      tIdentityBadge.title = `${tInfo.name}｜${tProfUi.identity}（${tProfUi.needNote}）※クリックで球団カラー・順位表を表示`;
     } else if (player.leagueMode === "MLB" && typeof getMlbTeamProfile === "function") {
       const mlbProfUi = getMlbTeamProfile(player.teamKey, player);
       tIdentityBadge.style.display = "inline-flex";
-      tIdentityBadge.innerText = `${mlbProfUi.phaseIcon} ${mlbProfUi.phaseShort}・${mlbProfUi.marketLabel}`;
-      tIdentityBadge.title = `${tInfo.name}｜フェーズ: ${mlbProfUi.phaseLabel} / 資金力: ${mlbProfUi.marketLabel}（クリックでMLB順位表・30球団情報を表示）`;
+      tIdentityBadge.innerText = `${mlbProfUi.phaseIcon} ${mlbProfUi.phaseShort}・${mlbProfUi.marketLabel} ▸`;
+      tIdentityBadge.title = `${tInfo.name}｜フェーズ: ${mlbProfUi.phaseLabel} / 資金力: ${mlbProfUi.marketLabel}（クリックでMLB順位表・30球団カラーを表示）`;
     } else if (player.leagueMode === "MLB" || player.leagueMode === "KBO" || player.leagueMode === "CPBL") {
       tIdentityBadge.style.display = "inline-flex";
-      tIdentityBadge.innerText = `🏟️ ${player.leagueMode}順位表`;
-      tIdentityBadge.title = `${tInfo.name}｜クリックで${player.leagueMode}順位表・球団情報を表示`;
+      tIdentityBadge.innerText = `🎨 ${player.leagueMode}球団カラー ▸`;
+      tIdentityBadge.title = `${tInfo.name}｜クリックで${player.leagueMode}球団カラー・順位表を表示`;
     } else {
       tIdentityBadge.style.display = "none";
     }
@@ -6214,8 +6219,7 @@ function updateUI() {
     });
     const standingsBtnEl = document.getElementById("npbStandingsBtn");
   if (standingsBtnEl) {
-    const lm = player.leagueMode || "NPB";
-    standingsBtnEl.textContent = lm === "MLB" ? "🏟️ MLB球団・順位表" : (lm === "KBO" ? "🏟️ KBO球団・順位表" : (lm === "CPBL" ? "🏟️ CPBL球団・順位表" : "🏟️ 12球団・順位表"));
+    standingsBtnEl.textContent = getStandingsAndColorsButtonLabel(player.leagueMode);
   }
 
   renderMilestoneBar();
@@ -6678,11 +6682,18 @@ function updateUI() {
 
   const standingsBtnEl = document.getElementById("npbStandingsBtn");
   if (standingsBtnEl) {
-    const lm = player.leagueMode || "NPB";
-    standingsBtnEl.textContent = lm === "MLB" ? "🏟️ MLB球団・順位表" : (lm === "KBO" ? "🏟️ KBO球団・順位表" : (lm === "CPBL" ? "🏟️ CPBL球団・順位表" : "🏟️ 12球団・順位表"));
+    standingsBtnEl.textContent = getStandingsAndColorsButtonLabel(player.leagueMode);
   }
 
   renderMilestoneBar();
+}
+
+function getStandingsAndColorsButtonLabel(leagueMode) {
+  const lm = leagueMode || "NPB";
+  if (lm === "MLB") return "🎨 MLB球団カラー・順位表";
+  if (lm === "KBO") return "🎨 KBO球団カラー・順位表";
+  if (lm === "CPBL") return "🎨 CPBL球団カラー・順位表";
+  return "🎨 球団カラー・順位表";
 }
 
 let minorLevelFilter = "ALL";

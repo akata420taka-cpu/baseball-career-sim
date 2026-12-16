@@ -140,7 +140,7 @@ function evaluateTitles() {
     player.lastSawamuraReport = null;
     if (!isMLB && !isAsianOver) {
       const sawamura = evaluateSawamuraAward7Criteria(c1, era, winPct, seasonPitWAR);
-      if (sawamura.eligible || sawamura.won || sawamura.noWinner) {
+      if (sawamura.count >= 4 || sawamura.won) {
         player.lastSawamuraReport = sawamura;
       }
       if (sawamura.won) {
