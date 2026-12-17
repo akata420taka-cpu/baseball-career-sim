@@ -1,23 +1,39 @@
 function evaluatePostingPetitionApproval(p = player) {
-  if (!p) {
-    return {
-      approved: false,
-      isEarlyYears: true,
-      tol: 1.0,
-      postScore: 0,
-      reqThreshold: 74,
-      perfLackReason: "",
-      hasCareerTrack: false,
-      hasGoodRecentPerf: false,
-      canApproveEarly: false,
-      canApproveNormal: false
-    };
+  const emptyRes = (reason = "") => ({
+    approved: false,
+    autoApproved: false,
+    isEarlyYears: true,
+    isUnder25Rule: false,
+    tol: 1.0,
+    postScore: 0,
+    reqThreshold: 78,
+    perfLackReason: reason,
+    hasCareerTrack: false,
+    hasGoodRecentPerf: false,
+    canApproveEarly: false,
+    canApproveNormal: false
+  });
+  if (!p) return emptyRes("");
+
+  // 1. 制度上のポスティング対象外チェック（海外FA権保有者・外国人選手）
+  const ovReqDays = p.faRequirementDays === 580 ? 580 : 1305;
+  const ovDays = typeof p.overseasFaDays === "number" ? p.overseasFaDays : (p.faTotalDays || 0);
+  if (p.hasOverseasFA || ovDays >= ovReqDays || Boolean(p.hasNpbDomesticForeignExempt)) {
+    return emptyRes("すでに海外FA権を保有しているため、ポスティングではなく海外FA権を行使できます");
   }
+  if (typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(p, "NPB")) {
+    return emptyRes("外国人選手はポスティング制度の対象外です");
+  }
+
   const keys = getStatKeys(p.isPitcher);
   const avgStat = keys.reduce((acc, k) => acc + ((p.stats && p.stats[k]) || 0), 0) / Math.max(1, keys.length);
+  const ovrVal = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : Math.round(avgStat);
   const tProfPost = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(p.teamKey) : { postingTolerance: 1.0 };
   const tol = tProfPost.postingTolerance || 1.0;
-  const isEarlyYears = (p.proYear || 1) < 6;
+  const age = p.age || 25;
+  const proYear = p.proYear || 1;
+  const isEarlyYears = proYear < 6;
+  const isUnder25Rule = age < 25 || proYear < 6; // MLB 25歳ルール（譲渡金激減）
 
   // 成績参照（今季一軍成績が一定以上あれば今季、シーズン終了後・リセット後なら直近履歴を使用）
   const c1Now = p.current1 || {};
@@ -40,7 +56,7 @@ function evaluatePostingPetitionApproval(p = player) {
   let perfScore = 0;
   let hasCareerTrack = false;
   let hasGoodRecentPerf = false;
-  let hasEarlyPerfQual = false;
+  let hasElitePerf = false;
   let perfLackReason = "";
 
   if (p.isPitcher) {
@@ -48,25 +64,25 @@ function evaluatePostingPetitionApproval(p = player) {
     const g = evalStats.g || 0;
     const eraVal = parseFloat(calcPitcherRates(evalStats).era);
     const isReliever = (p.pitcherRole || "SP") !== "SP";
-    hasCareerTrack = isEarlyYears
-      ? (totalIpOuts >= 540 || totalPitchG >= 90)
-      : (totalIpOuts >= 1050 || totalPitchG >= 160);
+    hasCareerTrack = isUnder25Rule
+      ? (totalIpOuts >= 750 || totalPitchG >= 120)
+      : (totalIpOuts >= 1500 || totalPitchG >= 220);
 
     if (!isNaN(eraVal) && (ip >= 30 || g >= 20)) {
-      if (eraVal <= 2.10) perfScore += 14;
-      else if (eraVal <= 2.60) perfScore += 9;
-      else if (eraVal <= 3.15) perfScore += 4;
-      else if (eraVal >= 3.90) perfScore -= 8;
-      if ((evalStats.w || 0) >= 12 || (evalStats.sv || 0) >= 25 || (evalStats.hld || 0) >= 25) perfScore += 4;
+      if (eraVal <= 2.00) perfScore += 15;
+      else if (eraVal <= 2.50) perfScore += 10;
+      else if (eraVal <= 3.00) perfScore += 5;
+      else if (eraVal >= 3.80) perfScore -= 10;
+      if ((evalStats.w || 0) >= 13 || (evalStats.sv || 0) >= 30 || (evalStats.hld || 0) >= 30) perfScore += 4;
 
       hasGoodRecentPerf = isReliever
-        ? (g >= 25 && eraVal <= 3.10)
-        : (ip >= 70 && eraVal <= 3.30);
-      hasEarlyPerfQual = isReliever
-        ? (g >= 35 && eraVal <= 2.30)
-        : (ip >= 100 && eraVal <= 2.60);
+        ? (g >= 35 && eraVal <= 2.80)
+        : (ip >= 100 && eraVal <= 3.10);
+      hasElitePerf = isReliever
+        ? (g >= 45 && eraVal <= 1.90)
+        : (ip >= 130 && eraVal <= 2.20);
     } else {
-      perfScore -= 10;
+      perfScore -= 12;
     }
     if (!hasCareerTrack) perfLackReason = "一軍での通算登板・投球回実績がまだ不足している";
     else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
@@ -75,43 +91,85 @@ function evaluatePostingPetitionApproval(p = player) {
     const rates = calcRates(evalStats);
     const opsVal = parseFloat(rates.ops) || 0;
     const avgVal = parseFloat(rates.avg) || 0;
-    hasCareerTrack = isEarlyYears
-      ? (totalHits >= 180 && totalBatG >= 180)
-      : (totalHits >= 350 && totalBatG >= 350);
+    hasCareerTrack = isUnder25Rule
+      ? (totalHits >= 280 && totalBatG >= 260)
+      : (totalHits >= 500 && totalBatG >= 480);
 
     if (pa >= 120) {
-      if (opsVal >= 0.920) perfScore += 14;
-      else if (opsVal >= 0.850) perfScore += 9;
-      else if (opsVal >= 0.780) perfScore += 4;
-      else if (opsVal < 0.680) perfScore -= 8;
-      if ((evalStats.hr || 0) >= 25 || avgVal >= 0.310) perfScore += 4;
+      if (opsVal >= 0.920) perfScore += 15;
+      else if (opsVal >= 0.850) perfScore += 10;
+      else if (opsVal >= 0.790) perfScore += 5;
+      else if (opsVal < 0.700) perfScore -= 10;
+      if ((evalStats.hr || 0) >= 28 || avgVal >= 0.315) perfScore += 4;
 
-      hasGoodRecentPerf = pa >= 180 && (opsVal >= 0.760 || avgVal >= 0.280 || (evalStats.hr || 0) >= 18);
-      hasEarlyPerfQual = pa >= 220 && (opsVal >= 0.840 || (evalStats.hr || 0) >= 22);
+      hasGoodRecentPerf = pa >= 300 && (opsVal >= 0.800 || avgVal >= 0.290 || (evalStats.hr || 0) >= 22);
+      hasElitePerf = pa >= 400 && (opsVal >= 0.900 || (evalStats.hr || 0) >= 32);
     } else {
-      perfScore -= 10;
+      perfScore -= 12;
     }
     if (!hasCareerTrack) perfLackReason = "一軍での通算安打・試合数実績がまだ不足している";
     else if (!hasGoodRecentPerf) perfLackReason = "直近の一軍成績が球団の納得する水準に達していない";
   }
 
-  const hasEarlyQual = Boolean(p.wbcProven) || (p.totalTitles || 0) >= 1 || (p.japanChampions || 0) >= 1 || hasEarlyPerfQual;
-  const postScore = (p.managerTrust || 50) * 0.35
-    + avgStat * 0.45
+  // 2. 球団方針（SB原則不許可 / 巨人・阪神は25歳ルール不可＋長期功労重視）
+  const isStrictNoPostingClub = tol <= 0.72; // ソフトバンク等
+  const isConservativeClub = tol <= 0.85;    // 巨人・阪神等
+
+  if (isUnder25Rule && tol < 1.15) {
+    perfLackReason = "25歳ルール適用下での移籍は譲渡金が極端に少なくなるため、球団方針として容認できません";
+  }
+  if (isConservativeClub && proYear < 7) {
+    perfLackReason = "球団方針としてポスティング容認はプロ7年目以降の主力功労者が目安となっています";
+  }
+  if (isStrictNoPostingClub && (proYear < 8 || (p.totalTitles || 0) < 2 || (p.japanChampions || 0) < 1)) {
+    perfLackReason = "球団方針としてポスティング移籍は原則容認していません（海外FA権取得後の挑戦となります）";
+  }
+
+  // 3. 在籍年数・海外FA目前ボーナス＆25歳ルール減点
+  const tenureBonus = proYear >= 9 ? 14 : (proYear === 8 ? 9 : (proYear === 7 ? 4 : 0));
+  const under25Penalty = isUnder25Rule ? -22 : 0;
+
+  const hasEarlyQual = (Boolean(p.wbcProven) || (p.totalTitles || 0) >= 2) && hasElitePerf;
+  const postScore = (p.managerTrust || 50) * 0.30
+    + avgStat * 0.42
     + perfScore
-    + (hasCareerTrack ? 6 : -8)
-    + (p.totalTitles || 0) * 5
-    + (p.wbcProven ? 10 : 0)
-    + (p.japanChampions || 0) * 4
-    + (tol - 1.0) * 28;
-  const reqThreshold = isEarlyYears ? 74 : 62;
-  const canApproveEarly = !isEarlyYears || (hasCareerTrack && hasEarlyQual && hasGoodRecentPerf && avgStat >= 60);
-  const canApproveNormal = isEarlyYears || (hasCareerTrack && (hasGoodRecentPerf || (p.totalTitles || 0) >= 2));
+    + tenureBonus
+    + under25Penalty
+    + (hasCareerTrack ? 6 : -10)
+    + Math.min(20, (p.totalTitles || 0) * 5)
+    + (p.wbcProven ? 8 : 0)
+    + Math.min(12, (p.japanChampions || 0) * 4)
+    + (tol - 1.0) * 42;
+
+  const reqThreshold = isUnder25Rule ? 88 : 78;
+  const clubPolicyOk = (!isUnder25Rule || tol >= 1.15)
+    && (!isStrictNoPostingClub || (proYear >= 8 && (p.totalTitles || 0) >= 2 && (p.japanChampions || 0) >= 1 && postScore >= 96))
+    && (!isConservativeClub || proYear >= 7);
+
+  const canApproveEarly = !isUnder25Rule || (hasCareerTrack && hasEarlyQual && hasGoodRecentPerf && ovrVal >= 74);
+  const canApproveNormal = isUnder25Rule || (hasCareerTrack && (hasGoodRecentPerf || (p.totalTitles || 0) >= 2));
+
+  const approved = clubPolicyOk && canApproveEarly && canApproveNormal && postScore >= reqThreshold;
+  // 自動容認は「33歳未満・MLB未経験・25歳ルール対象外・スコアに十分な余裕(+8)」の主力のみ
+  const autoApproved = approved && !isUnder25Rule && !p.hasPlayedMLB && age < 33 && postScore >= (reqThreshold + 8);
 
   return {
-    approved: canApproveEarly && canApproveNormal && postScore >= reqThreshold,
+    approved,
+    autoApproved,
     isEarlyYears,
+    isUnder25Rule,
     tol,
+    ovrVal,
+    age,
+    proYear,
+    totalIpOuts,
+    totalPitchG,
+    totalHits,
+    totalBatG,
+    hasEarlyQual,
+    clubPolicyOk,
+    isStrictNoPostingClub,
+    isConservativeClub,
     postScore,
     reqThreshold,
     perfLackReason,
@@ -120,6 +178,157 @@ function evaluatePostingPetitionApproval(p = player) {
     canApproveEarly,
     canApproveNormal
   };
+}
+
+function getPostingClubPolicyMeta(tol = 1.0) {
+  if (tol <= 0.72) {
+    return { label: "厳格（原則不許可）", shortLabel: "厳格", color: "#b91c1c", bg: "#fef2f2", border: "#fca5a5" };
+  }
+  if (tol <= 0.85) {
+    return { label: "保守的（長期功労重視）", shortLabel: "保守的", color: "#b45309", bg: "#fffbeb", border: "#fcd34d" };
+  }
+  if (tol >= 1.15) {
+    return { label: "容認的（挑戦支援）", shortLabel: "容認的", color: "#15803d", bg: "#f0fdf4", border: "#86efac" };
+  }
+  return { label: "標準", shortLabel: "標準", color: "#1d4ed8", bg: "#eff6ff", border: "#93c5fd" };
+}
+
+function buildPostingChecklistData(p = player) {
+  if (!p) return null;
+  const tProfPost = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(p.teamKey) : { postingTolerance: 1.0 };
+  const tol = tProfPost.postingTolerance || 1.0;
+  const policyMeta = getPostingClubPolicyMeta(tol);
+  const teamName = typeof getTeamInfo === "function" ? (getTeamInfo(p.teamKey).name || "現球団") : "現球団";
+
+  const ovReqDays = p.faRequirementDays === 580 ? 580 : 1305;
+  const ovDays = typeof getOverseasFaDays === "function"
+    ? getOverseasFaDays()
+    : (typeof p.overseasFaDays === "number" ? p.overseasFaDays : (p.faTotalDays || 0));
+  const hasOverseasFA = Boolean(p.hasOverseasFA) || ovDays >= ovReqDays || Boolean(p.hasNpbDomesticForeignExempt);
+  const isForeignNpb = typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(p, "NPB");
+
+  if (p.leagueMode !== "NPB") {
+    return null;
+  }
+  if (p.isIkusei) {
+    return {
+      applicable: false,
+      teamName,
+      policyMeta,
+      disabledReason: "育成選手は対象外です。支配下登録後にポスティング資格・年数が進行します。",
+      items: []
+    };
+  }
+  if (isForeignNpb) {
+    return {
+      applicable: false,
+      teamName,
+      policyMeta,
+      disabledReason: "外国人枠の選手はポスティング制度の対象外です（契約満了後に海外移籍可）。",
+      items: []
+    };
+  }
+  if (hasOverseasFA) {
+    return {
+      applicable: false,
+      teamName,
+      policyMeta,
+      disabledReason: "すでに海外FA権（または海外FA同等資格）を保有しているため、ポスティング申請は不要です。",
+      items: []
+    };
+  }
+
+  const res = evaluatePostingPetitionApproval(p);
+  const age = res.age || p.age || 25;
+  const proYear = res.proYear || p.proYear || 1;
+  const isOver25RuleOk = !res.isUnder25Rule;
+  const isPitcher = Boolean(p.isPitcher);
+  const careerDetail = isPitcher
+    ? `現在 ${(res.totalIpOuts / 3).toFixed(1)}回・${res.totalPitchG}登板（目安: ${res.isUnder25Rule ? "250回または120登板" : "500回または220登板"}）`
+    : `現在 ${res.totalHits}安打・${res.totalBatG}試合（目安: ${res.isUnder25Rule ? "280安打＆260試合" : "500安打＆480試合"}）`;
+  const recentMet = Boolean(res.hasGoodRecentPerf || (!res.isUnder25Rule && (p.totalTitles || 0) >= 2));
+  const recentDetail = res.isUnder25Rule
+    ? `直近の主力成績 ＋ 早期特例（WBC実績またはタイトル2回＋OVR74以上: 現在OVR ${res.ovrVal}）`
+    : `直近1軍で規定水準の好成績（または通算タイトル2回以上: 現在${p.totalTitles || 0}回）`;
+
+  let clubPolicyDetail = "";
+  if (res.isStrictNoPostingClub) {
+    clubPolicyDetail = `プロ8年以上(${proYear}/8)・タイトル2回(${p.totalTitles || 0}/2)・日本一1回(${p.japanChampions || 0}/1)・総合評価(${Math.round(res.postScore)}/96)`;
+  } else if (res.isConservativeClub) {
+    clubPolicyDetail = `プロ7年以上(${proYear}/7)・25歳ルール対象外・総合評価(${Math.round(res.postScore)}/${res.reqThreshold})`;
+  } else if (res.isUnder25Rule && tol < 1.15) {
+    clubPolicyDetail = `標準方針のため25歳未満・プロ6年未満での容認は原則不可（総合評価 ${Math.round(res.postScore)}/${res.reqThreshold}）`;
+  } else {
+    clubPolicyDetail = `総合評価 ${Math.round(res.postScore)} / 基準 ${res.reqThreshold}（監督信頼 ${p.managerTrust || 50}・OVR ${res.ovrVal}・タイトル/日本一加点）`;
+  }
+
+  const items = [
+    {
+      label: "25歳以上 ＆ プロ6年以上（25歳ルール回避）",
+      met: isOver25RuleOk,
+      detail: `現在 ${age}歳・プロ${proYear}年目${isOver25RuleOk ? "（大型契約対象）" : (tol >= 1.15 ? "（容認的球団のみ早期特例余地あり）" : "（25歳ルール適用下）")}`
+    },
+    {
+      label: "通算1軍実績",
+      met: Boolean(res.hasCareerTrack),
+      detail: careerDetail
+    },
+    {
+      label: "直近1軍成績・タイトル実績",
+      met: res.isUnder25Rule ? Boolean(res.hasGoodRecentPerf && res.hasEarlyQual && res.ovrVal >= 74) : recentMet,
+      detail: recentDetail
+    },
+    {
+      label: "球団方針・総合査定基準",
+      met: Boolean(res.clubPolicyOk && res.postScore >= res.reqThreshold),
+      detail: clubPolicyDetail
+    }
+  ];
+
+  return {
+    applicable: true,
+    teamName,
+    policyMeta,
+    approved: Boolean(res.approved || p.postingApproved),
+    autoApproved: Boolean(res.autoApproved),
+    alreadyApprovedFlag: Boolean(p.postingApproved),
+    items
+  };
+}
+
+function renderPostingChecklistHtml(p = player) {
+  const data = buildPostingChecklistData(p);
+  if (!data) return "";
+  const pm = data.policyMeta;
+  const badgeHtml = `<span class="posting-policy-badge" style="color:${pm.color}; background:${pm.bg}; border:1px solid ${pm.border};">方針: ${pm.label}</span>`;
+  if (!data.applicable) {
+    return `<div class="posting-checklist-card">
+      <div class="posting-checklist-head"><span>🗽 ${data.teamName} ポスティング容認基準</span>${badgeHtml}</div>
+      <div style="font-size:12px; color:#475569; line-height:1.5;">${data.disabledReason}</div>
+    </div>`;
+  }
+  const statusTag = data.alreadyApprovedFlag
+    ? `<span style="color:#15803d; font-size:11.5px; font-weight:800;">✅ 球団容認済</span>`
+    : (data.approved
+      ? `<span style="color:#1d4ed8; font-size:11.5px; font-weight:800;">✨ 容認見込み</span>`
+      : `<span style="color:#64748b; font-size:11.5px; font-weight:700;">⏳ 条件確認中</span>`);
+  const rowsHtml = data.items.map(it => {
+    const icon = it.met ? "✅" : "⬜";
+    return `<div class="posting-check-row${it.met ? " is-met" : ""}">
+      <span class="posting-check-icon">${icon}</span>
+      <div>
+        <div style="font-weight:700; color:#0f172a;">${it.label}</div>
+        <div style="font-size:11px; color:#475569;">${it.detail}</div>
+      </div>
+    </div>`;
+  }).join("");
+  return `<div class="posting-checklist-card">
+    <div class="posting-checklist-head">
+      <span>🗽 ${data.teamName} ポスティング容認チェックリスト</span>
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">${statusTag}${badgeHtml}</div>
+    </div>
+    <div class="posting-checklist-rows">${rowsHtml}</div>
+  </div>`;
 }
 
 async function openTeamPetitionModal(fromReview = false) {
@@ -159,8 +368,16 @@ async function openTeamPetitionModal(fromReview = false) {
       }
     }
 
+    const ovReqDaysPost = player.faRequirementDays === 580 ? 580 : 1305;
+    const ovDaysPost = typeof getOverseasFaDays === "function"
+      ? getOverseasFaDays()
+      : (typeof player.overseasFaDays === "number" ? player.overseasFaDays : (player.faTotalDays || 0));
+    const hasOverseasFaPost = Boolean(player.hasOverseasFA) || ovDaysPost >= ovReqDaysPost || Boolean(player.hasNpbDomesticForeignExempt);
+    const isForeignNpbPost = typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, "NPB");
     const canRequestPosting = player.leagueMode === "NPB"
       && player.proYear >= 4
+      && !hasOverseasFaPost
+      && !isForeignNpbPost
       && (fromReview ? player.contractYearsLeft <= 1 : player.contractYearsLeft === 0)
       && !player.postingApproved;
     if (canRequestPosting) {
@@ -200,9 +417,16 @@ async function openTeamPetitionModal(fromReview = false) {
 
     choices.push({ label: "💬 今回は要望を見送る（消費しない）", value: null });
 
+    const basePetText = "監督や球団フロントに対し、来季のポジション・起用法や進路について直訴します。\n※希望ポジションの守備適性や監督信頼度によって、監督が許可するか判断します。";
+    const checklistHtmlPet = canRequestPosting && typeof renderPostingChecklistHtml === "function"
+      ? renderPostingChecklistHtml(player)
+      : "";
     const action = await triggerEvent({
       title: "🗣️ 球団・監督への直訴（年1回）",
-      text: "監督や球団フロントに対し、来季のポジション・起用法や進路について直訴します。\n※希望ポジションの守備適性や監督信頼度によって、監督が許可するか判断します。",
+      text: basePetText,
+      html: checklistHtmlPet
+        ? `<div style="font-size:13px; line-height:1.55; color:#1e293b;">監督や球団フロントに対し、来季のポジション・起用法や進路について直訴します。<br><span style="font-size:12px; color:#64748b;">※希望ポジションの守備適性や監督信頼度によって、監督が許可するか判断します。</span></div>${checklistHtmlPet}`
+        : null,
       choices
     });
 

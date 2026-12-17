@@ -8,9 +8,9 @@ function getPlayerOvr(p = player) {
 // リーグ階級別ランク・成績難易度・評価段階（R < 1A < 2A < 3A < CPBL < KBO < NPB < MLB）
 // ============================================================================
 const LEAGUE_TIER_CONFIG = {
-  R:    { tier: 1, label: "MLBマイナー(R)",   rankEvalMult: 0.35, batBabip: 1.18, batWalk: 1.32, batSo: 0.78, batHr: 0.78, pitLevelFactor: 0.72 },
-  "1A": { tier: 2, label: "MLBマイナー(1A)",  rankEvalMult: 0.48, batBabip: 1.11, batWalk: 1.24, batSo: 0.83, batHr: 0.88, pitLevelFactor: 0.80 },
-  "2A": { tier: 3, label: "MLBマイナー(2A)",  rankEvalMult: 0.65, batBabip: 1.00, batWalk: 1.06, batSo: 0.96, batHr: 0.92, pitLevelFactor: 0.89 },
+  R:    { tier: 1, label: "MLBマイナー(R)",   rankEvalMult: 0.35, batBabip: 1.18, batWalk: 1.32, batSo: 0.78, batHr: 0.84, pitLevelFactor: 0.84 },
+  "1A": { tier: 2, label: "MLBマイナー(1A)",  rankEvalMult: 0.48, batBabip: 1.15, batWalk: 1.24, batSo: 0.83, batHr: 0.96, pitLevelFactor: 0.90 },
+  "2A": { tier: 3, label: "MLBマイナー(2A)",  rankEvalMult: 0.65, batBabip: 1.06, batWalk: 1.08, batSo: 0.94, batHr: 1.00, pitLevelFactor: 0.95 },
   "3A": { tier: 4, label: "MLBマイナー(3A)",  rankEvalMult: 0.78, batBabip: 1.09, batWalk: 1.16, batSo: 0.88, batHr: 1.18, pitLevelFactor: 1.02 },
   CPBL: { tier: 5, label: "CPBL（台湾）",     rankEvalMult: 0.82, batBabip: 1.07, batWalk: 0.98, batSo: 0.88, batHr: 1.04, pitLevelFactor: 0.88 },
   KBO:  { tier: 6, label: "KBO（韓国）",      rankEvalMult: 0.92, batBabip: 1.08, batWalk: 1.08, batSo: 0.90, batHr: 1.10, pitLevelFactor: 1.03 },
@@ -1379,14 +1379,14 @@ function hasStintActivity(stint1, stint2) {
 
 // リーグ別WAR基準（NPB DELTA / MLB fWAR・bWAR 分布に整合）
 const WAR_LEAGUE_CONFIG = {
-  NPB:  { baseGames: 143, rpw: 9.0,  lgOps: 0.675, lgEra: 3.10, repBatRunsPer600PA: 14.5, repSpEra: 4.08, repRpEra: 3.75 },
-  MLB:  { baseGames: 162, rpw: 9.8,  lgOps: 0.720, lgEra: 4.05, repBatRunsPer600PA: 17.5, repSpEra: 5.00, repRpEra: 4.60 },
-  KBO:  { baseGames: 144, rpw: 10.6, lgOps: 0.765, lgEra: 4.55, repBatRunsPer600PA: 17.0, repSpEra: 5.45, repRpEra: 5.00 },
-  CPBL: { baseGames: 120, rpw: 9.4,  lgOps: 0.705, lgEra: 3.65, repBatRunsPer600PA: 14.0, repSpEra: 4.55, repRpEra: 4.15 }
+  NPB:  { baseGames: 143, rpw: 9.0,  lgOps: 0.675, lgWoba: 0.302, wobaScale: 1.22, hrWeight: 1.98, lgEra: 3.10, repBatRunsPer600PA: 17.5, repSpEra: 4.22, repRpEra: 3.90 },
+  MLB:  { baseGames: 162, rpw: 9.8,  lgOps: 0.720, lgWoba: 0.315, wobaScale: 1.20, hrWeight: 2.02, lgEra: 4.05, repBatRunsPer600PA: 20.0, repSpEra: 5.15, repRpEra: 4.75 },
+  KBO:  { baseGames: 144, rpw: 10.6, lgOps: 0.765, lgWoba: 0.335, wobaScale: 1.18, hrWeight: 2.05, lgEra: 4.55, repBatRunsPer600PA: 19.5, repSpEra: 5.60, repRpEra: 5.15 },
+  CPBL: { baseGames: 120, rpw: 9.4,  lgOps: 0.705, lgWoba: 0.310, wobaScale: 1.20, hrWeight: 2.00, lgEra: 3.65, repBatRunsPer600PA: 16.5, repSpEra: 4.70, repRpEra: 4.30 }
 };
 
 // 既存参照（sim_awards / ui 等）互換用：WAR_LEAGUE_CONFIG から導出
-const WAR_FORMULA_VERSION = 2;
+const WAR_FORMULA_VERSION = 3;
 const WAR_LEAGUE_CONSTANTS = {
   NPB:  { lgG: WAR_LEAGUE_CONFIG.NPB.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.NPB.lgOps,  lgERA: WAR_LEAGUE_CONFIG.NPB.lgEra,  fipC: 2.85, rpw: WAR_LEAGUE_CONFIG.NPB.rpw },
   MLB:  { lgG: WAR_LEAGUE_CONFIG.MLB.baseGames,  lgOPS: WAR_LEAGUE_CONFIG.MLB.lgOps,  lgERA: WAR_LEAGUE_CONFIG.MLB.lgEra,  fipC: 3.15, rpw: WAR_LEAGUE_CONFIG.MLB.rpw },
@@ -1460,15 +1460,32 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   const isCatcherPos = normPos === "C";
   const isDH = normPos === "DH";
 
-  // 1) 打撃得点価値（wOBA近似：1.8*OBP+SLG）
-  const lgBatIndex = (lgOps * 0.455 * 1.8) + (lgOps * 0.545);
-  const playerBatIndex = (obp * 1.8) + slg;
-  let battingRuns = pa > 0 ? (playerBatIndex - lgBatIndex) * (pa / 5.0) : 0;
-  const tInfo = p && p.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(p.teamKey) : null;
-  if (tInfo && typeof tInfo.pfHR === "number" && tInfo.pfHR > 0 && pa > 0) {
-    // 打者有利球場は微減点、投手有利球場は微加点（最大±4点）
-    const parkAdj = Math.max(-4, Math.min(4, -(tInfo.pfHR - 1) * 10 * (pa / 600)));
-    battingRuns += parkAdj;
+  // 1) 打撃得点価値（wOBA / wRAA ベース、内訳不足時は 1.8*OBP+SLG フォールバック）
+  let battingRuns = 0;
+  if (pa > 0) {
+    const bb = stats.bb || 0;
+    const hbp = stats.hbp || 0;
+    const h = stats.h || 0;
+    const d2 = stats.double || 0;
+    const d3 = stats.triple || 0;
+    const hr = stats.hr || 0;
+    const singles = Math.max(0, h - d2 - d3 - hr);
+    const hasHitSplits = h === 0 || stats.double !== undefined || stats.hr !== undefined;
+    if (hasHitSplits) {
+      const playerWoba = (0.69 * bb + 0.72 * hbp + 0.88 * singles + 1.24 * d2 + 1.56 * d3 + (cfg.hrWeight || 1.98) * hr) / pa;
+      const lgWoba = (cfg.lgWoba || 0.302) * envScale;
+      battingRuns = ((playerWoba - lgWoba) / (cfg.wobaScale || 1.22)) * pa;
+    } else {
+      const lgBatIndex = (lgOps * 0.455 * 1.8) + (lgOps * 0.545);
+      const playerBatIndex = (obp * 1.8) + slg;
+      battingRuns = (playerBatIndex - lgBatIndex) * (pa / 4.2);
+    }
+    const tInfo = p && p.teamKey && typeof getTeamInfo === "function" ? getTeamInfo(p.teamKey) : null;
+    if (tInfo && typeof tInfo.pfHR === "number" && tInfo.pfHR > 0) {
+      // 打者有利球場は微減点、投手有利球場は微加点（最大±4点）
+      const parkAdj = Math.max(-4, Math.min(4, -(tInfo.pfHR - 1) * 10 * (pa / 600)));
+      battingRuns += parkAdj;
+    }
   }
 
   // 2) 走塁得点価値
@@ -3987,6 +4004,7 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
         posKey: st.posKey || player.posKey,
         lineupLabel: st.lineupLabel || "",
         salary: isCont ? 0 : (st.salary || player.salary),
+        isMultiYear: st.isMultiYear !== undefined ? Boolean(st.isMultiYear) : Boolean(player.isMultiYearContract && (player.contractYearsLeft || 0) >= 1),
         isContinuationStint: isCont,
         isMidSeasonStint: true,
         stintNote: st.stintNote || "途中移籍",
@@ -4017,6 +4035,7 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
         posKey: player.posKey,
         lineupLabel: (!player.isPitcher && typeof getBatterLineupContext === "function") ? getBatterLineupContext().label : "",
         salary: pushedAnyStint ? 0 : player.salary,
+        isMultiYear: Boolean(player.isMultiYearContract && (player.contractYearsLeft || 0) >= 1),
         isContinuationStint: pushedAnyStint,
         isMidSeasonStint: true,
         stintNote: opts.midSeasonReason,
@@ -4213,7 +4232,8 @@ function generateDeclineProfile(isPitcher) {
     { type: "IRON_BODY", label: "身体能力維持型", bat: { speed: 0.55, arm: 0.55, defense: 0.55 }, pit: { velocity: 0.55, stamina: 0.55, recovery: 0.55 } },
     { type: "SPEED_KEEP", label: "韋駄天・代走特化型", bat: { speed: 0.30 }, pit: { recovery: 0.30 } }
   ];
-  const chosen = Math.random() < 0.04
+  const cliffProb = isP ? 0.11 : 0.07;
+  const chosen = Math.random() < cliffProb
     ? { type: "CLIFF_DROP", label: "崖落ち・燃え尽き型", fixed: true }
     : specs[Math.floor(Math.random() * specs.length)];
   const mods = {};
@@ -4433,20 +4453,20 @@ async function maybeTriggerUnderdogAwakening(phaseType = "MID_SEASON", options =
     : (phaseType === "AUTUMN_CAMP" ? "秋季キャンプ" : "シーズン中");
   const isSuper = hp === "SUPER_GEM";
 
-  let leadFlavor = `${originLabel}という低い前評判を跳ね返し、プロ${proYr}年目の${phaseLabel}で何かが劇的に噛み合おうとしている！\n`;
+  let leadFlavor = `${originLabel}という低い前評判を跳ね返し、プロ${proYr}年目の${phaseLabel}で何かが劇的に噛み合おうとしています！\n`;
   if (p.stealReason === "INJURY_DROP") {
-    leadFlavor += "最終学年の故障も完全に癒え、本来秘めていたドラフト上位級のポテンシャルが一気に解き放たれる時が来た！\n";
+    leadFlavor += "最終学年の故障も完全に癒え、本来秘めていたドラフト上位級のポテンシャルが一気に解き放たれる時が来ました！\n";
   } else if (p.stealReason === "HIDDEN_SCHOOL") {
-    leadFlavor += "無名校出身の雑草魂と地道な努力がプロの舞台で結実し、誰もが驚くブレイクスルーの瞬間を迎える！\n";
+    leadFlavor += "無名校出身の雑草魂と地道な努力がプロの舞台で結実し、誰もが驚くブレイクスルーの瞬間を迎えます！\n";
   } else if (p.stealReason === "LATE_BLOOM") {
-    leadFlavor += "アマ最終盤から始まった急成長曲線はプロでも止まらず、いま完全開花の時を迎えようとしている！\n";
+    leadFlavor += "アマ最終盤から始まった急成長曲線はプロでも止まらず、いま完全開花の時を迎えようとしています！\n";
   }
   if (hp === "SUPER_GEM") {
-    leadFlavor += "\n💎 首脳陣や担当スカウトの間で「なぜこの逸材が下位（育成）まで残っていたのか…」と囁かれ始めた才能を、どの方向へ爆発させる？";
+    leadFlavor += "\n💎 首脳陣や担当スカウトの間で「なぜこの逸材が下位（育成）まで残っていたのか…」と囁かれ始めた才能を、どの方向へ爆発させますか？";
   } else if (hp === "GEM") {
-    leadFlavor += "\n✨ コーチ陣も「下位指名の掘り出し物になるぞ」と目を細める成長株。どの長所を一気に引き上げる？";
+    leadFlavor += "\n✨ コーチ陣も「下位指名の掘り出し物になるぞ」と目を細める成長株です。どの長所を一気に引き上げますか？";
   } else {
-    leadFlavor += "\n🔥 下剋上のチャンスは一度きり！掴みかけた開眼の方向性を選択しよう！";
+    leadFlavor += "\n🔥 下剋上のチャンスは一度きりです！掴みかけた開眼の方向性を選択してください！";
   }
 
   const choices = isP

@@ -1071,7 +1071,11 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     const faAgeM = player.age || 28;
     const projWAR = getProjectedNextWAR(player, "MLB", lastSeasonStats, lastTitles || []);
     const hasQoDeclined = Boolean(player._declinedQOThisOffseason || player.declinedMlbQOThisOffseason) && !isMlbStayOffer;
-    const mVar = customMult !== null ? 1.0 : (0.90 + Math.random() * 0.20);
+    const mVar = customMult !== null
+      ? (isMlbStayOffer
+        ? customMult * (offerStyle === "LONG_STABLE" ? 0.98 : 1.02)
+        : customMult * (0.95 + Math.random() * 0.10))
+      : (0.90 + Math.random() * 0.20);
     if (player.agentPolicy !== "MONEY") player.hadNonMoneyAgent = true;
     const agentFaMult = getAgentSalaryMultiplier(player);
 
@@ -1102,22 +1106,34 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     }
 
     const effWar = Math.max(0.2, projWAR);
-    const roleFactorFa = isRelieverMlb ? (isStrongCloserCreds ? 0.85 : 0.68) : 1.00;
+    const isMlbStarter = player.isPitcher && !isRelieverMlb;
+    const roleFactorFa = isRelieverMlb ? (isStrongCloserCreds ? 0.85 : 0.68) : (isMlbStarter ? 0.84 : 1.00);
     const ageFaFactor = faAgeM >= 37 ? 0.64 : (faAgeM >= 35 ? 0.76 : (faAgeM >= 33 ? 0.88 : (faAgeM <= 28 ? 1.08 : 1.00)));
     const ovrFactorFa = Math.max(0.75, Math.min(1.25, 0.92 + (avgAbility - 60) * 0.015));
     const styleFaMult = offerStyle === "SHORT_HIGH" ? 1.12 : (offerStyle === "LONG_STABLE" ? 0.92 : 1.00);
 
     let minAav = 15000, maxAav = 50000, minYrsFa = 1, maxYrsFa = 1, rawFaCenter = 30000;
     if (effWar >= 4.8) {
-      minAav = 350000; maxAav = 800000;
-      rawFaCenter = 350000 + (effWar - 4.8) * 125000;
-      if (faAgeM <= 28) { minYrsFa = 9; maxYrsFa = 13; }
-      else if (faAgeM <= 31) { minYrsFa = 6; maxYrsFa = 9; }
-      else if (faAgeM <= 33) { minYrsFa = 4; maxYrsFa = 6; }
-      else if (faAgeM <= 35) { minYrsFa = 2; maxYrsFa = 3; }
-      else { minYrsFa = 1; maxYrsFa = 2; }
+      minAav = isMlbStarter ? 300000 : 350000;
+      maxAav = isMlbStarter ? 580000 : 800000;
+      rawFaCenter = isMlbStarter
+        ? (310000 + (effWar - 4.8) * 85000)
+        : (350000 + (effWar - 4.8) * 125000);
+      if (isMlbStarter) {
+        if (faAgeM <= 28) { minYrsFa = 6; maxYrsFa = 8; }
+        else if (faAgeM <= 31) { minYrsFa = 5; maxYrsFa = 7; }
+        else if (faAgeM <= 33) { minYrsFa = 3; maxYrsFa = 5; }
+        else if (faAgeM <= 35) { minYrsFa = 2; maxYrsFa = 3; }
+        else { minYrsFa = 1; maxYrsFa = 2; }
+      } else {
+        if (faAgeM <= 28) { minYrsFa = 9; maxYrsFa = 13; }
+        else if (faAgeM <= 31) { minYrsFa = 6; maxYrsFa = 9; }
+        else if (faAgeM <= 33) { minYrsFa = 4; maxYrsFa = 6; }
+        else if (faAgeM <= 35) { minYrsFa = 2; maxYrsFa = 3; }
+        else { minYrsFa = 1; maxYrsFa = 2; }
+      }
     } else if (effWar >= 2.5) {
-      minAav = 150000; maxAav = 350000;
+      minAav = 150000; maxAav = isMlbStarter ? 330000 : 350000;
       rawFaCenter = 150000 + ((effWar - 2.5) / 2.3) * 195000;
       if (faAgeM <= 28) { minYrsFa = 4; maxYrsFa = 6; }
       else if (faAgeM <= 31) { minYrsFa = 3; maxYrsFa = 5; }

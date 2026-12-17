@@ -272,11 +272,12 @@ function checkSenryokugai() {
     const ops2B = getSurvivalBatRates(c2Cur).ops;
     hasGoodFarmProspect = pa2B >= 30 && ops2B >= 0.700;
   }
-  const isNpbFirstTeamProtected = player.leagueMode === "NPB" && !player.isIkusei
+  const isLocalProtectedLeague = player.leagueMode === "NPB" || player.leagueMode === "KBO" || player.leagueMode === "CPBL";
+  const isNpbFirstTeamProtected = isLocalProtectedLeague && !player.isIkusei
     && hasFirstTeamWorkload && (curAgeCut <= 31 || maintainsFirstTeamPerf);
-  const isNpbYoungFullProtected = player.leagueMode === "NPB" && !player.isIkusei
+  const isNpbYoungFullProtected = isLocalProtectedLeague && !player.isIkusei
     && curAgeCut <= 23 && ((c1Cur.g || 0) >= 20);
-  const isNpbYoungSuppressProtected = player.leagueMode === "NPB" && !player.isIkusei
+  const isNpbYoungSuppressProtected = isLocalProtectedLeague && !player.isIkusei
     && curAgeCut <= 23 && ((c1Cur.g || 0) >= 10 || hasGoodFarmProspect);
 
   if (isNpbFirstTeamProtected || isNpbYoungFullProtected) {
@@ -392,18 +393,18 @@ function checkSenryokugai() {
 
   // NPB平均戦力外年齢（27歳前後）の見極め・世代交代圧（26〜29歳・1軍実績薄・OVR53以下は見切り強化、OVR54以上は現ドラ候補として猶予）
   if (player.age >= 26 && player.age <= 29) {
+    const ovrCutMid = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : Math.round(avgStat);
     const isLow1st = player.isPitcher
       ? ((player.pitcherRole === "SP" && (player.current1.ipOuts || 0) < 60) || (player.pitcherRole !== "SP" && (player.current1.g || 0) < 15))
       : ((player.current1.g || 0) < 25);
     if (isLow1st) {
-      const hasActiveDraftAppeal = player.leagueMode === "NPB" && proYr >= 3 && (player.salary || 0) < 5000 && avgStat >= 54;
+      const hasActiveDraftAppeal = player.leagueMode === "NPB" && proYr >= 3 && (player.salary || 0) < 5000 && ovrCutMid >= 54;
       if (hasActiveDraftAppeal) {
         fireProb -= 12;
       } else {
         fireProb += (player.age >= 27 ? 14 : 8);
       }
     }
-    const ovrCutMid = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : avgStat;
     const isThinCareerAndSeasonMid = player.isPitcher
       ? ((player.career1?.ipOuts || 0) < 120 && (player.current1?.ipOuts || 0) < 45 && (player.current1?.g || 0) < 15)
       : ((player.career1?.g || 0) < 80 && (player.current1?.g || 0) < 25);
@@ -594,6 +595,80 @@ function formatCompactScoutReason(rawReason) {
 }
 
 /**
+ * 戦力外・自由契約後の獲得オファー時に、打撃/守備/代走特化や実績枠などの評価理由を返す（表示用）。
+ * 既存の判定ロジックには影響しない。
+ * @param {object} [p]
+ * @returns {{ tag: string, text: string }}
+ */
+function getSenryokugaiPickupEvalReason(p = player) {
+  if (!p || !p.stats) {
+    return { tag: "適性評価", text: "戦力補強の適性を評価して獲得打診" };
+  }
+  const st = p.stats;
+  const isP = Boolean(p.isPitcher);
+  if (!isP) {
+    const cVal = st.contact || 0;
+    const pVal = st.power || 0;
+    const eVal = st.eye || 0;
+    const dVal = st.defense || 0;
+    const aVal = st.arm || 0;
+    const sVal = st.speed || 0;
+    const bat3Avg = (cVal + pVal + eVal) / 3;
+    const posStr = String(p.posName || p.position || "");
+    const isCatcher = /捕|C/.test(posStr);
+    const isPremiumDefPos = isCatcher || /遊|SS|二|2B|中|CF/.test(posStr);
+
+    if (bat3Avg >= 58 || (pVal >= 66 && cVal >= 50) || pVal >= 76) {
+      return { tag: "代打・DH評価", text: "代打・DHの切り札としての打撃力を評価" };
+    }
+    if ((isCatcher && dVal >= 64 && aVal >= 62) || (isPremiumDefPos && dVal >= 68)) {
+      return {
+        tag: "守備力評価",
+        text: isCatcher ? "捕手としての守備力と送球面を買われて獲得" : "二遊間・センターラインの守備力を買われて獲得"
+      };
+    }
+    if (dVal >= 70 && (sVal >= 62 || aVal >= 68)) {
+      return { tag: "守備力評価", text: "堅実な守備力と守備範囲を買われて獲得" };
+    }
+    if (sVal >= 74) {
+      return { tag: "代走特化評価", text: "代走・機動力のスペシャリストとして評価" };
+    }
+  } else {
+    const vel = st.velocity || 0;
+    const brk = st.breaking || 0;
+    const ctl = st.control || 0;
+    const stam = st.stamina || 0;
+    if (vel >= 75) {
+      return { tag: "球威評価", text: "球威あるストレートを救援要員として評価" };
+    }
+    if (brk >= 75) {
+      return { tag: "変化球評価", text: "キレのある変化球を中継ぎ・ワンポイントとして評価" };
+    }
+    if (ctl >= 72 && stam >= 65) {
+      return { tag: "投球術評価", text: "安定した制球力と試合を作る投球術を評価" };
+    }
+  }
+
+  const tierInfo = classifyNpbReleaseTier(p);
+  if (tierInfo.isEliteVeteran || (p.totalTitles || 0) > 0) {
+    return { tag: "実績枠評価", text: "タイトル歴・豊富な1軍実績を買われて実績枠で評価" };
+  }
+  if (tierInfo.hasRecent1stExp || tierInfo.hasGoodRecent1st) {
+    return { tag: "1軍経験評価", text: "直近の1軍実戦経験と即戦力性を評価" };
+  }
+  if (tierInfo.isMonsterFarm || tierInfo.hasGoodFarm) {
+    return { tag: "ファーム好調", text: "2軍での好成績と復調気配を評価" };
+  }
+  if ((p.age || 25) <= 24) {
+    return { tag: "将来性評価", text: "若さと伸びしろを買われて再生・育成枠で評価" };
+  }
+  const fallback = typeof getPlayerScoutReason === "function"
+    ? formatCompactScoutReason(getPlayerScoutReason(p))
+    : "実力とチーム適性を評価し獲得打診";
+  return { tag: "適性評価", text: fallback };
+}
+
+/**
  * NPB戦力外時点の選手を5区分（A〜E）に分類するヘルパー。
  * @param {object} p
  */
@@ -603,7 +678,30 @@ function classifyNpbReleaseTier(p = player) {
   const avgStat = keys.length > 0
     ? keys.reduce((acc, k) => acc + (p?.stats?.[k] || 0), 0) / keys.length
     : 45;
-  const ovr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : Math.round(avgStat);
+  const rawOvr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : Math.round(avgStat);
+  let ovr = rawOvr;
+  if (!isP && p?.stats) {
+    const st = p.stats;
+    const cVal = st.contact || 0, pVal = st.power || 0, eVal = st.eye || 0;
+    const dVal = st.defense || 0, aVal = st.arm || 0, sVal = st.speed || 0;
+    const bat3Avg = (cVal + pVal + eVal) / 3;
+    const posStr = String(p.posName || p.position || "");
+    const isCatcher = /捕|C/.test(posStr);
+    const isPremiumDefPos = isCatcher || /遊|SS|二|2B|中|CF/.test(posStr);
+    let batSpecOvr = rawOvr;
+    if (bat3Avg >= 58 || (pVal >= 66 && cVal >= 50)) {
+      batSpecOvr = Math.round(bat3Avg * 0.88);
+    }
+    let defSpecOvr = rawOvr;
+    if ((isCatcher && dVal >= 64 && aVal >= 62) || (isPremiumDefPos && dVal >= 68) || (dVal >= 70 && sVal >= 62) || (sVal >= 74 && dVal >= 56)) {
+      const defBase = isCatcher
+        ? (dVal * 0.60 + aVal * 0.40)
+        : Math.max(dVal * 0.60 + aVal * 0.20 + sVal * 0.20, sVal * 0.65 + dVal * 0.35);
+      defSpecOvr = Math.round(defBase * (isPremiumDefPos ? 0.84 : 0.78));
+    }
+    const maxSpecBoost = (p.age || 25) >= 37 ? 7 : 11;
+    ovr = Math.min(rawOvr + maxSpecBoost, Math.max(rawOvr, batSpecOvr, defSpecOvr));
+  }
   const age = p?.age || 25;
 
   // 直近2年以内の1軍成績を年度単位で集計（同年度スティント重複を避ける）
@@ -816,16 +914,16 @@ function computeNpbSenryokugaiOfferRates(p = player, opts = {}) {
     } else {
       ikOfferProb = 0;
     }
-    if (hasIkuseiPickupHook) {
-      if (isHighDraftPedigree) ikOfferProb += 0.08;
-      if (hasPast1stTrackForIk) ikOfferProb += 0.08;
-      if (hasClearSpecialist) ikOfferProb += 0.10;
-      if (ovr >= 43) ikOfferProb = Math.max(ikOfferProb, 0.16);
-      ikOfferProb = Math.min(0.42, ikOfferProb);
+    if (hasIkuseiPickupHook && tier !== "E" && age < 35) {
+      const vetIkScale = age >= 32 ? 0.45 : (age >= 30 ? 0.70 : 1.0);
+      if (isHighDraftPedigree) ikOfferProb += 0.08 * vetIkScale;
+      if (hasPast1stTrackForIk) ikOfferProb += 0.08 * vetIkScale;
+      if (hasClearSpecialist) ikOfferProb += 0.10 * vetIkScale;
+      if (ovr >= 43 && age <= 31) ikOfferProb = Math.max(ikOfferProb, 0.16);
+      ikOfferProb = Math.min(age >= 32 ? 0.14 : 0.42, ikOfferProb);
     }
-    // 35歳以上で直近活躍実績がある選手は支配下乱発を防ぎつつ育成・再起契約への導線を確保
-    if (age >= 35 && recentPerf.hasRecentAOrS) {
-      ikOfferProb = Math.min(0.28, Math.max(ikOfferProb, 0.10) + 0.06);
+    if (tier === "E" || age >= 35) {
+      ikOfferProb = (hasLongInj && recentPerf.hasRecentAOrS && ovr >= 50) ? 0.12 : 0;
     }
   }
 

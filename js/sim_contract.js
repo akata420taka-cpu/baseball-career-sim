@@ -375,8 +375,8 @@ function getMaxRaiseMultiplier(prevSalary, titlesCount = 0, hasMajorAward = fals
     return titlesCount > 0 ? { maxMult: 2.3, hardCap: 13500 } : { maxMult: 1.9, hardCap: 10500 };
   }
   if (prevSalary < 11000) {
-    if (hasMajorAward) return { maxMult: 1.75, hardCap: 16500 };
-    return titlesCount > 0 ? { maxMult: 1.65, hardCap: 15000 } : { maxMult: 1.55, hardCap: 14000 };
+    if (hasMajorAward) return { maxMult: 2.15, hardCap: 21000 };
+    return titlesCount > 0 ? { maxMult: 1.95, hardCap: 18500 } : { maxMult: 1.75, hardCap: 16000 };
   }
   if (prevSalary < 22000) {
     if (hasMajorAward) return { maxMult: 1.70, hardCap: 32000 };
@@ -1000,12 +1000,15 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       effectiveHardCap = Math.max(effectiveHardCap, earlyPlan.salaryCapAllow);
     }
 
-    // NPBローカル：3,000万未満ブレイク時 +150%〜+300% / 1億突破後単年 +15%〜+65%
+    // NPBローカル：3,000万未満ブレイク時 +150%〜+300% / 6,000万〜1億未満の高WAR突破 / 1億突破後単年 +15%〜+65%
     if (!isKBO && !isCPBL && !isNpbForeign) {
       if (prevSalary < 3000 && (w0 >= 2.5 || marketValue >= prevSalary * 2.5)) {
         const breakMult = w0 >= 4.0 ? 4.0 : (w0 >= 3.0 ? 3.3 : 2.5);
         cappedByMult = Math.max(cappedByMult, Math.round(prevSalary * breakMult));
         effectiveHardCap = Math.max(effectiveHardCap, Math.round(prevSalary * 4.0));
+      } else if (prevSalary >= 6000 && prevSalary < 10000 && w0 >= 4.5) {
+        cappedByMult = Math.max(cappedByMult, Math.round(prevSalary * 2.05));
+        effectiveHardCap = Math.max(effectiveHardCap, 19500);
       } else if (prevSalary >= 10000) {
         const post100mMax = (w0 >= 4.5 || isOutstandingSeason) ? 1.65 : (w0 >= 3.0 ? 1.40 : 1.15);
         cappedByMult = Math.min(cappedByMult, Math.round(prevSalary * post100mMax));
@@ -1497,15 +1500,39 @@ function calculateMLBContractUpdate(playerObj, seasonStats1) {
   return null;
 }
 
+function evaluatePendingIncentiveStatus(playerObj = player, stats1 = null, titles = []) {
+  if (!playerObj || playerObj.leagueMode !== "NPB" || !playerObj.pendingIncentiveBonus) return null;
+  const inc = playerObj.pendingIncentiveBonus;
+  const c = stats1 || playerObj.current1 || {};
+  const seasonTitles = Array.isArray(titles) ? titles : [];
+  let achieved = seasonTitles.length > 0;
+  if (!achieved) {
+    if (playerObj.isPitcher) {
+      achieved = (c.ipOuts || 0) >= 429 || (c.g || 0) >= 50;
+    } else {
+      const paInc = (c.ab || 0) + (c.bb || 0) + (c.hbp || 0) + (c.sf || 0);
+      const opsInc = parseFloat(calcRates(c).ops) || 0;
+      achieved = paInc >= 443 || (paInc >= 300 && opsInc >= 0.800);
+    }
+  }
+  return {
+    achieved,
+    bonusAmount: inc.bonusAmount || 0,
+    originalOfferSalary: inc.originalOfferSalary || playerObj.salary || 0,
+    targetLabel: inc.targetLabel || ""
+  };
+}
+
 function previewNextSeasonSalary(titles, teamRank = 4) {
   const curSal = player.salary || 0;
   const isMLB = player.leagueMode === "MLB";
+  const incentivePreview = evaluatePendingIncentiveStatus(player, player.current1, titles);
 
   if (player.contractYearsLeft > 1) {
     const nextSal = player.contractAnnualSalary || curSal;
     const diff = nextSal - curSal;
     const pct = curSal > 0 ? ((diff / curSal) * 100).toFixed(1) : "0.0";
-    return { curSal, newSal: nextSal, diff, pct, note: `複数年契約中（残り${player.contractYearsLeft - 1}年）` };
+    return { curSal, newSal: nextSal, diff, pct, note: `複数年契約中（残り${player.contractYearsLeft - 1}年）`, incentivePreview };
   }
 
   if (isMLB && player.mlbRosterStatus === "MINORS" && player.mlbContractType !== "MAJOR_GUARANTEED") {
@@ -1517,12 +1544,12 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
       || (mLvl === "1A" && (player.age || 22) >= 23 && mAvgPrev < 50)
       || (mLvl === "2A" && (player.age || 22) >= 26 && mAvgPrev < 52);
     if (isMinorFaDue || isAgeStagnantRisk) {
-      return { curSal, newSal: null, diff: 0, pct: null, note: `契約見直し査定中（${isMinorFaDue ? "7年ルール・マイナーFA" : "リリース・昇格査定"}の可能性あり）` };
+      return { curSal, newSal: null, diff: 0, pct: null, note: `契約見直し査定中（${isMinorFaDue ? "7年ルール・マイナーFA" : "リリース・昇格査定"}の可能性あり）`, incentivePreview: null };
     }
     const minSal = calculateMlbMinorNextSalary(player);
     const diff = minSal - curSal;
     const pct = curSal > 0 ? ((diff / curSal) * 100).toFixed(1) : "0.0";
-    return { curSal, newSal: minSal, diff, pct, note: `MLBマイナー(${mLvl})契約継続（昇格時 1億2,000万円〜）` };
+    return { curSal, newSal: minSal, diff, pct, note: `MLBマイナー(${mLvl})契約継続（昇格時 1億2,000万円〜）`, incentivePreview: null };
   }
 
   if (isMLB && (player.mlbUnder25Rule || player.mlbDraftRound != null || !player.mlbIsVeteranFA) && (player.mlbServiceDays || getMlbServiceYears(player) * 172) < 1032) {
@@ -1530,12 +1557,12 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
     if (arbRes) {
       const diff = arbRes.newSalary - curSal;
       const pct = curSal > 0 ? ((diff / curSal) * 100).toFixed(1) : "0.0";
-      return { curSal, newSal: arbRes.newSalary, diff, pct, note: arbRes.statusLabel };
+      return { curSal, newSal: arbRes.newSalary, diff, pct, note: arbRes.statusLabel, incentivePreview: null };
     }
   }
 
   if (!isMLB && player.isIkusei) {
-    return { curSal, newSal: null, diff: 0, pct: null, note: "育成選手契約更改（支配下昇格・再契約を査定中）" };
+    return { curSal, newSal: null, diff: 0, pct: null, note: "育成選手契約更改（支配下昇格・再契約を査定中）", incentivePreview: null };
   }
 
   if (!isMLB) {
@@ -1557,11 +1584,11 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
         asianRisk = opsP < (player.leagueMode === "KBO" ? 0.720 : 0.680) && pa1p < 320;
       }
       if (asianRisk) {
-        return { curSal, newSal: null, diff: 0, pct: null, note: "契約見直し査定中（保留権放棄・自由契約の可能性あり）" };
+        return { curSal, newSal: null, diff: 0, pct: null, note: "契約見直し査定中（保留権放棄・自由契約の可能性あり）", incentivePreview };
       }
     }
     if ((player.proYear || 1) >= 2 && player.contractYearsLeft <= 1 && !player.hasDomesticFA && isLowUsageRisk && avgP < 54) {
-      return { curSal, newSal: null, diff: 0, pct: null, note: "契約見直し査定中（育成降格・戦力外の可能性あり）" };
+      return { curSal, newSal: null, diff: 0, pct: null, note: "契約見直し査定中（育成降格・戦力外の可能性あり）", incentivePreview };
     }
     const isFinalMultiYearPreview = Boolean(player.isMultiYearContract && player.contractYearsLeft === 1);
     const renewal = calculateNPBContractRenewal(player, player.current1, titles, { justExpiredMultiYear: isFinalMultiYearPreview });
@@ -1570,7 +1597,7 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
     const note = renewal.exceedsReductionLimit
       ? "減額制限超え提示（自由契約選択可）"
       : (renewal.multiYearOffer ? "単年査定（複数年オファーの可能性あり）" : "単年契約査定");
-    return { curSal, newSal: renewal.newSalary, diff, pct, note };
+    return { curSal, newSal: renewal.newSalary, diff, pct, note, incentivePreview };
   }
 
   // MLB通常査定プレビュー
@@ -1631,42 +1658,90 @@ function previewNextSeasonSalary(titles, teamRank = 4) {
 /**
  * 契約更改時の球団査定理由テキストを生成する。
  */
-function buildSalaryEvalReason(playerObj, stats1, titles, salaryDiff) {
+function buildSalaryEvalBreakdown(playerObj, stats1, titles, salaryDiff, options = {}) {
+  const chips = [];
   const reasons = [];
   const s = stats1 || {};
   const isP = Boolean(playerObj.isPitcher);
   const isMLB = playerObj.leagueMode === "MLB";
 
+  if (options && options.incentiveResult) {
+    const incRes = options.incentiveResult;
+    if (incRes.achieved && incRes.bonusAmount > 0) {
+      chips.push({ label: `🎯 出来高達成 +${formatMoney(incRes.bonusAmount)}円`, tone: "special" });
+    } else {
+      chips.push({ label: "🎯 前年出来高未達", tone: "neutral" });
+    }
+  }
+
   if (Array.isArray(titles) && titles.length > 0) {
-    reasons.push(`${titles[0].name}${titles.length > 1 ? `ほか${titles.length}冠` : ""}獲得`);
+    const tLabel = `${titles[0].name}${titles.length > 1 ? `ほか${titles.length}冠` : ""}獲得`;
+    reasons.push(tLabel);
+    chips.push({ label: `👑 ${tLabel}`, tone: "special" });
   }
 
   if (isP) {
     const ip = (s.ipOuts || 0) / 3;
     const era = parseFloat(calcPitcherRates(s).era);
     const regIP = isMLB ? 162 : (playerObj.leagueMode === "KBO" ? 144 : (playerObj.leagueMode === "CPBL" ? 120 : 143));
-    if (ip >= regIP) reasons.push("規定投球回到達");
-    if (!isNaN(era) && era <= 2.50 && (ip >= 40 || (s.g || 0) >= 35)) reasons.push(`抜群の安定感（防御率${era.toFixed(2)}）`);
-    if ((s.sv || 0) >= 20) reasons.push(`守護神として${s.sv}セーブ`);
-    else if ((s.hld || 0) >= 20) reasons.push(`勝利の方程式で${s.hld}ホールド`);
-    if ((s.w || 0) >= 12) reasons.push(`${s.w}勝の白星貢献`);
+    if (ip >= regIP) {
+      reasons.push("規定投球回到達");
+      chips.push({ label: "規定投球回到達", tone: "up" });
+    }
+    if (!isNaN(era) && era <= 2.50 && (ip >= 40 || (s.g || 0) >= 35)) {
+      reasons.push(`抜群の安定感（防御率${era.toFixed(2)}）`);
+      chips.push({ label: `防御率 ${era.toFixed(2)}`, tone: "up" });
+    }
+    if ((s.sv || 0) >= 20) {
+      reasons.push(`守護神として${s.sv}セーブ`);
+      chips.push({ label: `${s.sv}セーブ`, tone: "up" });
+    } else if ((s.hld || 0) >= 20) {
+      reasons.push(`勝利の方程式で${s.hld}ホールド`);
+      chips.push({ label: `${s.hld}ホールド`, tone: "up" });
+    }
+    if ((s.w || 0) >= 12) {
+      reasons.push(`${s.w}勝の白星貢献`);
+      chips.push({ label: `${s.w}勝`, tone: "up" });
+    }
     if (salaryDiff < 0 && ip < 60 && (s.g || 0) < 25) {
-      reasons.push((s.g || 0) === 0 ? "1軍登板なし" : ((playerObj.proYear || 1) >= 2 ? "1軍登板数の減少" : "1軍登板機会の少なさ"));
+      const lowTxt = (s.g || 0) === 0 ? "1軍登板なし" : ((playerObj.proYear || 1) >= 2 ? "1軍登板数の減少" : "1軍登板機会の少なさ");
+      reasons.push(lowTxt);
+      chips.push({ label: lowTxt, tone: "down" });
+    } else if (salaryDiff < 0 && !isNaN(era) && era >= 4.20 && (ip >= 25 || (s.g || 0) >= 20)) {
+      chips.push({ label: `防御率悪化 (${era.toFixed(2)})`, tone: "down" });
     }
   } else {
     const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
     const ops = parseFloat(calcRates(s).ops) || 0;
     const regPA = isMLB ? 502 : (playerObj.leagueMode === "KBO" ? 446 : (playerObj.leagueMode === "CPBL" ? 372 : 443));
-    if (pa >= regPA) reasons.push("規定打席到達");
-    if (pa >= 200 && ops >= 0.800) reasons.push(`高い打撃生産性（OPS ${ops.toFixed(3)}）`);
-    if ((s.hr || 0) >= 20) reasons.push(`${s.hr}本塁打の長打力`);
+    if (pa >= regPA) {
+      reasons.push("規定打席到達");
+      chips.push({ label: "規定打席到達", tone: "up" });
+    }
+    if (pa >= 200 && ops >= 0.800) {
+      reasons.push(`高い打撃生産性（OPS ${ops.toFixed(3)}）`);
+      chips.push({ label: `OPS ${ops.toFixed(3)}`, tone: "up" });
+    }
+    if ((s.hr || 0) >= 20) {
+      reasons.push(`${s.hr}本塁打の長打力`);
+      chips.push({ label: `${s.hr}本塁打`, tone: "up" });
+    }
     if ((s.uzr || 0) >= 5.0 || ((playerObj.stats?.defense || 0) >= 75 && (s.g || 0) >= 90)) {
       reasons.push("高い守備貢献");
+      chips.push({ label: "高い守備貢献", tone: "up" });
     }
     if (salaryDiff < 0 && pa < 200) {
-      reasons.push((s.g || 0) === 0 ? "1軍出場なし" : ((playerObj.proYear || 1) >= 2 ? "出場機会・打席数の減少" : "1軍出場機会の少なさ"));
+      const lowTxt = (s.g || 0) === 0 ? "1軍出場なし" : ((playerObj.proYear || 1) >= 2 ? "出場機会・打席数の減少" : "1軍出場機会の少なさ");
+      reasons.push(lowTxt);
+      chips.push({ label: lowTxt, tone: "down" });
+    } else if (salaryDiff < 0 && ops < 0.620) {
+      reasons.push("打撃成績の低迷");
+      chips.push({ label: `打撃低迷 (OPS ${ops.toFixed(3)})`, tone: "down" });
     }
-    else if (salaryDiff < 0 && ops < 0.620) reasons.push("打撃成績の低迷");
+  }
+
+  if (salaryDiff < 0 && (playerObj.seasonInjuryGames || 0) >= 25) {
+    chips.push({ label: `負傷離脱 ${playerObj.seasonInjuryGames}試合`, tone: "down" });
   }
 
   if (salaryDiff < 0) {
@@ -1675,11 +1750,90 @@ function buildSalaryEvalReason(playerObj, stats1, titles, salaryDiff) {
     } else {
       reasons.unshift("年俸水準・球団財政とのバランス見直し");
     }
+    chips.push({ label: "年俸・球団財政バランス見直し", tone: "down" });
   } else if (reasons.length === 0) {
-    if (salaryDiff > 0) reasons.push("1軍での着実な貢献と将来性");
-    else reasons.push("年俸に見合う安定した働き");
+    if (salaryDiff > 0) {
+      reasons.push("1軍での着実な貢献と将来性");
+      chips.push({ label: "1軍での着実な貢献・将来性", tone: "up" });
+    } else {
+      reasons.push("年俸に見合う安定した働き");
+      chips.push({ label: "年俸に見合う安定した働き", tone: "neutral" });
+    }
   }
-  return reasons.slice(0, 3).join("・");
+  return {
+    summaryText: reasons.slice(0, 3).join("・"),
+    chips: chips.slice(0, 5)
+  };
+}
+
+function buildSalaryEvalReason(playerObj, stats1, titles, salaryDiff) {
+  return buildSalaryEvalBreakdown(playerObj, stats1, titles, salaryDiff).summaryText;
+}
+
+function buildRecentWarTrendItems(playerObj = player, currentStats1 = null, maxYears = 3) {
+  if (!playerObj || typeof getSeasonTotalWAR !== "function") return [];
+  const hist = Array.isArray(playerObj.history) ? playerObj.history : [];
+  const curYr = playerObj.calendarYear || null;
+  const yearSet = new Set();
+  hist.forEach(h => {
+    if (!h || !h.year) return;
+    const tn = String(h.teamName || "");
+    if (tn.includes("尚武") || tn.includes("兵役") || tn.includes("現役兵")) return;
+    if (typeof WAR_LEAGUE_CONSTANTS !== "undefined" && h.leagueMode && !WAR_LEAGUE_CONSTANTS[h.leagueMode]) return;
+    yearSet.add(h.year);
+  });
+  if (curYr && (!playerObj.leagueMode || typeof WAR_LEAGUE_CONSTANTS === "undefined" || WAR_LEAGUE_CONSTANTS[playerObj.leagueMode])) {
+    yearSet.add(curYr);
+  }
+  const sortedDesc = Array.from(yearSet).sort((a, b) => b - a).slice(0, maxYears);
+  return sortedDesc.reverse().map(yr => ({
+    year: yr,
+    isCurrent: yr === curYr,
+    war: getSeasonTotalWAR(playerObj, yr, null, yr === curYr ? currentStats1 : null)
+  }));
+}
+
+function buildContractNegotiationHtml({
+  curSal,
+  newSal,
+  diffLabel,
+  marketValue = null,
+  weightedWar = null,
+  warTrendItems = [],
+  evalChips = [],
+  extraNotes = []
+}) {
+  const diffColor = newSal > curSal ? "#15803d" : (newSal < curSal ? "#b91c1c" : "#475569");
+  let html = `<div class="salary-modal-card">`;
+  html += `<div style="font-size:13.5px; line-height:1.6;">現行：<b>${formatMoney(curSal)}円</b> ➔ 提示：<b style="color:#1e3a8a; font-size:15px;">${formatMoney(newSal)}円</b>（<span style="color:${diffColor}; font-weight:700;">${diffLabel}</span>）`;
+  if (typeof marketValue === "number" && marketValue > 0) {
+    html += `<br><span style="font-size:12px; color:#64748b;">市場評価目安：${formatMoney(marketValue)}円</span>`;
+  }
+  html += `</div>`;
+
+  if (Array.isArray(warTrendItems) && warTrendItems.length > 0) {
+    const wTag = typeof weightedWar === "number" ? ` <span style="color:#475569; font-weight:600;">（加重WAR ${weightedWar.toFixed(1)}）</span>` : "";
+    const pills = warTrendItems.map(it => {
+      const sign = it.war > 0 ? "+" : "";
+      return `<span class="salary-war-pill${it.isCurrent ? " is-current" : ""}">${it.isCurrent ? `今季(${it.year})` : `${it.year}年`}: <b>${sign}${it.war.toFixed(1)}</b></span>`;
+    }).join(`<span style="color:#94a3b8; font-size:11px;">→</span>`);
+    html += `<div class="salary-war-trend-box"><div style="font-weight:700; color:#1e3a8a;">📊 直近WAR推移${wTag}</div><div class="salary-war-trend-list">${pills}</div></div>`;
+  }
+
+  if (Array.isArray(evalChips) && evalChips.length > 0) {
+    const chipHtml = evalChips.map(ch => {
+      const cls = ch.tone === "up" ? "is-up" : (ch.tone === "down" ? "is-down" : (ch.tone === "special" ? "is-special" : ""));
+      return `<span class="salary-eval-chip ${cls}">${ch.label}</span>`;
+    }).join("");
+    html += `<div><div style="font-size:11.5px; font-weight:700; color:#475569; margin-bottom:4px;">📋 主な査定要因（貢献・減額要素）</div><div class="salary-eval-chips">${chipHtml}</div></div>`;
+  }
+
+  extraNotes.filter(Boolean).forEach(n => {
+    html += `<div style="font-size:12px; color:#b45309; background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:5px 8px; font-weight:700;">${n}</div>`;
+  });
+
+  html += `</div>`;
+  return html;
 }
 
 async function negotiateSalary(titles, teamRank = 4, options = {}) {
@@ -1810,11 +1964,30 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
             const tBonusH = Array.isArray(titles) && titles.length > 0 ? 0.08 : 0;
             const injPenH = (player.seasonInjuryGames || 0) >= 30 ? 0.12 : 0;
             const winProbH = Math.max(0.15, Math.min(0.85, 0.50 + (w0H - w1H) * 0.05 + tBonusH - injPenH));
+            const arbWarTrend = buildRecentWarTrendItems(player, c, 3);
+            const arbModalHtml = buildContractNegotiationHtml({
+              curSal,
+              newSal: newSalary,
+              diffLabel: `基準額（調停${arbRes.arbStep}回目）`,
+              marketValue: arbRes.marketVal || null,
+              weightedWar: arbRes.wWAR || 0,
+              warTrendItems: arbWarTrend,
+              evalChips: [
+                { label: `市場価値の${Math.round((arbRes.arbRatio || 0.3) * 100)}%査定`, tone: "neutral" },
+                ...(tBonusH > 0 ? [{ label: "タイトル獲得評価+", tone: "special" }] : []),
+                ...(injPenH > 0 ? [{ label: `離脱${player.seasonInjuryGames}試合`, tone: "down" }] : [])
+              ],
+              extraNotes: [
+                `球団提示額：${formatMoney(clubOffer)}円 ／ 選手希望額：${formatMoney(playerAsk)}円`,
+                "※公聴会（完全二者択一）に持ち込むと、第三者パネルがどちらか一方の額のみを裁定します。"
+              ]
+            });
             const arbChoice = await triggerEvent({
               title: "⚖️ 【MLB】年俸調停公聴会（Arbitration Hearing）",
               policyKey: "contract_multi_year",
               forceShow: true,
               text: `📊 年俸調停（${arbRes.arbStep}回目・加重WAR ${(arbRes.wWAR || 0).toFixed(1)}）：市場価値換算${formatMoney(arbRes.marketVal || 0)}円 × ${Math.round((arbRes.arbRatio || 0.3) * 100)}% ➔ 基準額${formatMoney(newSalary)}円\n\n・球団提示額：${formatMoney(clubOffer)}円\n・選手希望額：${formatMoney(playerAsk)}円\n\n※公聴会（完全二者択一）に持ち込むと、第三者パネルがどちらか一方の額のみを裁定します。`,
+              html: arbModalHtml,
               choices: [
                 { label: `🤝 球団提示額（${formatMoney(clubOffer)}円）で公聴会を回避し合意する`, value: "settle" },
                 { label: `⚖️ 公聴会（Arbitration Hearing）で勝負する（勝てば ${formatMoney(playerAsk)}円 / 負ければ ${formatMoney(clubOffer)}円）`, value: "hearing" }
@@ -1856,31 +2029,23 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
 
   if (!isFixedMultiYear && !isMLB) {
     // 前年の単年出来高（インセンティブ）達成チェック
+    let incentiveResult = null;
     if (player.leagueMode === "NPB" && player.pendingIncentiveBonus) {
-      const inc = player.pendingIncentiveBonus;
+      incentiveResult = evaluatePendingIncentiveStatus(player, c, titles);
       player.pendingIncentiveBonus = null;
-      let achieved = titles.length > 0;
-      if (!achieved) {
-        if (player.isPitcher) {
-          achieved = (c.ipOuts || 0) >= 429 || (c.g || 0) >= 50;
-        } else {
-          const paInc = (c.ab || 0) + (c.bb || 0) + (c.hbp || 0) + (c.sf || 0);
-          const opsInc = parseFloat(calcRates(c).ops) || 0;
-          achieved = paInc >= 443 || (paInc >= 300 && opsInc >= 0.800);
-        }
-      }
-      if (achieved && inc.bonusAmount > 0) {
-        player.salary = Math.max(player.salary, inc.originalOfferSalary || player.salary);
-        player.funds = getFunds() + inc.bonusAmount;
-        player.totalSalary += inc.bonusAmount;
-        expiredPrefix += `<span style="color: #b45309; font-weight: bold;">🎯【出来高達成 +${formatMoney(inc.bonusAmount)}円】</span> `;
-        recordCareerHighlight(`🎯 出来高契約の目標を達成し、ボーナス ${formatMoney(inc.bonusAmount)}円 を獲得！`);
+      if (incentiveResult && incentiveResult.achieved && incentiveResult.bonusAmount > 0) {
+        player.salary = Math.max(player.salary, incentiveResult.originalOfferSalary || player.salary);
+        player.funds = getFunds() + incentiveResult.bonusAmount;
+        player.totalSalary += incentiveResult.bonusAmount;
+        expiredPrefix += `<span style="color: #b45309; font-weight: bold;">🎯【出来高達成 +${formatMoney(incentiveResult.bonusAmount)}円】</span> `;
+        recordCareerHighlight(`🎯 出来高契約の目標を達成し、ボーナス ${formatMoney(incentiveResult.bonusAmount)}円 を獲得！`);
       } else {
         expiredPrefix += `<span style="color: #64748b;">（出来高未達）</span> `;
       }
     }
 
     const renewal = calculateNPBContractRenewal(player, c, titles, { justExpiredMultiYear });
+    const warTrendItems = buildRecentWarTrendItems(player, c, 3);
     const warEvalLine = (typeof renewal.seasonWar === "number")
       ? `📊 査定評価：今季WAR ${renewal.seasonWar.toFixed(1)}（加重WAR ${(renewal.weightedWar ?? renewal.seasonWar).toFixed(1)}）`
       : "";
@@ -1888,11 +2053,23 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
     if (renewal.exceedsReductionLimit) {
       const limitPct = curSal > 10000 ? 40 : 25;
       const actualCutPct = curSal > 0 ? Math.round(((curSal - renewal.newSalary) / curSal) * 100) : limitPct;
+      const cutBreakdown = buildSalaryEvalBreakdown(player, c, titles, renewal.newSalary - curSal, { incentiveResult });
+      const cutModalHtml = buildContractNegotiationHtml({
+        curSal,
+        newSal: renewal.newSalary,
+        diffLabel: `-${actualCutPct}%`,
+        marketValue: renewal.marketValue,
+        weightedWar: renewal.weightedWar ?? renewal.seasonWar,
+        warTrendItems,
+        evalChips: cutBreakdown.chips,
+        extraNotes: [`⚠️ 野球協約の減額制限（1億円超40%／1億円以下25%）を超える提示のため、拒否して自由契約（保留者名簿外）を選択できます。`]
+      });
       const cutDecision = await triggerEvent({
         title: `📉 減額制限（${limitPct}%）超えの大幅ダウン提示`,
         policyKey: "contract_holdout",
         forceShow: true,
         text: `【現行】${formatMoney(curSal)}円 ➔ 【提示】${formatMoney(renewal.newSalary)}円（-${actualCutPct}%）\n【市場評価】${formatMoney(renewal.marketValue)}円${warEvalLine ? `\n${warEvalLine}` : ""}\n\n⚠️ 野球協約の減額制限（1億円超40%／1億円以下25%）を超える提示のため、拒否して自由契約（保留者名簿外）を選択できます。`,
+        html: cutModalHtml,
         choices: [
           { label: `🙇 減額提示を受け入れて現球団に残留する（年俸${formatMoney(renewal.newSalary)}円）`, value: "stay" },
           { label: "🚪 減額制限超過を理由に自由契約を選び、他球団・海外のオファーを探す", value: "free_agent" }
@@ -1981,7 +2158,8 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
     }
 
     let salaryDiff = newSalary - curSal;
-    const evalReasonText = buildSalaryEvalReason(player, c, titles, salaryDiff);
+    const evalBreakdown = buildSalaryEvalBreakdown(player, c, titles, salaryDiff, { incentiveResult });
+    const evalReasonText = evalBreakdown.summaryText;
     const didSignMulti = player.isMultiYearContract && player.contractYearsLeft >= 2;
     const canOfferHoldout = !didSignMulti && (curSal >= 1000 || newSalary >= 1000);
 
@@ -2023,11 +2201,30 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
         });
       }
 
+      const extraContractNotes = [];
+      if (titles.length > 0) {
+        extraContractNotes.push(`👑 【タイトル特別査定】 ${titles.map(t => t.name).join("・")} の実績が評価に反映！`);
+      }
+      if (milestonePreview) {
+        extraContractNotes.push(`🎉 【大台突破！】 初の年俸 ${milestonePreview.label} プレーヤー到達の提示です！`);
+      }
+      const contractModalHtml = buildContractNegotiationHtml({
+        curSal,
+        newSal: newSalary,
+        diffLabel,
+        marketValue: renewal.marketValue,
+        weightedWar: renewal.weightedWar ?? renewal.seasonWar,
+        warTrendItems,
+        evalChips: evalBreakdown.chips,
+        extraNotes: extraContractNotes
+      });
+
       const holdoutChoice = await triggerEvent({
         title: milestonePreview ? `🎉 契約更改（${milestonePreview.label}突破提示）` : "💼 契約更改",
         policyKey: "contract_renewal",
         forceShow: true,
         text: `現行：${formatMoney(curSal)}円 ➔ 提示：${formatMoney(newSalary)}円（${diffLabel}）\n査定：${evalReasonText}${warEvalLine ? `\n${warEvalLine}` : ""}${titleBonusBanner}${milestoneBanner}`,
+        html: contractModalHtml,
         choices: contractChoices
       });
 
@@ -2040,7 +2237,7 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
         player.pendingIncentiveBonus = {
           bonusAmount: incBonus,
           originalOfferSalary: origOfferSal,
-          targetLabel: player.isPitcher ? "規定投球回 / 50登板 / タイトル" : "100試合出場 / 規定打席 / OPS.800"
+          targetLabel: player.isPitcher ? "規定投球回 / 50登板 / タイトル" : "規定打席(443) / 300打席以上＆OPS.800 / タイトル"
         };
         logEventStr = `<span style="color: #b45309; font-weight: bold;">🎯 【出来高契約】 基本年俸${formatMoney(newSalary)}円＋出来高最大+${formatMoney(incBonus)}円（目標: ${player.pendingIncentiveBonus.targetLabel}）</span>`;
       } else if (holdoutChoice === "holdout") {
@@ -2274,7 +2471,7 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   // FA権利保持者・宣言残留への「引き留めプレミアム」（年齢・前年比上限・リリーフ天井を現実化）
   const stayAge = player.age || 28;
   const stayAgeDecay = stayAge >= 38 ? 0.88 : (stayAge >= 35 ? 0.94 : (stayAge >= 33 ? 0.98 : 1.00));
-  const rankStayMult = (faRankInfo.faRank === "A" ? 1.22 : (faRankInfo.faRank === "B" ? 1.16 : 1.12)) * stayAgeDecay;
+  const rankStayMult = (faRankInfo.faRank === "A" ? 1.12 : (faRankInfo.faRank === "B" ? 1.08 : 1.05)) * stayAgeDecay;
   const isRelieverOnly = player.isPitcher && (player.pitcherRole || "SP") !== "SP";
   const faStayCap = isRelieverOnly
     ? Math.min(finance.maxCap || 60000, hasRecentTitles ? 40000 : 35000)
@@ -2305,7 +2502,7 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
     const mYrs = renewal.multiYearOffer
       ? Math.max(renewal.multiYearOffer.years, Math.min(maxCapYrs, calcOfferContractYears({ age, avgAbility, perfLevel, minYears: 2, maxYears: maxCapYrs })))
       : calcOfferContractYears({ age, avgAbility, perfLevel, minYears: 2, maxYears: maxCapYrs });
-    const multiMult = mYrs >= 4 ? 1.14 : 1.09;
+    const multiMult = mYrs >= 4 ? 1.04 : 1.03;
     const mSal = Math.min(faStayCap, Math.max(singleSal, Math.round((singleSal * multiMult) / 100) * 100));
     multiOffer = {
       years: mYrs,

@@ -2544,6 +2544,7 @@ body.mobile-ui .preseason-report-wrap .preseason-report-meta-row {
 #eventModal .choice-spec-val.is-muted { color: #94a3b8; font-weight: 600; }
 #eventModal .choice-spec-val.is-up { color: #15803d; }
 #eventModal .choice-spec-val.is-down { color: #b91c1c; }
+#eventModal .choice-spec-val.is-total { color: #b45309; }
 #eventModal .choice-badge-row {
   display: flex;
   flex-wrap: wrap;
@@ -2908,18 +2909,16 @@ body.mobile-ui .mobile-action-strip .m-act-season {
   background: linear-gradient(135deg, #059669, #047857);
   color: #fff;
 }
-body.mobile-ui .mobile-action-strip .m-act-retire {
-  flex: 0.65;
+body.mobile-ui .mobile-action-strip .m-act-guide {
+  flex: 0.72;
   background: #f1f5f9;
-  color: #64748b;
+  color: #1e3a8a;
   border: 1px solid #cbd5e1 !important;
   font-size: 12px;
+  white-space: nowrap;
 }
-body.mobile-ui .mobile-action-strip .m-act-retire.is-retire-reserved {
-  background: #fef2f2;
-  color: #b91c1c;
-  border-color: #f87171 !important;
-  font-weight: 700;
+body.mobile-ui .mobile-action-strip .m-act-guide:hover:not(:disabled) {
+  background: #e2e8f0;
 }
 body.mobile-ui .mobile-action-strip .m-act-btn:disabled {
   opacity: 0.5;
@@ -2951,8 +2950,7 @@ body.mobile-ui .mobile-nav-btn.active {
 /* タブ切り替え表示制御 */
 body.mobile-ui[data-mobile-tab="home"] #proLogCard,
 body.mobile-ui[data-mobile-tab="home"] #proStatsCard,
-body.mobile-ui[data-mobile-tab="home"] #actionButtons .action-primary-group,
-body.mobile-ui[data-mobile-tab="home"] #actionButtons #retireBtn {
+body.mobile-ui[data-mobile-tab="home"] #actionButtons .action-primary-group {
   display: none !important;
 }
 body.mobile-ui[data-mobile-tab="home"] #actionButtons .action-buttons-row {
@@ -2970,6 +2968,9 @@ body.mobile-ui[data-mobile-tab="home"] #actionButtons .action-secondary-group bu
   min-height: 38px;
   padding: 6px 8px;
   font-size: 12px;
+}
+body.mobile-ui[data-mobile-tab="home"] #actionButtons #retireBtn {
+  grid-column: 1 / -1;
 }
 
 body.mobile-ui[data-mobile-tab="log"] #proHeaderArea,
@@ -3326,6 +3327,301 @@ body.mobile-ui .season-summary-card {
   font-size: 12.5px;
   line-height: 1.55;
   margin-bottom: 10px;
+}
+body.mobile-ui .season-summary-wrap {
+  gap: 8px;
+}
+body.mobile-ui .season-summary-wrap .preseason-report-section,
+body.mobile-ui .season-summary-wrap .season-highlights-box {
+  padding: 8px 9px;
+}
+body.mobile-ui .season-summary-wrap .preseason-report-sec-title,
+body.mobile-ui .season-summary-wrap .season-highlights-title {
+  font-size: 12.5px;
+  margin-bottom: 6px;
+}
+body.mobile-ui .season-summary-wrap .standings-accordion-summary {
+  padding: 8px 10px;
+  font-size: 12.5px;
+}
+body.mobile-ui .season-summary-wrap .standings-accordion-body {
+  padding: 6px 8px 8px 8px;
+}
+body.mobile-ui .season-summary-wrap .stat-table-wrap table {
+  font-size: 11px;
+}
+.summary-posting-line {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.summary-posting-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #334155;
+}
+.summary-posting-pill.is-approved {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+.summary-posting-pill.is-petition {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+.summary-posting-pill.is-rejected {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #475569;
+}
+
+/* 推移グラフのモバイル視認性改善（横スクロールコンテナ） */
+.career-chart-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+body.mobile-ui .career-chart-box {
+  padding: 10px 8px !important;
+}
+body.mobile-ui .career-chart-scroll {
+  padding-bottom: 4px;
+}
+body.mobile-ui .career-chart-scroll .career-trend-canvas {
+  width: 580px !important;
+  min-width: 580px !important;
+  max-width: none !important;
+  margin: 0 !important;
+}
+
+/* 契約更改・査定内訳＆直近WARチップ */
+.salary-modal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #1e293b;
+}
+.salary-eval-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.salary-eval-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+}
+.salary-eval-chip.is-up {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #15803d;
+}
+.salary-eval-chip.is-down {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+.salary-eval-chip.is-special {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #b45309;
+}
+.salary-war-trend-box {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+}
+.salary-war-trend-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.salary-war-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.salary-war-pill.is-current {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1e40af;
+  font-weight: 700;
+}
+
+/* ポスティング容認条件チェックリスト＆現役中キャリア節目サマリー */
+.posting-checklist-card {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  text-align: left;
+}
+.posting-checklist-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+.posting-policy-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.posting-checklist-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.posting-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+.posting-check-row.is-met {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+.posting-check-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.career-progress-card {
+  background: linear-gradient(135deg, #f8fafc 0%, #eff6ff 100%);
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 11px 12px;
+  margin-bottom: 12px;
+}
+.career-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 13.5px;
+  color: #1e3a8a;
+  margin-bottom: 8px;
+}
+.career-progress-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+body.mobile-ui .career-progress-grid {
+  grid-template-columns: 1fr;
+}
+.career-meter-box {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.career-meter-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+  margin-bottom: 4px;
+}
+.career-meter-val {
+  font-size: 11.5px;
+  color: #1d4ed8;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.career-meter-bar {
+  width: 100%;
+  height: 6px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+.career-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #0d9488);
+}
+.career-meter-fill.is-done {
+  background: linear-gradient(90deg, #d97706, #f59e0b);
+}
+.career-meter-sub {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #475569;
+  line-height: 1.4;
+}
+.career-milestone-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.career-ms-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  font-size: 11px;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+.career-ms-chip.is-done {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+  font-weight: 700;
 }
 body.mobile-ui .draft-stage-banner {
   padding: 13px 10px;

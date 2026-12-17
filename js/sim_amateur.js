@@ -77,12 +77,12 @@ async function startHighSchool() {
 
     const rndCurve = Math.random() * 100;
     let gCurve = "normal";
-    if (rndCurve < 12) gCurve = "super_early";       // 12%
-    else if (rndCurve < 36) gCurve = "early";        // 24%
-    else if (rndCurve < 71) gCurve = "normal";       // 35%
-    else if (rndCurve < 79) gCurve = "steady";       //  8%
-    else if (rndCurve < 96) gCurve = "late";         // 17%
-    else gCurve = "super_late";                      //  4%（一握りの鉄人枠）
+    if (rndCurve < 10) gCurve = "super_early";       // 10%
+    else if (rndCurve < 32) gCurve = "early";        // 22%
+    else if (rndCurve < 68) gCurve = "normal";       // 36%
+    else if (rndCurve < 82) gCurve = "steady";       // 14%
+    else if (rndCurve < 94) gCurve = "late";         // 12%
+    else gCurve = "super_late";                      //  6%（一握りの鉄人枠）
 
     const rndRes = Math.random() * 100;
     let resRank = "C";

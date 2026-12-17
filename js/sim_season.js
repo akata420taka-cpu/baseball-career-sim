@@ -582,6 +582,11 @@ function checkInjury(participationWeight = 1.0, options = {}) {
   injuryRate *= resInfo.mult;
 
   if (player.isPitcher) {
+    // 登板日数が少ない投手の年間ケガ確率を野手並みの現実水準に補正（登板日のみ適用）
+    if (participationWeight >= 0.8) {
+      const pRoleInj = player.pitcherRole || "SP";
+      injuryRate *= (pRoleInj === "SP" ? 5.0 : 2.4);
+    }
     const rec = player.stats.recovery ?? 40;
     injuryRate *= Math.max(0.45, 1.25 - rec * 0.006);
     if (options && options.overworkBoost && rec < 45 && !isSandboxNoInjuryEnabled()) {
@@ -1306,25 +1311,12 @@ function checkGrowth(isFarmDay = false, options = {}) {
     ? getEffectiveDeclineStartAge(player, curveInfo)
     : curveInfo.declineStart;
   let baseDeclineProb = 0;
-  let maxDropVal = 1;
   let declineYears = 0;
 
   if (player.age >= effDeclineStart) {
     declineYears = player.age - effDeclineStart;
-
-    if (declineYears <= 2) {
-      baseDeclineProb = 1.575;
-      maxDropVal = 1;
-    } else if (declineYears <= 5) {
-      baseDeclineProb = 3.375;
-      maxDropVal = 1;
-    } else if (declineYears <= 7) {
-      baseDeclineProb = 5.10;
-      maxDropVal = 2;
-    } else {
-      baseDeclineProb = 6.00 + (declineYears - 8) * 0.90;
-      maxDropVal = 2;
-    }
+    // 段階ジャンプを廃し、衰え年数に応じた滑らかな連続上昇曲線にする
+    baseDeclineProb = 1.20 + declineYears * 0.58 + Math.pow(Math.max(0, declineYears - 4), 1.30) * 0.16;
   }
 
   const declineModifiers = isP
@@ -1367,37 +1359,39 @@ function checkGrowth(isFarmDay = false, options = {}) {
     if (baseDeclineProb > 0 && player.stats[key] > 15) {
       const pDefLoad = (!isP && posData[player.posKey]?.defLoad) ? posData[player.posKey].defLoad : 1.0;
       const loadDeclineMult = !isP ? (0.88 + (pDefLoad - 1.0) * 0.45) : 1.0;
-      let declineMod = player.declineProfile?.mods
-        ? (player.declineProfile.mods[key] || 1.0)
-        : (declineModifiers[key] || 1.0);
+
+      // 基礎の能力別衰え係数（走力・球速は早く、選球眼・制球は緩やか）と個人の衰えタイプを乗算合成
+      const baseStatMod = declineModifiers[key] || 1.0;
+      const profileMod = player.declineProfile?.mods ? (player.declineProfile.mods[key] ?? 1.0) : 1.0;
+      let declineMod = Math.min(2.10, Math.max(0.12, baseStatMod * profileMod));
+
+      // 38歳以降の下限引き上げを緩和し、選球眼・守備・技術残存型の個性を晩年まで維持
       if (player.age >= 42) {
-        declineMod = Math.max(1.05, declineMod);
-      } else if (player.age >= 40) {
-        declineMod = Math.max(0.85, declineMod);
-      } else if (player.age >= 38) {
         declineMod = Math.max(0.65, declineMod);
+      } else if (player.age >= 40) {
+        declineMod = Math.max(0.45, declineMod);
+      } else if (player.age >= 38) {
+        declineMod = Math.max(0.30, declineMod);
       }
+
       const cliffMult = player.declineProfile?.type === "CLIFF_DROP"
-        ? (declineYears <= 1 ? 0.40 : 1.75)
+        ? (declineYears <= 1 ? 0.50 : 1.55)
         : 1.0;
+
       const isIronCurve = player.growthCurve === "steady" || player.growthCurve === "super_late";
-      let ageAccelMult = 1.0;
-      if (player.age >= 40) {
-        ageAccelMult = 1.85 + (player.age - 40) * 0.45;
-      } else if (player.age >= 36) {
-        ageAccelMult = 1.0 + (player.age - 35) * 0.22;
-      }
+      let ageAccelMult = player.age >= 36 ? 1.0 + (player.age - 35) * 0.10 : 1.0;
       if (isIronCurve && ageAccelMult > 1.0) {
         ageAccelMult = 1.0 + (ageAccelMult - 1.0) * 0.72;
       }
+
       let actualDeclineProb = baseDeclineProb * declineMod * cliffMult * (curveInfo.declineMult ?? 1.0) * loadDeclineMult * ageAccelMult * seasonNorm;
       
       if (Math.random() * 100 < actualDeclineProb) {
         let dropVal = 1;
         if (declineYears >= 6) {
-          dropVal = Math.floor(Math.random() * maxDropVal) + 1;
-        } else if (declineYears >= 3) {
           dropVal = Math.random() < 0.25 ? 2 : 1;
+        } else if (declineYears >= 4) {
+          dropVal = Math.random() < 0.12 ? 2 : 1;
         }
         const dropFloor = Math.min(15, player.stats[key]);
         player.stats[key] = Math.max(dropFloor, player.stats[key] - dropVal);
@@ -1810,8 +1804,25 @@ function determineAppearance() {
 
   const roll = Math.random() * 100;
   if (roll < start) {
-    const vetDhRest = (player.age || 25) >= 35 && battingScore >= 115 && Math.random() < ((player.age || 25) >= 37 ? 0.35 : 0.20);
-    if (hasDH && (player.posKey === "DH" || vetDhRest || (battingScore >= 120 && s.defense < 50 && player.managerTrust >= 40 && Math.random() < 0.85))) {
+    const isFirstBaseApp = normPosApp === "1B";
+    const isCenterDefApp = ["2B", "SS", "CF", "C"].includes(normPosApp);
+    const vetDhRestProb = isFirstBaseApp
+      ? ((player.age || 25) >= 37 ? 0.18 : 0.10)
+      : ((player.age || 25) >= 37 ? 0.35 : 0.20);
+    const vetDhRest = (player.age || 25) >= 35 && battingScore >= 115 && Math.random() < vetDhRestProb;
+    let lowDefDhProb = 0;
+    if (battingScore >= 120 && player.managerTrust >= 40) {
+      if (isFirstBaseApp) {
+        if (s.defense < 40) lowDefDhProb = 0.25;
+      } else if (isCenterDefApp) {
+        if (s.defense < 42) lowDefDhProb = 0.65;
+        else if (s.defense < 46) lowDefDhProb = 0.38;
+      } else {
+        if (s.defense < 42) lowDefDhProb = 0.55;
+        else if (s.defense < 48) lowDefDhProb = 0.28;
+      }
+    }
+    if (hasDH && (player.posKey === "DH" || normPosApp === "DH" || vetDhRest || (lowDefDhProb > 0 && Math.random() < lowDefDhProb))) {
       return "START_DH";
     }
     return "START";
@@ -2645,7 +2656,9 @@ function buildPreseasonReportData(options = {}) {
   }
 
   const salStr = typeof formatMoney === "function" ? `${formatMoney(p.salary || 0)}円` : `${p.salary || 0}万円`;
-  const contractNote = (p.contractYearsLeft || 0) >= 2 ? `複数年（残${p.contractYearsLeft}年）` : "単年契約";
+  const contractNote = (p.contractYearsLeft || 0) >= 2
+    ? `複数年（残${p.contractYearsLeft}年）`
+    : ((p.isMultiYearContract && (p.contractYearsLeft || 0) === 1) ? "複数年契約・最終年" : "単年契約");
   const contractText = `年俸 ${salStr}（${contractNote} / 背番号#${p.uniformNumber ?? "-"}）`;
 
   // セクション0: 春季キャンプ・オープン戦結果
@@ -2846,27 +2859,27 @@ function buildPreseasonReportData(options = {}) {
       });
     });
 
-    if (leagueMode === "NPB" && !p.isIkusei) {
-      const faReq = p.faRequirementDays || 1015;
+    const isForeignNpbPre = typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(p, "NPB");
+    if (leagueMode === "NPB" && !p.isIkusei && !isForeignNpbPre) {
+      const faReq = p.faRequirementDays || 1160;
       const faCur = p.faTotalDays || 0;
       if (!p.hasDomesticFA && faReq - faCur > 0 && faReq - faCur <= 145) {
         recordItems.push({
           icon: "⭐",
           tone: "info",
-          title: "今季中の国内FA権取得が視野",
+          title: faReq === 580 ? "今季中のFA再取得が視野" : "今季中の国内FA権取得が視野",
           text: `1軍登録日数の積み上げにより、今季1軍定着を果たせば国内FA権取得条件に到達見込みです。`
         });
-      } else if (p.hasDomesticFA) {
-        const ovReq = faReq === 580 ? 580 : 1305;
-        const ovCur = Math.max(faCur, p.overseasFaDays || 0);
-        if (ovReq - ovCur > 0 && ovReq - ovCur <= 145) {
-          recordItems.push({
-            icon: "🌎",
-            tone: "info",
-            title: "今季中の海外FA権取得が視野",
-            text: "今季1軍で稼働を続ければ、海外FA権取得の条件を満たす見込みです。"
-          });
-        }
+      }
+      const ovReq = faReq === 580 ? 580 : 1305;
+      const ovCur = typeof p.overseasFaDays === "number" ? p.overseasFaDays : faCur;
+      if (!p.hasOverseasFA && ovReq - ovCur > 0 && ovReq - ovCur <= 145) {
+        recordItems.push({
+          icon: "🌎",
+          tone: "info",
+          title: "今季中の海外FA権取得が視野",
+          text: "今季1軍で稼働を続ければ、海外FA権取得の条件を満たす見込みです。"
+        });
       }
     } else if (leagueMode === "MLB" && typeof getMlbServiceYears === "function") {
       const svcYrs = getMlbServiceYears(p);
@@ -3158,9 +3171,17 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
       baseInnings += 0.7 + Math.random() * 0.7;
     }
     targetOuts = Math.round(Math.max(3.0, Math.min(9.0, baseInnings)) * 3);
-    const cgBaseProb = isMLB ? 0.12 : 0.24;
-    const cgStaBonus = sta >= 72 ? Math.min(0.28, (sta - 72) * 0.014) : 0;
-    if (targetOuts >= 26 && sta >= 68 && Math.random() < (cgBaseProb + cgStaBonus)) {
+    // 完投判定：スタミナ85をNPBトップ層（年3完投前後）とし、85超は緩やかに逓減させて過多を防ぐ
+    const cgThresholdOuts = isMLB ? 21 : 22;
+    const staUpTo85 = Math.min(17, Math.max(0, sta - 68));
+    const staOver85 = Math.max(0, sta - 85);
+    const cgRawProb = sta >= 68
+      ? (isMLB
+        ? (0.010 + staUpTo85 * 0.0045 + staOver85 * 0.0020)
+        : (0.035 + staUpTo85 * 0.0145 + staOver85 * 0.0030))
+      : 0;
+    const cgFinalProb = Math.min(isMLB ? 0.12 : 0.30, cgRawProb);
+    if (targetOuts >= cgThresholdOuts && sta >= 68 && Math.random() < cgFinalProb) {
       targetOuts = 27;
     }
   } else if (bullpenTier === "MOPUP") {
@@ -3217,7 +3238,8 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const slumpBipMod = slumpPitKind === "PIT_COMMAND" ? 1.04 : 1.0;
     const sVarP = getEffectiveSeasonVariance(player);
     const sScoP = getSeasonScoutingMods(player, isFarm);
-    const kProb = Math.max(0.09, Math.min(maxK, (baseK + (effVel + effBrk - 100) * 0.00138) * doctorKMult * mlbKMod * formKMod * indPitKBoost * slumpKMod * sScoP.kMult));
+    const lowVelKPen = effVel < 65 ? (65 - effVel) * 0.0022 : 0;
+    const kProb = Math.max(0.08, Math.min(maxK, (baseK + (effVel * 1.22 + effBrk * 0.78 - 100) * 0.00138 - lowVelKPen) * doctorKMult * mlbKMod * formKMod * indPitKBoost * slumpKMod * sScoP.kMult));
     const lowCtlPenalty = effCtl < 48 ? (48 - effCtl) * 0.00110 : 0;
     const bbProb = Math.max(isJpIndieP ? 0.022 : 0.036, Math.min(0.200, (0.080 - (effCtl - 50) * 0.00110 + lowCtlPenalty) * levelFactor * pf.bb * formBbMod * slumpBbMod * sScoP.bbMult));
     const hbpProb = Math.max(0.003, 0.009 - effCtl * 0.0001);
@@ -3886,7 +3908,7 @@ function getBatterLineupContext() {
       label: "8・9番",
       fivePaProb: 0.04,
       threePaProb: 0.68,
-      rispProb: 0.23
+      rispProb: 0.21
     };
   }
   const demoteFromCleanup = ab1 >= 60 && avg1 < 0.210 && ops1 < (isMLB ? 0.810 : 0.780);
@@ -3904,7 +3926,7 @@ function getBatterLineupContext() {
       label: "1・2番",
       fivePaProb: 0.46,
       threePaProb: 0.03,
-      rispProb: 0.22
+      rispProb: 0.20
     };
   }
 
@@ -3915,7 +3937,7 @@ function getBatterLineupContext() {
       label: "3〜5番",
       fivePaProb: 0.28,
       threePaProb: 0.08,
-      rispProb: 0.34
+      rispProb: 0.28
     };
   }
 
@@ -3926,7 +3948,7 @@ function getBatterLineupContext() {
       label: "6・7番",
       fivePaProb: 0.12,
       threePaProb: 0.28,
-      rispProb: 0.27
+      rispProb: 0.24
     };
   }
 
@@ -3936,13 +3958,13 @@ function getBatterLineupContext() {
     label: "8・9番",
     fivePaProb: 0.04,
     threePaProb: 0.68,
-    rispProb: 0.23
+    rispProb: 0.21
   };
 }
 
 const BATTER_LEAGUE_ENV = {
   NPB: { bbBase: 0.082, hbpRate: 0.009, kBase: 0.210, hrScale: 1.00, babipBase: 0.296, doubleBase: 0.160 },
-  MLB: { bbBase: 0.090, hbpRate: 0.011, kBase: 0.222, hrScale: 1.36, babipBase: 0.298, doubleBase: 0.175 }
+  MLB: { bbBase: 0.090, hbpRate: 0.011, kBase: 0.222, hrScale: 1.15, babipBase: 0.298, doubleBase: 0.175 }
 };
 
 function clampBatterRate(v, min, max) {
@@ -3987,6 +4009,25 @@ function calcBatterRates(stats = {}, leagueEnv = BATTER_LEAGUE_ENV.NPB) {
   const doubleRatio = clampBatterRate(env.doubleBase + (power - 50) * 0.0018, 0.09, 0.30);
 
   return { bbRate, hbpRate, kRate, hrPerBip, babipNonHr, doubleRatio };
+}
+
+/**
+ * 得点圏状況と打撃結果に応じた打点数を返す。
+ * 非得点圏の本塁打は一塁走者の有無（打順連動）で1〜2打点とし、
+ * 得点圏時は安打・長打の走者生還分布から打点を算出して得点圏打率と連動させる。
+ */
+function rollRispHitRbi(hitType, isRisp, onFirstProb = 0.14) {
+  if (!isRisp) {
+    if (hitType === "HR") return Math.random() < onFirstProb ? 2 : 1;
+    if (hitType === "3B") return Math.random() < onFirstProb ? 1 : 0;
+    if (hitType === "2B") return Math.random() < (onFirstProb * 0.42) ? 1 : 0;
+    return 0;
+  }
+  const r = Math.random();
+  if (hitType === "HR") return r < 0.08 ? 4 : (r < 0.38 ? 3 : 2);
+  if (hitType === "3B") return r < 0.10 ? 3 : (r < 0.52 ? 2 : 1);
+  if (hitType === "2B") return r < 0.06 ? 3 : (r < 0.44 ? 2 : 1);
+  return r < 0.12 ? 2 : (r < 0.70 ? 1 : 0);
 }
 
 function processAtBat(targetStats, isFarm = false) {
@@ -4101,10 +4142,18 @@ function processAtBat(targetStats, isFarm = false) {
   if (roll < walkProb) {
     targetStats.bb++;
     player.managerTrust = Math.min(100, player.managerTrust + 0.05);
+    if (isRisp && Math.random() < 0.025) {
+      targetStats.rbi += 1;
+      return "押し出し四球(1打点)";
+    }
     return checkSteal(targetStats, "四球", isFarm);
   }
   if (roll < walkProb + hbpProb) {
     targetStats.hbp++;
+    if (isRisp && Math.random() < 0.025) {
+      targetStats.rbi += 1;
+      return "押し出し死球(1打点)";
+    }
     return "死球";
   }
   if (roll < walkProb + hbpProb + strikeoutProb) {
@@ -4120,9 +4169,9 @@ function processAtBat(targetStats, isFarm = false) {
     if (isRisp) { targetStats.rispAb++; targetStats.rispH++; }
     targetStats.hr++;
     targetStats.tb += 4;
-    // 中軸（3〜5番）は走者あり本塁打が多く打点が伸びる
-    const multiRunProb = lineup.spot === 4 ? 0.32 : 0.18;
-    const rbi = 1 + (isRisp ? (1 + (Math.random() < 0.38 ? 2 : 1)) : (Math.random() < multiRunProb ? 1 : 0));
+    // 中軸（3〜5番）は一塁走者ありでの本塁打が出やすく、得点圏時は2〜4打点を反映
+    const onFirstProb = lineup.spot === 4 ? 0.20 : 0.14;
+    const rbi = rollRispHitRbi("HR", isRisp, onFirstProb);
     targetStats.rbi += rbi;
     player.managerTrust = Math.min(100, player.managerTrust + 0.25);
     player.fanSupport = Math.min(100, player.fanSupport + 0.28);
@@ -4143,26 +4192,29 @@ function processAtBat(targetStats, isFarm = false) {
     if (xbhRoll < tripleShare) {
       targetStats.triple++;
       targetStats.tb += 3;
-      const rbi = isRisp ? (1 + (Math.random() < 0.35 ? 1 : 0)) : 0;
+      const onFirstProb = lineup.spot === 4 ? 0.20 : 0.14;
+      const rbi = rollRispHitRbi("3B", isRisp, onFirstProb);
       targetStats.rbi += rbi;
       return "三塁打" + (rbi > 0 ? `(${rbi}打点)` : "");
     }
     if (xbhRoll < tripleShare + doubleShare) {
       targetStats.double++;
       targetStats.tb += 2;
-      const rbi = isRisp ? (1 + (Math.random() < 0.30 ? 1 : 0)) : 0;
+      const onFirstProb = lineup.spot === 4 ? 0.20 : 0.14;
+      const rbi = rollRispHitRbi("2B", isRisp, onFirstProb);
       targetStats.rbi += rbi;
       return "二塁打" + (rbi > 0 ? `(${rbi}打点)` : "");
     }
     targetStats.tb += 1;
-    const rbi = (isRisp && Math.random() < 0.62) ? 1 : 0;
+    const rbi = rollRispHitRbi("1B", isRisp);
     targetStats.rbi += rbi;
     return checkSteal(targetStats, "安打" + (rbi > 0 ? `(${rbi}打点)` : ""), isFarm);
   }
 
   // アウト処理（犠飛・併殺打・凡打）
   const outRoll = Math.random() * 100;
-  if (isRisp && outRoll < 9.5) {
+  const sfProb = clampBatterRate(3.4 + (effPower - 55) * 0.03, 2.2, 5.0);
+  if (isRisp && outRoll < sfProb) {
     targetStats.sf++;
     targetStats.rbi += 1;
     player.managerTrust = Math.min(100, player.managerTrust + 0.08);
@@ -4174,13 +4226,13 @@ function processAtBat(targetStats, isFarm = false) {
   const flyBallModifier = Math.max(0.65, 1.12 - Math.max(0, effPower - 50) * 0.007);
   const gdpHandMod = batsHand === "L" ? 0.95 : 1.0;
   const gdpProb = Math.max(1.0, (6.5 - (effSpeed * 0.055)) * flyBallModifier * gdpHandMod);
-  if (outRoll >= 9.5 && outRoll < 9.5 + gdpProb) {
+  if (outRoll >= sfProb && outRoll < sfProb + gdpProb) {
     targetStats.gdp++;
     player.managerTrust = Math.max(0, player.managerTrust - 0.25);
     return "併殺打";
   }
 
-  if (isRisp && outRoll >= 20 && outRoll < 31) {
+  if (isRisp && outRoll >= 20 && outRoll < 22.8) {
     targetStats.rbi += 1;
     player.managerTrust = Math.min(100, player.managerTrust + 0.05);
     return "凡打(1打点)";
@@ -4838,7 +4890,7 @@ async function processMonthChunk(skipEvent = false) {
         // 仮想打順に応じた1試合の打席数決定（1・2番は年間620〜640打席、下位打線は460〜490打席）
         const lineup = typeof getBatterLineupContext === "function"
           ? getBatterLineupContext()
-          : { spot: 4, fivePaProb: 0.28, threePaProb: 0.08, rispProb: 0.34 };
+          : { spot: 4, fivePaProb: 0.28, threePaProb: 0.08, rispProb: 0.28 };
 
         const paRoll = Math.random();
         let atBatsToday = 4;

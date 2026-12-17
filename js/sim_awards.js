@@ -70,7 +70,9 @@ function evaluateSeasonMvpAward(titles, seasonWAR, isPitcher) {
       mvpProb = Math.min(0.95, 0.35 + (mvpScore - 72) * 0.045);
     }
   } else {
-    const mvpScore = seasonWAR * 8.5 + (isTeamChamp ? 12.0 : (teamRank === 2 ? 4.0 : 0)) + majorTitleCount * 3.5;
+    const warNorm = lg === "CPBL" ? (seasonWAR * (143 / 120)) : seasonWAR;
+    const pitAceAdj = (isPitcher && (lg === "KBO" || lg === "CPBL")) ? (majorTitleCount >= 1 ? 6.0 : 3.0) : 0;
+    const mvpScore = warNorm * 8.5 + (isTeamChamp ? 12.0 : (teamRank === 2 ? 4.0 : 0)) + majorTitleCount * 3.5 + pitAceAdj;
     const isBClassHero = teamRank >= 4 && seasonWAR >= 7.2 && (majorTitleCount >= 1 || seasonWAR >= 8.0);
     if (isBClassHero) {
       mvpProb = Math.min(0.90, 0.65 + Math.max(0, seasonWAR - 7.2) * 0.15);
@@ -109,13 +111,17 @@ function evaluateTitles() {
     const pr = calcPitcherRates(c1);
     const era = parseFloat(pr.era);
     const winPct = (c1.w + c1.l) > 0 ? (c1.w / (c1.w + c1.l)) : 0;
-    const hp = c1.hld + (player.pitcherRole !== "SP" ? c1.w : 0);
+    const hp = (!isMLB && !isAsianOver) ? (c1.hld + (player.pitcherRole !== "SP" ? c1.w : 0)) : c1.hld;
 
     const topERA = (isMLB ? (2.45 + Math.random() * 0.45) : (isKBO ? (2.15 + Math.random() * 0.50) : (isCPBL ? (1.85 + Math.random() * 0.45) : (1.95 + Math.random() * 0.45)))) * env;
     const topW   = isMLB ? Math.floor(16 + Math.random() * 5) : (isKBO ? Math.floor(15 + Math.random() * 4) : (isCPBL ? Math.floor(12 + Math.random() * 4) : Math.floor(14 + Math.random() * 4)));
     const topSO  = isMLB ? Math.floor(215 + Math.random() * 45) : (isKBO ? Math.floor(180 + Math.random() * 45) : (isCPBL ? Math.floor(135 + Math.random() * 35) : Math.floor(165 + Math.random() * 40)));
     const topSV  = isMLB ? Math.floor(35 + Math.random() * 9) : (isKBO ? Math.floor(33 + Math.random() * 9) : (isCPBL ? Math.floor(26 + Math.random() * 8) : Math.floor(31 + Math.random() * 9)));
-    const topHP  = isMLB ? Math.floor(24 + Math.random() * 9) : (isCPBL ? Math.floor(20 + Math.random() * 7) : Math.floor(25 + Math.random() * 9));
+    const topHP  = isMLB
+      ? Math.floor(33 + Math.random() * 8)
+      : (isKBO
+        ? Math.floor(31 + Math.random() * 8)
+        : (isCPBL ? Math.floor(30 + Math.random() * 7) : Math.floor(36 + Math.random() * 10)));
 
     if (isRegIP && !isNaN(era) && era <= topERA) titles.push({ name: `最優秀防御率${suffix}`, class: "t-bat" });
     if (c1.w >= topW && c1.w > 0) titles.push({ name: `最多勝利${suffix}`, class: "t-bat" });
@@ -1553,6 +1559,9 @@ function evaluateWBCSelection() {
   if (hcWbcChk === "US" && (player.leagueMode !== "MLB" || player.mlbRosterStatus !== "MAJOR")) {
     return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
   }
+  if (hcWbcChk === "JP" && (player.leagueMode === "KBO" || player.leagueMode === "CPBL")) {
+    return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
+  }
 
   const lastHist = Array.isArray(player.history) && player.history.length > 0
     ? player.history[player.history.length - 1]
@@ -1595,17 +1604,17 @@ function evaluateWBCSelection() {
       if (player.mlbRosterStatus === "MINORS") {
         return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
       }
-      if (role === "SP" && ip >= 150 && !isNaN(eraNum) && (eraNum <= 3.55 || (s1.w || 0) >= 11)) {
+      if (role === "SP" && ip >= 155 && !isNaN(eraNum) && (eraNum <= 3.30 || (s1.w || 0) >= 13)) {
         return { selected: true, reasonLabel: `MLBメジャー・ローテ定着先発枠（前年${formatInnings(s1.ipOuts)}回・防御率${pr.era}）`, lastSeasonSummary: summary };
       }
-      if (role !== "SP" && g >= 52 && !isNaN(eraNum) && (eraNum <= 3.10 || (s1.sv || 0) >= 24 || (s1.hld || 0) >= 24)) {
+      if (role !== "SP" && g >= 56 && !isNaN(eraNum) && (eraNum <= 2.75 || (s1.sv || 0) >= 28 || (s1.hld || 0) >= 28)) {
         return { selected: true, reasonLabel: `MLBメジャー・ブルペン主力枠（前年${g}登板・防御率${pr.era}）`, lastSeasonSummary: summary };
       }
       return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
     }
-    const reqIp = Math.round((regBonus ? 115 : 130) * wbcVolScale);
-    const reqG = Math.round((regBonus ? 40 : 45) * wbcVolScale);
-    const reqMinIpRp = Math.round(60 * wbcVolScale);
+    const reqIp = Math.round((regBonus ? 125 : 140) * wbcVolScale);
+    const reqG = Math.round((regBonus ? 45 : 50) * wbcVolScale);
+    const reqMinIpRp = Math.round(65 * wbcVolScale);
     if (role === "SP" && ip < reqIp) {
       return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
     }
@@ -1614,23 +1623,23 @@ function evaluateWBCSelection() {
     }
 
     if (role === "SP") {
-      const reqEra = (regBonus ? 2.50 : 2.35) + wbcEraAdj;
-      if (ip >= reqIp && ((!isNaN(eraNum) && eraNum <= reqEra) || (!isNaN(eraNum) && eraNum <= ((regBonus ? 2.65 : 2.50) + wbcEraAdj) && k9Num >= 8.8))) {
-        const kTag = k9Num >= 8.8 ? `・奪三振率${pr.k9}` : "";
+      const reqEra = (regBonus ? 2.25 : 2.10) + wbcEraAdj;
+      if (ip >= reqIp && ((!isNaN(eraNum) && eraNum <= reqEra) || (!isNaN(eraNum) && eraNum <= ((regBonus ? 2.35 : 2.20) + wbcEraAdj) && k9Num >= 9.2))) {
+        const kTag = k9Num >= 9.2 ? `・奪三振率${pr.k9}` : "";
         return { selected: true, reasonLabel: `${histLgWbc}先発エース枠（前年${formatInnings(s1.ipOuts)}回・防御率${pr.era}${kTag}${regTag}）`, lastSeasonSummary: summary };
       }
     } else {
-      const reqEra = (regBonus ? 2.10 : 1.95) + wbcEraAdj;
-      const reqSH = Math.round((regBonus ? 21 : 24) * wbcVolScale);
-      if (g >= reqG && ((!isNaN(eraNum) && eraNum <= reqEra) || (((s1.sv || 0) >= reqSH || (s1.hld || 0) >= reqSH) && !isNaN(eraNum) && eraNum <= ((regBonus ? 2.35 : 2.25) + wbcEraAdj)) || (!isNaN(eraNum) && eraNum <= ((regBonus ? 2.25 : 2.15) + wbcEraAdj) && (s.velocity || 0) >= 78))) {
-        const velTag = (s.velocity || 0) >= 78 ? `・最速${calcPitchSpeedKmh(s.velocity)}km/h剛腕` : "";
+      const reqEra = (regBonus ? 1.85 : 1.70) + wbcEraAdj;
+      const reqSH = Math.round((regBonus ? 26 : 30) * wbcVolScale);
+      if (g >= reqG && ((!isNaN(eraNum) && eraNum <= reqEra) || (((s1.sv || 0) >= reqSH || (s1.hld || 0) >= reqSH) && !isNaN(eraNum) && eraNum <= ((regBonus ? 2.10 : 2.00) + wbcEraAdj)) || (!isNaN(eraNum) && eraNum <= ((regBonus ? 2.00 : 1.90) + wbcEraAdj) && (s.velocity || 0) >= 80))) {
+        const velTag = (s.velocity || 0) >= 80 ? `・最速${calcPitchSpeedKmh(s.velocity)}km/h剛腕` : "";
         return { selected: true, reasonLabel: `${histLgWbc}勝ちパターン救援・守護神枠（前年${g}登板・防御率${pr.era}${velTag}${regTag}）`, lastSeasonSummary: summary };
       }
     }
     const starPitchOk = role === "SP"
-      ? (ip >= Math.round(130 * wbcVolScale) && !isNaN(eraNum) && eraNum <= (2.60 + wbcEraAdj))
-      : (g >= Math.round(42 * wbcVolScale) && !isNaN(eraNum) && eraNum <= (2.25 + wbcEraAdj));
-    if (avgStat >= ((regBonus ? 66 : 69) + wbcOvrAdj) && starPitchOk) {
+      ? (ip >= Math.round(140 * wbcVolScale) && !isNaN(eraNum) && eraNum <= (2.35 + wbcEraAdj))
+      : (g >= Math.round(48 * wbcVolScale) && !isNaN(eraNum) && eraNum <= (1.95 + wbcEraAdj));
+    if (avgStat >= ((regBonus ? 70 : 73) + wbcOvrAdj) && starPitchOk) {
       return { selected: true, reasonLabel: `トップスター代表招集枠（${histLgWbc}・総合OVR ${avgStat}${regTag}）`, lastSeasonSummary: summary };
     }
     return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
@@ -1645,27 +1654,27 @@ function evaluateWBCSelection() {
       if (player.mlbRosterStatus === "MINORS") {
         return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
       }
-      if (pa >= 480 && (opsNum >= 0.780 || avgNum >= 0.275 || (s1.hr || 0) >= 20 || (s1.sb || 0) >= 25)) {
+      if (pa >= 500 && (opsNum >= 0.820 || avgNum >= 0.285 || (s1.hr || 0) >= 24 || (s1.sb || 0) >= 30)) {
         return { selected: true, reasonLabel: `MLBメジャー・レギュラー野手招集枠（前年${pa}打席・OPS ${br.ops}）`, lastSeasonSummary: summary };
       }
-      if (pa >= 460 && (s.defense || 0) >= 75 && opsNum >= 0.730) {
+      if (pa >= 480 && (s.defense || 0) >= 78 && opsNum >= 0.760) {
         return { selected: true, reasonLabel: `MLBメジャー・守備型レギュラー招集枠（前年${pa}打席・守備力${s.defense}）`, lastSeasonSummary: summary };
       }
       return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
     }
-    const minPaWbc = Math.round((regBonus ? 320 : 340) * wbcVolScale);
-    const isSpeedSpec = (s.speed || 0) >= (regBonus ? 78 : 80) && (s1.sb || 0) >= Math.round((regBonus ? 22 : 25) * wbcVolScale) && (pa >= Math.round(300 * wbcVolScale) || (s1.g || 0) >= Math.round(105 * wbcVolScale)) && opsNum >= (0.660 + wbcOpsAdj * 0.5);
-    const isDefSpec = (player.posKey === "C" || player.posKey === "SS" || player.posKey === "2B") && (s.defense || 0) >= (regBonus ? 73 : 75) && pa >= minPaWbc && opsNum >= (0.700 + wbcOpsAdj);
-    const isUtilitySpec = (getSubPositions(player).length >= 2 || isSuperUtilityPlayer(player)) && (s.defense || 0) >= 65 && pa >= Math.round(320 * wbcVolScale) && opsNum >= (0.750 + wbcOpsAdj);
+    const minPaWbc = Math.round((regBonus ? 360 : 380) * wbcVolScale);
+    const isSpeedSpec = (s.speed || 0) >= (regBonus ? 81 : 83) && (s1.sb || 0) >= Math.round((regBonus ? 28 : 32) * wbcVolScale) && (pa >= Math.round(340 * wbcVolScale) || (s1.g || 0) >= Math.round(115 * wbcVolScale)) && opsNum >= (0.700 + wbcOpsAdj * 0.5);
+    const isDefSpec = (player.posKey === "C" || player.posKey === "SS" || player.posKey === "2B") && (s.defense || 0) >= (regBonus ? 76 : 78) && pa >= minPaWbc && opsNum >= (0.740 + wbcOpsAdj);
+    const isUtilitySpec = (getSubPositions(player).length >= 2 || isSuperUtilityPlayer(player)) && (s.defense || 0) >= 68 && pa >= Math.round(360 * wbcVolScale) && opsNum >= (0.790 + wbcOpsAdj);
     if (pa < minPaWbc && !isSpeedSpec && !isUtilitySpec) {
       return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
     }
 
-    const reqMainPa = Math.round((regBonus ? 360 : 400) * wbcVolScale);
-    const reqOps = (regBonus ? 0.805 : 0.830) + wbcOpsAdj;
-    const reqAvg = (regBonus ? 0.290 : 0.300) + wbcAvgAdj;
-    const reqHr = Math.round((regBonus ? 21 : 24) * wbcVolScale) + wbcHrAdj;
-    const reqRbi = Math.round((regBonus ? 72 : 80) * wbcVolScale) + wbcRbiAdj;
+    const reqMainPa = Math.round((regBonus ? 400 : 440) * wbcVolScale);
+    const reqOps = (regBonus ? 0.855 : 0.880) + wbcOpsAdj;
+    const reqAvg = (regBonus ? 0.305 : 0.315) + wbcAvgAdj;
+    const reqHr = Math.round((regBonus ? 25 : 28) * wbcVolScale) + wbcHrAdj;
+    const reqRbi = Math.round((regBonus ? 82 : 90) * wbcVolScale) + wbcRbiAdj;
     if (pa >= reqMainPa && (opsNum >= reqOps || avgNum >= reqAvg || (s1.hr || 0) >= reqHr || (s1.rbi || 0) >= reqRbi)) {
       return { selected: true, reasonLabel: `${histLgWbc}主力打者枠（前年 ${pa}打席・打率${br.avg}・${s1.hr || 0}本・OPS ${br.ops}${regTag}）`, lastSeasonSummary: summary };
     }
@@ -1678,11 +1687,84 @@ function evaluateWBCSelection() {
     if (isSpeedSpec) {
       return { selected: true, specialistRole: "PINCH_RUN", reasonLabel: `${histLgWbc}代走・機動力スペシャリスト枠（走力${s.speed}・前年${s1.sb}盗塁${regTag}）`, lastSeasonSummary: summary };
     }
-    if (avgStat >= ((regBonus ? 66 : 69) + wbcOvrAdj) && pa >= reqMainPa && opsNum >= (0.780 + wbcOpsAdj)) {
+    if (avgStat >= ((regBonus ? 70 : 73) + wbcOvrAdj) && pa >= reqMainPa && opsNum >= (0.820 + wbcOpsAdj)) {
       return { selected: true, reasonLabel: `トップスター代表招集枠（${histLgWbc}・総合OVR ${avgStat}${regTag}）`, lastSeasonSummary: summary };
     }
     return { selected: false, reasonLabel: "", lastSeasonSummary: "" };
   }
+}
+
+/**
+ * MLB所属選手のWBC出場に対する「球団許可・WBC保険審査」を判定する。
+ * 現実のMLB/MLBPA規定およびWBC保険審査（故障歴・投手負荷・移籍初年度・大型長期契約）に基づく。
+ */
+function evaluateMlbClubWbcClearance(p = player) {
+  if (!p || p.leagueMode !== "MLB") {
+    return { approved: true, prob: 1.0, reason: "" };
+  }
+  const isP = Boolean(p.isPitcher);
+  const role = p.pitcherRole || "SP";
+  const lastHist = Array.isArray(p.history) && p.history.length > 0 ? p.history[p.history.length - 1] : null;
+  const s1 = (lastHist && lastHist.stats1) || p.current1 || {};
+  const age = p.age || 27;
+  const sal = p.salary || 0;
+  const yrsLeft = p.contractYearsLeft || 0;
+  const mlbYrs = p.mlbYearsCount || 1;
+  const isNewTeam = Boolean(lastHist && lastHist.teamKey && p.teamKey && lastHist.teamKey !== p.teamKey);
+  const recentInjury = Boolean(
+    p.hadMajorInjuryLastYear
+    || (p.lastSeasonInjuryDays || 0) >= 30
+    || (lastHist && (lastHist.injuredDays || 0) >= 30)
+  );
+
+  // 基礎許可率：野手は原則承認（92%）、投手は肩肘リスクで慎重（先発72% / 救援80%）
+  let prob = isP ? (role === "SP" ? 0.72 : 0.80) : 0.92;
+  const reasons = [];
+
+  // ① 前年IL入り・長期離脱歴（現実のWBC保険審査における最大のブロック要因）
+  if (recentInjury) {
+    prob -= isP ? 0.48 : 0.28;
+    reasons.push("前年IL入り・故障歴に伴うWBC保険審査の不承認");
+  }
+
+  // ② 投手の前年登板負荷
+  if (isP) {
+    const ip = (s1.ipOuts || 0) / 3;
+    const g = s1.g || 0;
+    if (role === "SP" && ip >= 190) {
+      prob -= 0.15;
+      reasons.push(`前年${Math.round(ip)}投球回の負荷懸念`);
+    } else if (role !== "SP" && g >= 65) {
+      prob -= 0.10;
+      reasons.push(`前年${g}登板の勤続疲労懸念`);
+    }
+  }
+
+  // ③ MLB1年目・新球団移籍初年度（キャンプ適応・ローテ調整優先）
+  if (mlbYrs <= 1) {
+    prob -= isP ? 0.25 : 0.12;
+    reasons.push("MLB挑戦1年目のキャンプ適応・調整優先");
+  } else if (isNewTeam) {
+    prob -= isP ? 0.18 : 0.08;
+    reasons.push("新球団移籍初年度のチーム合流優先");
+  }
+
+  // ④ 大型長期契約（年俸30億円以上＋残り3年以上）による保険引受厳格化
+  if (sal >= 300000 && yrsLeft >= 3) {
+    prob -= isP ? 0.15 : 0.05;
+    reasons.push("大型長期契約に伴うWBC保険補償リスク");
+  }
+
+  // ⑤ ベテラン投手の肩肘保護
+  if (isP && age >= 34) {
+    prob -= (age >= 37 ? 0.22 : 0.12);
+    reasons.push("ベテラン投手の肩肘保護方針");
+  }
+
+  prob = Math.max(0.10, Math.min(0.96, prob));
+  const approved = Math.random() < prob;
+  const reason = reasons[0] || (isP ? "球団の投手起用・コンディショニング方針" : "球団の春季キャンプ調整方針");
+  return { approved, prob, reason };
 }
 
 /**
@@ -1711,6 +1793,36 @@ async function checkAndRunWBCTournament() {
   const wbcMeta = wbcCountryMeta[hcWbc] || wbcCountryMeta.JP;
   const natFlag = wbcMeta.flag;
   const natTeamName = wbcMeta.name;
+
+  // MLB所属選手は球団の出場許可・WBC保険審査を通過する必要がある
+  let mlbClearanceLine = "";
+  if (player.leagueMode === "MLB") {
+    const clearance = evaluateMlbClubWbcClearance(player);
+    if (!clearance.approved) {
+      const deniedHtml = `
+        <div style="background:#7f1d1d; color:#fff; padding:10px 14px; border-radius:8px; margin-bottom:8px;">
+          <div style="font-size:15px; font-weight:bold;">🚫 ${player.calendarYear} WBC 所属MLB球団から出場不許可</div>
+        </div>
+        <div style="font-size:13px; line-height:1.6; color:#1e293b;">
+          <p style="margin:4px 0 8px;">${natFlag} <b>${natTeamName}</b>の代表候補に選出されましたが、所属球団・WBC保険審査の結果、今大会への出場許可が下りませんでした。</p>
+          <div style="background:#fef2f2; border-left:4px solid #dc2626; padding:8px 10px; margin:6px 0;">
+            <b>📌 選出枠:</b> ${sel.reasonLabel.replace("侍ジャパン", natTeamName)}<br>
+            <b>⚠️ 不許可理由:</b> ${clearance.reason}
+          </div>
+          <span style="font-size:12px; color:#64748b;">※今大会は辞退扱いとなり、所属球団の春季キャンプに専念します。</span>
+        </div>
+      `;
+      await triggerEvent({
+        title: `🚫 ${player.calendarYear} WBC 出場見送り（MLB球団不許可）`,
+        html: deniedHtml,
+        wide: true,
+        choices: [{ label: "了解（春季キャンプに専念する）", value: "DENIED" }]
+      });
+      return `<div style="background:#fef2f2; color:#991b1b; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #dc2626;"><b>🚫 【${player.calendarYear} WBC 出場不許可】</b> ${natTeamName}に選出されましたが、${clearance.reason}により所属MLB球団から出場許可が下りず辞退となりました。</div>`;
+    }
+    mlbClearanceLine = `<br><span style="color:#15803d; font-weight:bold;">✅ 所属MLB球団・WBC保険審査：出場許可済</span>`;
+  }
+
   const inviteHtml = `
     <div style="background:#1e3a8a; color:#fff; padding:10px 14px; border-radius:8px; margin-bottom:8px;">
       <div style="font-size:15px; font-weight:bold;">${natFlag} ${player.calendarYear} WBC ${natTeamName}選出</div>
@@ -1718,7 +1830,7 @@ async function checkAndRunWBCTournament() {
     <div style="font-size:13px; line-height:1.6; color:#1e293b;">
       <div style="background:#f8fafc; border-left:4px solid #2563eb; padding:8px 10px; margin:6px 0;">
         <b>📌 選出枠:</b> ${sel.reasonLabel.replace("侍ジャパン", natTeamName)}<br>
-        <b>📊 ${sel.lastSeasonSummary}</b>
+        <b>📊 ${sel.lastSeasonSummary}</b>${mlbClearanceLine}
       </div>
       <span style="font-size:12px; color:#64748b;">※大会終了後、疲労により開幕時の調子が1段階低下します。</span>
     </div>

@@ -74,9 +74,12 @@ function buildOffseasonTransferChoices(context = {}, offers = [], extraChoices =
   const scoutReason = context.scoutReason || (typeof getPlayerScoutReason === "function" ? getPlayerScoutReason(player) : "");
   const formatted = sliced.map(o => {
     const rawLbl = String(o.label || "");
-    if (rawLbl.includes("\n")) return { label: rawLbl, value: o };
+    const extraMeta = {};
+    if (Array.isArray(o.badges) && o.badges.length > 0) extraMeta.badges = o.badges;
+    if (o.note) extraMeta.note = o.note;
+    if (rawLbl.includes("\n")) return { label: rawLbl, ...extraMeta, value: o };
     const sub = scoutReason ? `💬「${scoutReason}」` : "";
-    return { label: sub ? `${rawLbl}\n${sub}` : rawLbl, value: o };
+    return { label: sub ? `${rawLbl}\n${sub}` : rawLbl, ...extraMeta, value: o };
   });
   return [...formatted, ...extraChoices];
 }
@@ -264,15 +267,16 @@ function evaluateUsMinorMarketOfferProfile(p = player) {
   }
 
   if (!hasReached2Aor3A) {
+    const isYoung1AGood = curLvl === "1A" && (p.age || 25) <= 24 && perfTier === "GOOD";
     return {
       isUsHome,
       curLvl,
       hasMlbExp,
       hasReached2Aor3A,
       perfTier,
-      offerProb: 0,
-      minTeams: 0,
-      maxTeams: 0
+      offerProb: isYoung1AGood ? (0.28 + Math.random() * 0.12) : 0,
+      minTeams: isYoung1AGood ? 1 : 0,
+      maxTeams: isYoung1AGood ? 1 : 0
     };
   }
 
