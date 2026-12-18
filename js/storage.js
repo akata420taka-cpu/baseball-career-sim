@@ -727,7 +727,7 @@ function ensureBatterPlatoonProfile(p) {
   return p.platoonProfile;
 }
 
-const SEASON_SLUMP_KINDS = ["BAT_CONTACT", "BAT_POWER", "PIT_COMMAND", "PIT_STUFF", "INJURY_AFTEREFFECT"];
+const SEASON_SLUMP_KINDS = ["BAT_CONTACT", "BAT_POWER", "PIT_COMMAND", "PIT_STUFF", "INJURY_AFTEREFFECT", "MLB_ADAPTATION_MILD", "MLB_ADAPTATION_SEVERE"];
 
 /**
  * player.seasonSlump の互換補完・正規化を行う。
@@ -1034,7 +1034,7 @@ function loadGameState() {
           ? p.draftRank
           : (p.wasDraftedIkusei ? "IKUSEI" : null);
       }
-      if (!["NONE", "GEM", "SUPER_GEM"].includes(p.hiddenPotential)) {
+      if (!["NONE", "GEM", "SUPER_GEM", "PRO_WALL", "EARLY_CEILING"].includes(p.hiddenPotential)) {
         p.hiddenPotential = "NONE";
       }
       if (!["", "INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason)) {

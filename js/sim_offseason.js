@@ -1,4 +1,4 @@
-function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
+﻿function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
   ensureIkuseiState(p);
   const isP = Boolean(p.isPitcher);
   const ovr = getPlayerOvr(p);
@@ -1192,7 +1192,10 @@ function evaluateNpbOffseasonPostingState(lastSeasonStats, lastTitles = [], opts
   const canForeignExemptPost = !player.npbJoinedAsForeign || Boolean(player.postingApproved) || Boolean(player.hasNpbDomesticForeignExempt);
   if (effectiveContractLeft !== 0 || !canForeignExemptPost) return empty;
 
-  const isUnder25Or6Rule = (player.age || 25) < 25 || (player.proYear || 1) < 6;
+  const rule25Off = typeof getMlb25RuleStatus === "function"
+    ? getMlb25RuleStatus(player, { forNextSeason: true, includeCurrentSeason: isSummaryStage })
+    : { isUnder25Rule: ((player.age || 25) + 1) < 25 || (player.proYear || 1) < 6 };
+  const isUnder25Or6Rule = rule25Off.isUnder25Rule;
 
   const approvedByPetition = Boolean(player.postingApproved);
   const inPetitionRange = (player.proYear || 1) >= 4 && (!player.npbJoinedAsForeign || Boolean(player.hasNpbDomesticForeignExempt));
@@ -1324,16 +1327,21 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
         const opsP40 = parseFloat(calcRates(c2P40).ops) || 0;
         goodMinorP40 = (c2P40.ab || 0) >= 80 && opsP40 >= 0.770;
       }
+      const tmProfP40 = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(player.teamKey, player) : { phase: "BALANCED" };
+      const phaseAdjP40 = tmProfP40.phase === "SELLER" ? 0.10 : (tmProfP40.phase === "BUYER" ? -0.10 : 0);
+      const ageP40 = player.age || 24;
+      const ageAdjP40 = ageP40 <= 22 ? 0.06 : (ageP40 >= 26 && avgStatP40 < 56 ? -0.18 : (ageP40 >= 26 ? -0.08 : 0));
       let protectProb = 0;
       const isEliteTopProspectP40 = avgStatP40 >= 60 || (player.mlbDraftRound != null && player.mlbDraftRound <= 1 && avgStatP40 >= 54);
       if (isEliteTopProspectP40 && (curLvlP40 === "2A" || curLvlP40 === "3A")) {
-        protectProb = 0.82 + (goodMinorP40 ? 0.13 : 0);
+        protectProb = 0.82 + (goodMinorP40 ? 0.12 : 0) + phaseAdjP40 * 0.5;
       } else if (curLvlP40 === "2A" || curLvlP40 === "3A") {
-        protectProb = 0.18 + Math.max(0, avgStatP40 - 50) * 0.032 + (goodMinorP40 ? 0.22 : 0) + (curLvlP40 === "3A" ? 0.10 : 0) + (player.mlbAflInvitedThisYear ? 0.12 : 0);
-      } else if (avgStatP40 >= 56 && goodMinorP40) {
-        protectProb = 0.18;
+        protectProb = 0.16 + Math.max(0, avgStatP40 - 50) * 0.032 + (goodMinorP40 ? 0.20 : 0) + (curLvlP40 === "3A" ? 0.08 : 0) + (player.mlbAflInvitedThisYear ? 0.12 : 0) + phaseAdjP40 + ageAdjP40;
+      } else if ((avgStatP40 >= 56 && goodMinorP40) || (player.mlbDraftRound != null && player.mlbDraftRound <= 1 && avgStatP40 >= 55 && ageP40 <= 23)) {
+        protectProb = 0.28 + (player.mlbDraftRound != null && player.mlbDraftRound <= 1 ? 0.08 : 0) + phaseAdjP40 * 0.6;
       }
-      if (Math.random() < Math.min(0.95, protectProb)) {
+      protectProb = Math.max(0.02, Math.min(0.95, protectProb));
+      if (Math.random() < protectProb) {
         player.mlbHasReached40Man = true;
         player.mlb40ManYearsCount = 1;
         const initOptsP40 = typeof player.mlbOptionsRemaining === "number"
@@ -1453,13 +1461,24 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
         const ops3A = parseFloat(calcRates(c2Last).ops) || 0;
         good3A = (c2Last.ab || 0) >= 80 && ops3A >= 0.760;
       }
+      const isUpperR5 = curLvlR5 === "2A" || curLvlR5 === "3A";
       let r5Prob = (avgStatR5 >= 50 || good3A)
-        ? Math.min(0.24, 0.05 + Math.max(0, avgStatR5 - 50) * 0.015 + (good3A ? 0.09 : 0) + (curLvlR5 === "3A" ? 0.03 : 0))
+        ? Math.min(0.42, 0.05 + Math.max(0, avgStatR5 - 50) * 0.024 + (good3A ? 0.12 : 0) + (curLvlR5 === "3A" ? 0.06 : (curLvlR5 === "2A" ? 0.02 : -0.04)) + ((player.age || 25) <= 24 && isUpperR5 ? 0.05 : 0))
         : 0;
-      if ((player.age || 25) >= 27) r5Prob *= 0.55;
+      if ((player.age || 25) >= 27) r5Prob *= 0.50;
+      else if ((player.age || 25) === 26 && avgStatR5 < 55) r5Prob *= 0.70;
+      r5Prob = Math.max(0, r5Prob);
       if (r5Prob > 0 && Math.random() < r5Prob) {
         const mlbKeys = Object.keys(mlbTeamsData).filter(k => k !== player.teamKey);
-        const newTeamKey = mlbKeys[Math.floor(Math.random() * mlbKeys.length)];
+        const weightedR5Pool = [];
+        mlbKeys.forEach(k => {
+          const ph = typeof getMlbTeamProfile === "function" ? (getMlbTeamProfile(k, player)?.phase || "BALANCED") : "BALANCED";
+          const w = ph === "SELLER" ? 3 : (ph === "BUYER" ? 1 : 2);
+          for (let wi = 0; wi < w; wi++) weightedR5Pool.push(k);
+        });
+        const newTeamKey = weightedR5Pool.length > 0
+          ? weightedR5Pool[Math.floor(Math.random() * weightedR5Pool.length)]
+          : mlbKeys[Math.floor(Math.random() * mlbKeys.length)];
         const newTeamName = mlbTeamsData[newTeamKey].name;
         const hcR5 = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
         const hasNpbHistR5 = hasNpbDraftOrPlayHistory(player);
@@ -3966,19 +3985,17 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
           }
           return true;
         });
-        candidates.sort((a, b) => {
-          const profA = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(a) : { faAggression: 1.0, pitchWeight: 1.0, batWeight: 1.0 };
-          const profB = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(b) : { faAggression: 1.0, pitchWeight: 1.0, batWeight: 1.0 };
-          const budA = getTeamFinanceProfile(teamsData[a].name).budgetFactor;
-          const budB = getTeamFinanceProfile(teamsData[b].name).budgetFactor;
-          const needA = player.isPitcher ? (profA.pitchWeight <= 1.02 ? 0.28 : 0) : (profA.batWeight <= 1.02 ? 0.28 : 0);
-          const needB = player.isPitcher ? (profB.pitchWeight <= 1.02 ? 0.28 : 0) : (profB.batWeight <= 1.02 ? 0.28 : 0);
-          const rankBiasA = faRankInfo.faRank === "A" ? budA * 1.15 : budA * 0.65;
-          const rankBiasB = faRankInfo.faRank === "A" ? budB * 1.15 : budB * 0.65;
-          const scoreA = rankBiasA + (profA.faAggression * 0.65) + needA + (Math.random() * 0.65);
-          const scoreB = rankBiasB + (profB.faAggression * 0.65) + needB + (Math.random() * 0.65);
-          return scoreB - scoreA;
+        // 球団ごとの参戦スコアを事前算出してソート（ランダム幅を広げて毎回同じ球団に偏らないように調整）
+        const scoredCandidates = candidates.map((tk) => {
+          const profT = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(tk) : { faAggression: 1.0, pitchWeight: 1.0, batWeight: 1.0 };
+          const budT = getTeamFinanceProfile(teamsData[tk].name).budgetFactor;
+          const needT = player.isPitcher ? (profT.pitchWeight <= 1.02 ? 0.36 : 0) : (profT.batWeight <= 1.02 ? 0.36 : 0);
+          const rankBiasT = faRankInfo.faRank === "A" ? budT * 0.70 : budT * 0.35;
+          const scoreT = rankBiasT + (profT.faAggression * 0.40) + needT + (Math.random() * 1.45);
+          return { tk, score: scoreT };
         });
+        scoredCandidates.sort((a, b) => b.score - a.score);
+        candidates.splice(0, candidates.length, ...scoredCandidates.map((x) => x.tk));
         const faRenewalBase = calculateNPBContractRenewal(player, lastSeasonStats || player.current1, lastTitles || []);
         const built = candidates.slice(0, offerCount).map((teamKey, idx) => {
           const t = teamsData[teamKey];
@@ -4101,7 +4118,7 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       };
 
       const applyDomesticFaOffer = (chosenOffer, isOverseasFa = false) => {
-        const oldTeamName = teamsData[player.teamKey].name;
+        const oldTeamName = teamsData[player.teamKey]?.name || (typeof getTeamInfo === "function" ? getTeamInfo(player.teamKey)?.name : null) || "前所属球団";
         const newTeamName = teamsData[chosenOffer.teamKey].name;
 
         player.teamKey = chosenOffer.teamKey;
@@ -4708,6 +4725,9 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
     const ovrValAd = getPlayerOvr(player);
     const g1Ad = lastSeasonStats ? (lastSeasonStats.g || 0) : 0;
     const salAd = player.salary || 0;
+    const isSpAd = Boolean(player.isPitcher) && (player.pitcherRole || "SP") === "SP";
+    const activeDraftGCap = isSpAd ? 14 : 60;
+    const activeDraftLowG = isSpAd ? 8 : 30;
     const activeDraftEligible = !isForeignNpbAd
       && !player.tradedToNpbBeforeJulyThisYear
       && (player.proYear || 1) >= 2
@@ -4715,7 +4735,7 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
       && !player.hasDomesticFA && !player.hasUsedDomesticFA
       && player.joinedViaActiveDraftYear !== (player.calendarYear - 1)
       && salAd < 10000
-      && g1Ad < 60
+      && g1Ad < activeDraftGCap
       && ovrValAd <= 64
       && lastSeasonStats;
     if (activeDraftEligible) {
@@ -4728,9 +4748,9 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
         goodFarmAd = (player.current2?.ipOuts || 0) >= 30 && !isNaN(eraAd) && eraAd <= 3.20;
       }
       let activeDraftProb = 0;
-      if (g1Ad < 30 && goodFarmAd && ovrValAd >= 54 && salAd < 5000) {
+      if (g1Ad < activeDraftLowG && goodFarmAd && ovrValAd >= 54 && salAd < 5000) {
         activeDraftProb = 0.08 + Math.random() * 0.06;
-      } else if (g1Ad < 30) {
+      } else if (g1Ad < activeDraftLowG) {
         activeDraftProb = 0.02 + Math.random() * 0.03;
       } else {
         activeDraftProb = 0.01 + Math.random() * 0.015;
@@ -4740,8 +4760,8 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
       if (Math.random() < activeDraftProb) {
         const availableTeams = Object.keys(teamsData).filter(t => t !== player.teamKey);
         const newTeamKey = availableTeams[Math.floor(Math.random() * availableTeams.length)];
-        const oldTeamName = teamsData[player.teamKey].name;
-        const newTeamName = teamsData[newTeamKey].name;
+        const oldTeamName = teamsData[player.teamKey]?.name || (typeof getTeamInfo === "function" ? getTeamInfo(player.teamKey)?.name : null) || "前所属球団";
+        const newTeamName = teamsData[newTeamKey]?.name || "移籍先球団";
 
         player.teamKey = newTeamKey;
         player.uniformNumber = assignRealisticUniformNumber(player, {
@@ -4873,8 +4893,8 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
     if (!didActiveDraft && !didNpbOffTrade && !isNpbOffStarProtected && isNpbOffContractOk && player.proYear > 1 && Math.random() < offTradeProb) {
       const availableTeams = Object.keys(teamsData).filter(t => t !== player.teamKey);
       const newTeamKey = availableTeams[Math.floor(Math.random() * availableTeams.length)];
-      const oldTeamName = teamsData[player.teamKey].name;
-      const newTeamName = teamsData[newTeamKey].name;
+      const oldTeamName = teamsData[player.teamKey]?.name || (typeof getTeamInfo === "function" ? getTeamInfo(player.teamKey)?.name : null) || "前所属球団";
+      const newTeamName = teamsData[newTeamKey]?.name || "移籍先球団";
       const isCashTradeOffNpb = ovrValAd < 62 && salAd < 8000 && Math.random() < 0.28;
 
       player.teamKey = newTeamKey;
@@ -5557,6 +5577,27 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
     }
   }
 
+  const proYrOff = player.proYear || 1;
+  if (!player._hiddenPotentialRevealed && proYrOff >= 1 && proYrOff <= 2 && (player.hiddenPotential === "PRO_WALL" || player.hiddenPotential === "EARLY_CEILING")) {
+    player._hiddenPotentialRevealed = true;
+    const wallHint = player.hiddenPotential === "PRO_WALL"
+      ? "プロのレベルと期待の大きさに戸惑い、思うように手応えを掴みきれていない様子だ…"
+      : "アマチュア時代からの完成度は高い一方、プロでのさらなる上積みにわずかな停滞感も漂う…";
+    eventLog += `<span style="color: #718096; font-size: 12.5px;">💭 【プロの壁】 ${wallHint}</span><br>`;
+  }
+  if (player.hiddenPotential === "PRO_WALL" && proYrOff >= 3 && proYrOff <= 5) {
+    const movedEnv = Boolean(player.tradedMidSeasonThisYear || player._tradedViaPetitionThisOffseason);
+    const breakProb = movedEnv ? 0.55 : 0.25;
+    if (Math.random() < breakProb) {
+      player.hiddenPotential = "NONE";
+      const breakReason = movedEnv ? "新天地での環境変化をきっかけに" : "試行錯誤の末に";
+      eventLog += `<span style="color: #2b6cb0; font-weight: bold;">🔥 【プロの壁を突破！】 ${breakReason}長年苦しんでいたプロの壁をついに突き破り、本来のポテンシャルを発揮できる手応えを掴んだ！</span><br>`;
+      if (typeof queueNextSeasonHighlight === "function") {
+        queueNextSeasonHighlight("プロの壁を突き破り、本格的な飛躍の兆しを見せる", { month: 3, priority: "A", type: "awakening" });
+      }
+    }
+  }
+
   // 才能開花イベント（若手・育成・下位指名は起きやすい）
   const hpAwakenBonus = player.hiddenPotential === "SUPER_GEM" ? 3.5 : (player.hiddenPotential === "GEM" ? 1.5 : 0);
   const talentAwakenProb = (player.age <= 26 ? 5.5 : 3.0) + (player.draftRank >= 5 ? 1.5 : 0) + hpAwakenBonus;
@@ -5588,6 +5629,10 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
       if (typeof revealHiddenPotentialIfEligible === "function") {
         const revAw = revealHiddenPotentialIfEligible(player, "AWAKENING");
         if (revAw && revAw.logHtml) eventLog += revAw.logHtml;
+      }
+      if (player.hiddenPotential === "PRO_WALL") {
+        player.hiddenPotential = "NONE";
+        eventLog += `<span style="color: #2b6cb0; font-weight: bold;">🔥 【プロの壁を突破！】 才能の開花とともに、プロ入り以来の停滞感を完全に振り払った！</span><br>`;
       }
     }
   }
@@ -6131,6 +6176,63 @@ function resolveOffseasonSeasonSlump(ctx = {}) {
     || Boolean(ctx.movedTeam)
     || Boolean(player.tradedMidSeasonThisYear)
     || player.lastTeamMovedYear === movedYr;
+
+  const isMlbAdaptMild = slump.kind === "MLB_ADAPTATION_MILD";
+  const isMlbAdaptSevere = slump.kind === "MLB_ADAPTATION_SEVERE";
+  if (isMlbAdaptMild || isMlbAdaptSevere) {
+    delete player.slumpEnvBoostPending;
+    // MLBからNPB/KBO/CPBLへ帰国・移籍した場合：環境リセットで高確率解消（残りはフォーム崩れ持ち越し）
+    if (player.leagueMode !== "MLB") {
+      const instantRate = isMlbAdaptSevere ? 0.60 : 0.80;
+      if (Math.random() < instantRate) {
+        player.seasonSlump = null;
+        player._slumpClearedYear = ctx.yearPlayed || player.calendarYear || 2027;
+        const retTxt = `慣れ親しんだ環境へ戻ったことで、${label}の違和感から一気に解放されました！`;
+        if (typeof recordCareerHighlight === "function") recordCareerHighlight(`✨ 環境リセットにより${label}から完全脱却。`);
+        if (typeof queueNextSeasonHighlight === "function") queueNextSeasonHighlight(`${label}から完全脱却`, { month: 3, priority: "A", type: "promotion" });
+        return `<span style="color: #0f766e; font-weight: bold;">✨ 【適応不振解消】 ${retTxt}</span><br>`;
+      } else {
+        const carryKind = player.isPitcher ? "PIT_COMMAND" : "BAT_CONTACT";
+        player.seasonSlump = { kind: carryKind, streak: 1, stickiness: isMlbAdaptSevere ? 0.35 : 0.20 };
+        const carryTxt = `MLBの環境自体は離れたものの、アメリカで崩したフォームの違和感が1年目の課題としてわずかに残っています…。`;
+        if (typeof recordCareerHighlight === "function") recordCareerHighlight(`🌀 MLB適応不振は抜けたものの、フォーム崩れを帰国1年目へ持ち越し。`);
+        return `<span style="color: #b45309; font-weight: bold;">🌀 【フォーム調整持ち越し】 ${carryTxt}</span><br>`;
+      }
+    }
+
+    // MLB残留時：リーグ自体への不適応のためMLB内移籍ボーナスは極小（+4〜6%）・自動強制解除なし
+    let mlbClearProb = isMlbAdaptSevere
+      ? Math.max(0.05, (1.0 - baseStick * 0.92) + (curStreak - 1) * 0.04)
+      : Math.max(0.10, (1.0 - baseStick * 0.84) + (curStreak - 1) * 0.07);
+    if (hasEnvChange) mlbClearProb += isMlbAdaptSevere ? 0.04 : 0.06;
+    mlbClearProb = Math.max(0.05, Math.min(isMlbAdaptSevere ? 0.45 : 0.68, mlbClearProb));
+
+    if (Math.random() < mlbClearProb) {
+      if (isMlbAdaptSevere && Math.random() < 0.35) {
+        player.seasonSlump = { kind: "MLB_ADAPTATION_MILD", streak: 1, stickiness: 0.62 };
+        const stepTxt = `深刻な${label}からは一歩抜け出し、光が見え始めましたが、まだ完全な適応途上です。`;
+        if (typeof recordCareerHighlight === "function") recordCareerHighlight(`🌤️ ${label}から一歩前進し、適応苦戦（軽度）へ緩和。`);
+        return `<span style="color: #1d4ed8; font-weight: bold;">🌤️ 【適応兆し】 ${stepTxt}</span><br>`;
+      }
+      player.seasonSlump = null;
+      player._slumpClearedYear = ctx.yearPlayed || player.calendarYear || 2027;
+      const clrTxt = `試行錯誤の末についにメジャーのボールと環境に順応し、${label}（${curStreak}年目）を克服しました！`;
+      if (typeof recordCareerHighlight === "function") recordCareerHighlight(`✨ メジャー環境への順応を掴み、${label}（${curStreak}年目）を克服。`);
+      if (typeof queueNextSeasonHighlight === "function") queueNextSeasonHighlight(`${label}を克服`, { month: 3, priority: "A", type: "promotion" });
+      return `<span style="color: #0f766e; font-weight: bold;">✨ 【MLB適応克服】 ${clrTxt}</span><br>`;
+    }
+
+    const nextStreakMlb = curStreak + 1;
+    player.seasonSlump = {
+      kind: slump.kind,
+      streak: nextStreakMlb,
+      stickiness: +(Math.max(isMlbAdaptSevere ? 0.45 : 0.25, baseStick - (isMlbAdaptSevere ? 0.03 : 0.04))).toFixed(2)
+    };
+    if (typeof recordCareerHighlight === "function") {
+      recordCareerHighlight(`🌎 ${label}の壁を突破できないままMLB${nextStreakMlb}年目の沼へ突入。`);
+    }
+    return `<span style="color: #b45309; font-weight: bold;">🌎 【適応不振継続】 オフの調整も噛み合わず、${label}を抱えたまま来季（${nextStreakMlb}年目）を迎えます…。</span><br>`;
+  }
 
   let clearProb = slump.kind === "INJURY_AFTEREFFECT"
     ? (curStreak === 1 ? Math.max(0.18, 0.42 - baseStick * 0.35) : (0.78 + (curStreak - 2) * 0.14))

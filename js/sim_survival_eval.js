@@ -996,6 +996,25 @@ function computeNpbSenryokugaiOfferRates(p = player, opts = {}) {
     ikOfferProb = Math.min(0.45, ikOfferProb * 1.45);
   }
 
+  // NPB外国人枠の戦力外選手は他球団でも外国人枠を消費するため、NPB国内の支配下・育成オファー率のみディスカウント（海外・マイナーオファーは下げない）
+  const isForeignNpbCut = Boolean(
+    p && p.leagueMode === "NPB" &&
+    typeof isForeignPlayerInLeague === "function" &&
+    isForeignPlayerInLeague(p, "NPB")
+  );
+  if (isForeignNpbCut) {
+    if (recentPerf.hasRecentAOrS) {
+      regOfferProb *= 0.72;
+      ikOfferProb *= (age <= 26 ? 0.55 : 0.15);
+    } else if (hasGoodRecent1st) {
+      regOfferProb *= 0.52;
+      ikOfferProb *= (age <= 26 ? 0.45 : 0.12);
+    } else {
+      regOfferProb *= 0.36;
+      ikOfferProb *= (age <= 26 ? 0.35 : 0.08);
+    }
+  }
+
   // ③ 海外プロ（KBOアジア枠 / CPBL洋將枠 / LMB）オファー確率
   let overseasProProb = 0;
   if (tier === "A") {

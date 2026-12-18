@@ -67,11 +67,13 @@ async function startHighSchool() {
         pot = Math.max(dynGuaranteeMin, pot);
       }
       if (isGenius) pot = Math.max(pot + 16, 82);
-      if ((wInitMod[key] || 0) > 0) pot += 5;
-      else if ((wInitMod[key] || 0) < 0) pot -= 14;
+      const wModVal = wInitMod[key] || 0;
+      if (wModVal !== 0) pot += Math.round(wModVal * 0.8);
       pot = Math.max(pot, initStats[key] + 3);
-      const minPotFloor = (wInitMod[key] || 0) < 0 ? 22 : 25;
-      const maxPotCap = (wInitMod[key] || 0) < 0 ? (isGenius ? 80 : 72) : 100;
+      const minPotFloor = wModVal < 0 ? 22 : 25;
+      const maxPotCap = wModVal <= -8
+        ? (isGenius ? 84 : 76)
+        : (wModVal < 0 ? (isGenius ? 90 : 84) : 100);
       potentials[key] = Math.max(minPotFloor, Math.min(maxPotCap, pot));
     });
 
@@ -663,22 +665,32 @@ async function playHSTournament(season) {
   if (season === 'summer') {
     teamPower = totalAbility * 0.7 + (amateur.year * 8) + hsPowerAdj + (Math.random() * 30);
     if (hsTier === "MUMEI" && (teamPower >= 70 || Math.random() < 0.08)) {
-      numUp = 7 + Math.floor(Math.random() * 3); // 7〜9回成長（大化け）
-      if (teamPower >= 75) numUp += 3; // 夏甲子園出場時はさらに+3回（10〜12回）
+      numUp = 9 + Math.floor(Math.random() * 3); // 9〜11回成長（大化け）
+      if (teamPower >= 75) numUp += 4; // 夏甲子園出場時はさらに+4回（13〜15回）
     }
   } else {
     teamPower = totalAbility * 0.7 + (amateur.year * 7) + hsPowerAdj + (Math.random() * 30);
     is21stCenturyFrame = (hsTier === "MUMEI" && teamPower >= 52 && teamPower < 65 && Math.random() < 0.35);
     if (hsTier === "MUMEI" && (teamPower >= 65 || is21stCenturyFrame || Math.random() < 0.08)) {
-      numUp = 7 + Math.floor(Math.random() * 3); // 7〜9回成長（大化け）
-      if (teamPower >= 65 || is21stCenturyFrame) numUp += 3; // センバツ出場時はさらに+3回（10〜12回）
+      numUp = 9 + Math.floor(Math.random() * 3); // 9〜11回成長（大化け）
+      if (teamPower >= 65 || is21stCenturyFrame) numUp += 4; // センバツ出場時はさらに+4回（13〜15回）
     }
   }
 
   const upStatsMap = {};
+  const isMumeiBreakout = (hsTier === "MUMEI" && numUp >= 9);
+  if (isMumeiBreakout && player.potentials) {
+    const potBoostCount = numUp >= 13 ? 3 : 2;
+    for (let pi = 0; pi < potBoostCount; pi++) {
+      const pk = statsKeys[Math.floor(Math.random() * statsKeys.length)];
+      if (player.potentials[pk] !== undefined) player.potentials[pk] = Math.min(100, (player.potentials[pk] || 60) + 2);
+    }
+  }
   for (let i = 0; i < numUp; i++) {
     let key = statsKeys[Math.floor(Math.random() * statsKeys.length)];
-    let upVal = Math.floor(Math.random() * 2) + 1;
+    let upVal = isMumeiBreakout
+      ? (Math.random() < 0.30 ? 3 : (Math.floor(Math.random() * 2) + 1))
+      : (Math.floor(Math.random() * 2) + 1);
     if (s[key] < 100) {
       const before = s[key];
       s[key] = Math.min(100, s[key] + upVal);
@@ -1029,9 +1041,10 @@ function evaluateAmateurDraftPerformance(bgLabel = "高卒") {
     if (colRecs.length === 0) return { perfAdj: 0, forceSnubBoost: 0, isSpecialist, summary: "" };
     const teamLbl = colRecs[colRecs.length - 1].teamLabel || "";
     const isNationalLeague = teamLbl.includes("名門");
-    // 地方リーグは全国区（六大学・東都）より打率+.045、防御率-0.50のハードルを要求
-    const avgOffset = isNationalLeague ? 0 : 0.045;
-    const eraOffset = isNationalLeague ? 0 : -0.50;
+    const isDiv2League = teamLbl.includes("2部") || teamLbl.includes("二級") || teamLbl.includes("新興");
+    // 地方1部は打率+.022/防御率-0.25、地方2部は打率+.060/防御率-0.65のハードルを要求
+    const avgOffset = isNationalLeague ? 0 : (isDiv2League ? 0.060 : 0.022);
+    const eraOffset = isNationalLeague ? 0 : (isDiv2League ? -0.65 : -0.25);
     const recentRecs = colRecs.length >= 2 ? colRecs.slice(-2) : colRecs;
 
     const evalCollegeSlice = (sliceRecs) => {
@@ -2632,9 +2645,9 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
             { label: `🔥 UBL公開二級・一般大（倍率0.75倍・1部昇格戦あり）`, value: "SHINKO" }
           ]
         : [
-            { label: `🏆 名門大学（倍率1.25倍・${recMeimon ? "推薦枠" : "一般/セレクション"}）`, value: "MEIMON" },
-            { label: `⚾ 中堅大学（倍率1.00倍・${recChuken ? "推薦枠" : "一般/セレクション"}）`, value: "CHUKEN" },
-            { label: `🔥 新興大学（倍率0.70倍・${recShinko ? "推薦枠" : "一般入部"}）`, value: "SHINKO" }
+            { label: `🏆 名門大学・東都1部級（注目1.25倍・競争激・${recMeimon ? "推薦枠" : "一般/セレクション"}）`, value: "MEIMON" },
+            { label: `⚾ 中堅大学・地方1部（実戦成長＆安定支配下・${recChuken ? "推薦枠" : "一般/セレクション"}）`, value: "CHUKEN" },
+            { label: `🔥 新興大学・地方2部（4年フル出場・大無双＆1部昇格ロマン・${recShinko ? "推薦枠" : "一般入部"}）`, value: "SHINKO" }
           ]);
 
     collegeTier = await triggerEvent({
@@ -2648,9 +2661,9 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     while (!isTokutai && collegeTier !== "SHINKO" && collegeTier !== "SHINKO_2YR") {
       let passProb = 0.95;
       if (collegeTier === "MEIMON") {
-        passProb = Math.max(0.30, Math.min(0.95, 0.52 + (avgStat - 38) * 0.032 + Math.max(0, maxStat - 50) * 0.015 + (hsScoutPt - 30) * 0.005));
+        passProb = Math.max(0.12, Math.min(0.85, 0.24 + (avgStat - 40) * 0.028 + Math.max(0, maxStat - 52) * 0.014 + (hsScoutPt - 35) * 0.010));
       } else if (collegeTier === "CHUKEN") {
-        passProb = Math.max(0.50, Math.min(0.98, 0.72 + (avgStat - 35) * 0.030 + Math.max(0, maxStat - 46) * 0.012));
+        passProb = Math.max(0.35, Math.min(0.92, 0.52 + (avgStat - 38) * 0.028 + Math.max(0, maxStat - 48) * 0.012 + (hsScoutPt - 25) * 0.008));
       }
       if (Math.random() < passProb) {
         await showAlertModal(
@@ -2729,9 +2742,9 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
           ? { teamLabel: "UBL公開二級・一般大", reqShift: -4, scoutMult: 0.75 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 5 }
           : { teamLabel: "UBL公開一級・中堅大", reqShift: 0, scoutMult: 1.00 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 }))
       : (collegeTier === "MEIMON"
-        ? { teamLabel: "名門大学(東都1部級)", reqShift: 3, scoutMult: 1.25 * generalGrowthMult, growthBonus: 1, titleNeedBonus: 0 }
+        ? { teamLabel: "名門大学(東都1部級)", reqShift: 5, scoutMult: 1.25 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 }
         : (collegeTier === "SHINKO"
-          ? { teamLabel: "新興大学(地方2部)", reqShift: -4, scoutMult: 0.70 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 6 }
+          ? { teamLabel: "新興大学(地方2部)", reqShift: -4, scoutMult: 0.42 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 1 }
           : { teamLabel: "中堅大学(地方1部)", reqShift: 0, scoutMult: 1.00 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 })));
   amateur.collegeTeamLabel = collegeProfile.teamLabel;
 
@@ -2797,7 +2810,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     // 下級生の壁と保護：名門大(1年+5 / 2年+2)、中堅大(1年+2 / 2年0)、特待生は1〜2年次-2緩和
     let gradeWall = 0;
     if (collegeTier === "MEIMON") {
-      gradeWall = cy === 1 ? 5 : (cy === 2 ? 2 : 0);
+      gradeWall = cy === 1 ? 5 : (cy === 2 ? 2 : (cy === 3 ? 1 : 0));
     } else if (collegeTier === "CHUKEN") {
       gradeWall = cy === 1 ? 2 : 0;
     }
@@ -2818,6 +2831,29 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     });
 
     const uRatio = recRes.usageRatio || 0;
+    // 実戦出場ベースの成長連動（レギュラーは実戦で伸び、名門ベンチ外は停滞）
+    if (uRatio >= 0.70) {
+      let repBonusCount = 0;
+      const isSuperYear = uRatio >= 0.88 && yearPerf >= 0.80;
+      if (collegeTier === "MEIMON") repBonusCount = 2;
+      else if (collegeTier === "CHUKEN") repBonusCount = 1;
+      else if (collegeTier === "SHINKO") repBonusCount = isSuperYear ? 3 : (promotedTo1stDiv ? 2 : 0);
+      for (let ri = 0; ri < repBonusCount; ri++) {
+        const rk = keys[Math.floor(Math.random() * keys.length)];
+        if ((s[rk] || 0) < 100) {
+          s[rk] = Math.min(100, (s[rk] || 0) + 1);
+          upLogs.push(`${jpNames[rk]}+1(実戦)`);
+        }
+      }
+      if (collegeTier === "SHINKO" && isSuperYear && player.potentials) {
+        const pk = mainKeys[Math.floor(Math.random() * mainKeys.length)];
+        player.potentials[pk] = Math.min(100, (player.potentials[pk] || 60) + 2);
+      }
+    } else if (uRatio < 0.20 && collegeTier === "MEIMON") {
+      const rk = keys[Math.floor(Math.random() * keys.length)];
+      s[rk] = Math.max(25, (s[rk] || 0) - 1);
+      upLogs.push(`${jpNames[rk]}-1(実戦不足)`);
+    }
     const regStartYear = maxCollegeYears === 2 ? 1 : 3;
     if (cy >= regStartYear && uRatio >= 0.70) {
       upperYearsRegularCount++;
@@ -2842,14 +2878,16 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
 
     let yearEventNote = "";
     // 中堅大（CHUKEN）および台湾UBL公開二級（SHINKO）限定：2・3年秋の1部・2部入替戦（昇格勝利／2部降格）
-    if ((collegeTier === "CHUKEN" || (collegeCountry === "TW" && collegeTier === "SHINKO")) && (cy === 2 || cy === 3)) {
-      if (!relegatedTo2ndDiv && yearPerf < 0.36 && Math.random() < 0.45) {
+    if ((collegeTier === "CHUKEN" || collegeTier === "SHINKO") && (cy === 2 || cy === 3)) {
+      const promoPerfBar = collegeTier === "SHINKO" ? 0.85 : 0.70;
+      const promoUsageBar = collegeTier === "SHINKO" ? 0.75 : 0.60;
+      if (collegeTier === "CHUKEN" && !relegatedTo2ndDiv && yearPerf < 0.36 && Math.random() < 0.45) {
         relegatedTo2ndDiv = true;
         const relDrop = 3 + Math.floor(Math.random() * 2); // -3〜-4pt
         totalUsageBonusPt -= relDrop;
         recRes.record.note = `${recRes.record.note} / 秋季入替戦敗退(2部降格)`;
         yearEventNote += `\n🌧️【入替戦敗退・2部降格】秋季入替戦で力尽き2部リーグへ降格…。スカウト評価-${relDrop}pt。`;
-      } else if ((relegatedTo2ndDiv || !promotedTo1stDiv) && yearPerf >= 0.70 && uRatio >= 0.60) {
+      } else if ((relegatedTo2ndDiv || !promotedTo1stDiv) && yearPerf >= promoPerfBar && uRatio >= promoUsageBar) {
         const wasRelegated = relegatedTo2ndDiv;
         relegatedTo2ndDiv = false;
         promotedTo1stDiv = true;
@@ -2915,6 +2953,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
       if (cy >= 3 && uRatio < 0.40) totalUsageBonusPt -= 3;
     } else if (collegeTier === "SHINKO") {
       if (recRes.record.titles.length > 0) totalUsageBonusPt += collegeProfile.titleNeedBonus;
+      if (!promotedTo1stDiv) totalUsageBonusPt -= 2;
       else if (uRatio < 0.70) totalUsageBonusPt -= 2;
     }
     amateur.scoutPoint = Math.max(10, carryPt + accumulatedRolePt + totalUsageBonusPt);

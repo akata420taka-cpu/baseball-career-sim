@@ -1,4 +1,4 @@
-function getPlayerOvr(p = player) {
+﻿function getPlayerOvr(p = player) {
   if (!p || !p.stats) return 50;
   const keys = getStatKeys(Boolean(p.isPitcher));
   return Math.round(keys.reduce((acc, k) => acc + (p.stats[k] || 0), 0) / keys.length);
@@ -2048,10 +2048,11 @@ function evaluateLowerLeagueReleaseNpbOffer(p = player, sourceLeague = null, opt
       const base = perf.bestRawRank === "S" ? 0.16 : 0.08;
       const lgMult = srcLg === "KBO" ? 1.00 : 0.80;
       const ovrBonus = Math.min(0.06, Math.max(0, ovr - regOvrThreshold) * 0.010);
-      let prob = (base + ovrBonus) * lgMult * (perf.bestFreshnessWeight || 1.0);
-      if (age >= 35) prob *= 0.45;
+      const lowerAgeMult = age <= 28 ? 1.22 : (age <= 30 ? 1.05 : (age <= 32 ? 0.90 : (age <= 34 ? 0.68 : 0.45)));
+      let prob = (base + ovrBonus) * lgMult * (perf.bestFreshnessWeight || 1.0) * lowerAgeMult;
       if (isForeignForNpb) prob *= 0.65;
-      regOfferProb = Math.max(0.04, Math.min(age >= 35 ? 0.14 : 0.26, prob));
+      const maxCap = age >= 35 ? 0.14 : (age <= 28 ? 0.30 : (age >= 33 ? 0.18 : 0.26));
+      regOfferProb = Math.max(0.04, Math.min(maxCap, prob));
     }
   }
 
@@ -2501,12 +2502,14 @@ function evaluateRetirementLegacy(p = player) {
     if (reliever && mlbS.sv >= 450) milestoneBonus += 18.0;
     else if (reliever && mlbS.sv >= 350) milestoneBonus += 10.0;
 
+    const effMlbJaws = mlbJaws + milestoneBonus * 0.85;
+    const hasAutoMilestone = mlbS.h >= 3000 || mlbS.hr >= 500 || mlbS.w >= 300 || mlbS.so >= 3000;
     const isFirstBallot = reliever
       ? (mlbJaws >= 30.0 || mlbS.sv >= 450)
-      : (mlbJaws >= 62.0 || mlbWar >= 72.0);
+      : (effMlbJaws >= 62.0 || mlbWar >= 72.0 || (hasAutoMilestone && mlbWar >= 62.0));
     const isLaterBallot = !isFirstBallot && (reliever
       ? (mlbJaws >= 24.0 || mlbS.sv >= 350)
-      : (mlbJaws >= 52.0 || mlbWar >= 60.0));
+      : (effMlbJaws >= 52.0 || mlbWar >= 60.0 || (hasAutoMilestone && mlbWar >= 45.0)));
 
     if (isFirstBallot) {
       let pct = 85.0;
@@ -2586,7 +2589,14 @@ function evaluateRetirementLegacy(p = player) {
     if (reliever) {
       npbInducted = npbWar >= 20.0 || npbMlbSV >= 250 || npbMlbHLD >= 300;
     } else {
-      if (npbWar >= 50.0 || npbJaws >= 42.0 || totalUsJpWar >= 60.0) {
+      const npbMlbHR = lgStats.NPB.hr + lgStats.MLB.hr;
+      if (
+        npbWar >= 50.0 ||
+        npbJaws >= 42.0 ||
+        totalUsJpWar >= 60.0 ||
+        npbMlbW >= 200 ||
+        ((npbMlbH >= 2000 || npbMlbHR >= 300) && (npbWar >= 35.0 || lgStats.NPB.titles >= 3))
+      ) {
         npbInducted = true;
       } else if (npbWar >= 38.0) {
         npbInducted = (lgStats.NPB.mvpCy >= 1 && lgStats.NPB.titles >= 3) || lgStats.NPB.titles >= 5;
@@ -4278,6 +4288,7 @@ function rollHiddenPotentialOnDraft(p = player, opts = {}) {
   if (!p) return "NONE";
   const isLowOrIkusei = Boolean(opts && opts.isLowOrIkusei);
   const isGeniusDraft = Boolean(opts && opts.isGeniusDraft);
+  const isTopDraft = Boolean(opts && opts.isTopDraft);
   const hasStealReason = ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason);
 
   if (hasStealReason) {
@@ -4299,6 +4310,21 @@ function rollHiddenPotentialOnDraft(p = player, opts = {}) {
       p.hiddenPotential = "GEM";
     } else {
       p.hiddenPotential = "NONE";
+    }
+  } else if (isTopDraft) {
+    const r = Math.random();
+    if (p.isGenius || isGeniusDraft) {
+      // 超目玉はプロの壁型のみ3%（アマ完成型はなし）
+      p.hiddenPotential = r < 0.03 ? "PRO_WALL" : "NONE";
+    } else {
+      // 通常の上位指名（1〜3位）は合計9%（プロの壁6% / アマ完成・早熟型3%）
+      if (r < 0.06) {
+        p.hiddenPotential = "PRO_WALL";
+      } else if (r < 0.09) {
+        p.hiddenPotential = "EARLY_CEILING";
+      } else {
+        p.hiddenPotential = "NONE";
+      }
     }
   } else {
     p.hiddenPotential = "NONE";
@@ -4341,6 +4367,15 @@ function applyHiddenPotentialCapRelief(p = player) {
       const floor = isMain ? 66 : 56;
       p.potentials[k] = Math.min(98, Math.max(curPot + boost, floor));
     });
+  } else if (hp === "EARLY_CEILING") {
+    allKeys.forEach(k => {
+      const isMain = mainKeys.includes(k);
+      const curPot = p.potentials[k] || 55;
+      const curStat = (p.stats && typeof p.stats[k] === "number") ? p.stats[k] : 30;
+      const penalty = isMain ? 3 : 2;
+      const minSafe = Math.max(54, curStat + 2);
+      p.potentials[k] = Math.max(minSafe, curPot - penalty);
+    });
   }
 }
 
@@ -4355,6 +4390,10 @@ function getProHiddenGrowthMultiplier(p = player) {
     mult *= proYr <= 6 ? 1.50 : 1.20;
   } else if (p.hiddenPotential === "GEM") {
     mult *= proYr <= 6 ? 1.25 : 1.10;
+  } else if (p.hiddenPotential === "PRO_WALL") {
+    mult *= proYr <= 3 ? 0.72 : (proYr <= 5 ? 0.88 : 1.00);
+  } else if (p.hiddenPotential === "EARLY_CEILING") {
+    mult *= proYr <= 3 ? 0.82 : 0.88;
   }
   if (proYr <= 3 && ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason)) {
     mult *= (p.stealReason === "INJURY_DROP") ? 1.25 : 1.18;
@@ -4363,12 +4402,67 @@ function getProHiddenGrowthMultiplier(p = player) {
 }
 
 /**
+ * MLB「25歳ルール」判定の共通関数。
+ * 移籍翌季時点の年齢が25歳未満、または NPB/KBO/CPBL（＋亡命前キューバ国内）の実働年数が6年未満なら対象。
+ */
+function getMlb25RuleStatus(p = player, opts = {}) {
+  if (!p) {
+    return { isIntlAmateurSubject: false, isUnder25Rule: false, effectiveAge: 25, overseasProYears: 0 };
+  }
+  const homeCountry = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(p) : "JP";
+  const isIntlAmateurSubject = homeCountry !== "US" && !p.hasPlayedMLB && p.mlbDraftRound == null;
+  const isMilTeamName = (tn) => {
+    const s = String(tn || "");
+    return s.includes("尚武") || s.includes("兵役") || s.includes("一般現役兵");
+  };
+  const proHistYearsSet = new Set();
+  let hasCurrentYearInHist = false;
+  if (Array.isArray(p.history)) {
+    p.history.forEach((h, idx) => {
+      if (!h || isMilTeamName(h.teamName)) return;
+      const lg = h.leagueMode || (h.isMLB ? "MLB" : "NPB");
+      if (lg === "NPB" || lg === "KBO" || lg === "CPBL") {
+        const yKey = h.year != null ? h.year : `idx_${idx}`;
+        proHistYearsSet.add(yKey);
+        if (p.calendarYear != null && h.year === p.calendarYear) {
+          hasCurrentYearInHist = true;
+        }
+      }
+    });
+  }
+  const includeCurrentSeason = Boolean(opts && opts.includeCurrentSeason);
+  const isCurrentValidProLeague = (p.leagueMode === "NPB" || p.leagueMode === "KBO" || p.leagueMode === "CPBL")
+    && !isMilTeamName(p.teamName);
+  let baseProYears = 0;
+  if (proHistYearsSet.size > 0) {
+    baseProYears = proHistYearsSet.size + (includeCurrentSeason && isCurrentValidProLeague && !hasCurrentYearInHist ? 1 : 0);
+  } else if (p.leagueMode === "JP_INDIE" || p.leagueMode === "NPB_FARM_EXP") {
+    baseProYears = 0;
+  } else {
+    baseProYears = p.proYears ?? p.proYear ?? p.kboYearsCount ?? p.cpblServiceYears ?? 0;
+  }
+  const cubaDomesticProYrs = (homeCountry === "CU" && p.cuDefected) ? (p.cubaDomesticYears || 0) : 0;
+  const overseasProYears = baseProYears + cubaDomesticProYrs;
+  const forNextSeason = opts && typeof opts.forNextSeason === "boolean" ? opts.forNextSeason : true;
+  const effectiveAge = (p.age || 25) + (forNextSeason ? 1 : 0);
+  const isUnder25Rule = isIntlAmateurSubject && (effectiveAge < 25 || overseasProYears < 6);
+  return {
+    isIntlAmateurSubject,
+    isUnder25Rule,
+    effectiveAge,
+    overseasProYears
+  };
+}
+
+/**
  * SUPER_GEM の衰え開始遅延（+2年）を加味した衰え開始年齢を返す。
  */
 function getEffectiveDeclineStartAge(p = player, curveInfo = null) {
   const c = curveInfo || (typeof curveData !== "undefined" ? (curveData[p?.growthCurve] || curveData.normal) : { declineStart: 31 });
   const baseDecline = typeof c.declineStart === "number" ? c.declineStart : 31;
-  const delay = (p && p.hiddenPotential === "SUPER_GEM") ? 2 : 0;
+  const delay = (p && p.hiddenPotential === "SUPER_GEM")
+    ? 2
+    : ((p && p.hiddenPotential === "EARLY_CEILING") ? -1 : 0);
   return baseDecline + delay;
 }
 

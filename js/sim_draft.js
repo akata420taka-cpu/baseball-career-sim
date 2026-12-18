@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 台湾の高卒・大卒から直接 NPB（支配下または育成・外国人枠）へ「旅外」挑戦する。
  */
 async function enterDirectNpbFromTaiwan(bgLabel, startAge) {
@@ -442,7 +442,8 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
   let avgStat = calcAvgStat();
 
   if (options && (options.intlFA || isLowEvalStudy)) {
-    const isUnder25Rule = startAge < 25;
+    // アマチュア・独立からのMLB直行は海外プロ実働6年未満のため、年齢に関わらず国際ボーナスプール（25歳ルール）対象
+    const isUnder25Rule = true;
     let offerCount;
     if (isLowEvalStudy) {
       offerCount = (avgStat >= 58 || pt >= 70) ? 3 : ((avgStat >= 50 || pt >= 55) ? 2 : 1);
@@ -760,14 +761,20 @@ function calculateDraftEvalPt(bgLabel, startAge) {
   const pt = amateur.scoutPoint || 0;
   const s = player.stats;
   const statVals = getStatKeys(player.isPitcher).map(k => s[k] || 0);
+  const sortedVals = [...statVals].sort((a, b) => b - a);
   const avgStat = statVals.reduce((a, b) => a + b, 0) / statVals.length;
-  const maxStat = Math.max(...statVals);
+  const maxStat = sortedVals[0] || 0;
+  const top2Avg = sortedVals.length >= 2 ? (sortedVals[0] + sortedVals[1]) / 2 : maxStat;
 
   const isCorpDraft = bgLabel.includes("社会人") && !bgLabel.includes("独立");
   const isYoungHsCorp = isCorpDraft && (startAge || 21) <= 22;
   const baseAvg = bgLabel === "高卒" ? 42 : (bgLabel === "大卒" ? 53 : (bgLabel.includes("独立") ? 52 : (isYoungHsCorp ? 55 : 57)));
   const peakCoeff = bgLabel.includes("独立") ? 0.18 : (isCorpDraft ? (isYoungHsCorp ? 0.26 : 0.22) : 0.32);
-  const rawAbilityAdj = Math.round((avgStat - baseAvg) * 0.65 + Math.max(0, maxStat - 65) * peakCoeff);
+  const hsAvgFloor = player.isPitcher ? 35.8 : 35.0;
+  const hsToolBonus = (bgLabel === "高卒" && pt >= 38 && (avgStat >= hsAvgFloor || top2Avg >= 52))
+    ? Math.min(14, Math.round(Math.max(0, avgStat - hsAvgFloor) * 1.45 + Math.max(0, top2Avg - 52) * 0.20))
+    : 0;
+  const rawAbilityAdj = Math.round((avgStat - baseAvg) * 0.65 + Math.max(0, maxStat - 65) * peakCoeff) + hsToolBonus;
   const catcherDefBonus = (!player.isPitcher && player.posKey === "C" && (s.defense || 0) >= 60 && (s.arm || 0) >= 58) ? 3 : 0;
   const abilityAdj = Math.max(-8, Math.min(isCorpDraft ? 12 : 16, rawAbilityAdj + catcherDefBonus));
   const amatPerf = evaluateAmateurDraftPerformance(bgLabel);
@@ -1014,17 +1021,22 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
   player.isIkusei = isIkuseiDraft;
   player.ikuseiYears = isIkuseiDraft ? 1 : 0;
   player.ikuseiType = isIkuseiDraft ? (isIndieBg ? "INDEPENDENT" : "DRAFT") : "NONE";
-  if (!isIkuseiDraft && draftRank <= 3 && player.potentials) {
-    const rankBoost = draftRank === 1 ? 4 : (draftRank === 2 ? 2 : 1);
-    const mainKeys = player.isPitcher ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
-    Object.keys(player.potentials).forEach(k => {
-      player.potentials[k] = Math.min(98, (player.potentials[k] || 55) + rankBoost + (mainKeys.includes(k) && draftRank === 1 ? 2 : 0));
-    });
-  }
   if (typeof rollHiddenPotentialOnDraft === "function") {
     rollHiddenPotentialOnDraft(player, {
       isLowOrIkusei: isIkuseiDraft || Number(draftRank) >= 5,
+      isTopDraft: !isIkuseiDraft && Number(draftRank) >= 1 && Number(draftRank) <= 3,
       isGeniusDraft
+    });
+  }
+  if (!isIkuseiDraft && draftRank <= 3 && player.potentials && player.hiddenPotential !== "EARLY_CEILING") {
+    const isProWall = player.hiddenPotential === "PRO_WALL";
+    const rankBoost = isProWall
+      ? (draftRank === 1 ? 2 : (draftRank === 2 ? 1 : 0))
+      : (draftRank === 1 ? 4 : (draftRank === 2 ? 2 : 1));
+    const mainKeys = player.isPitcher ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
+    Object.keys(player.potentials).forEach(k => {
+      const mainBonus = (mainKeys.includes(k) && draftRank === 1) ? (isProWall ? 1 : 2) : 0;
+      player.potentials[k] = Math.min(98, (player.potentials[k] || 55) + rankBoost + mainBonus);
     });
   }
   if (typeof applyHiddenPotentialCapRelief === "function") {
@@ -1091,14 +1103,15 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   const isIndieBg = bgLabel.includes("独立");
   const isProvenAgainstNpb = Boolean(amateur && (amateur.npbFarmProven || amateur.phoenixProven));
 
+  const rankEvalPt = isCorporateBg ? (evalPt - ((startAge || 22) >= 23 ? 11 : 6)) : evalPt;
   // 統一ドラフト評価基準（指名基準は従来通り維持し、支配下順位を1位〜8位に細分化）
-  if (isGeniusDraft || evalPt >= 78) {
+  if ((isGeniusDraft && (!isCorporateBg || rankEvalPt >= 76)) || rankEvalPt >= 78) {
     draftRank = 1;
-  } else if (evalPt >= 66) {
-    draftRank = Math.random() < 0.55 ? 1 : 2;
-  } else if (evalPt >= 56) {
+  } else if (rankEvalPt >= 66) {
+    draftRank = Math.random() < (isCorporateBg ? 0.42 : 0.55) ? 1 : 2;
+  } else if (rankEvalPt >= 56) {
     draftRank = Math.random() < 0.45 ? 2 : 3;
-  } else if (evalPt >= 48) {
+  } else if (rankEvalPt >= 48) {
     draftRank = Math.random() < 0.35 ? 3 : 4;
   } else if (evalPt >= 41) {
     draftRank = Math.random() < 0.40 ? 4 : 5;
@@ -1283,8 +1296,16 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
 
   // 1位指名の競合抽選・外れ1位演出（公言球団なしの従来フロー）
   if (!isIkuseiDraft && draftRank === 1 && publicizedFirstKeys.length === 0) {
-    if (isGeniusDraft || (evalPt >= 68 && Math.random() < 0.48)) {
-      const rivalCount = isGeniusDraft ? (2 + Math.floor(Math.random() * 3)) : (1 + Math.floor(Math.random() * 2));
+    const corpCompProb = isCorporateBg
+      ? ((player.isGenius || rankEvalPt >= 84) ? 0.62 : (rankEvalPt >= 74 ? 0.34 : 0.16))
+      : null;
+    const shouldCompeteR1 = isCorporateBg
+      ? (Math.random() < corpCompProb)
+      : (isGeniusDraft || (evalPt >= 68 && Math.random() < 0.48));
+    if (shouldCompeteR1) {
+      const rivalCount = isCorporateBg
+        ? ((player.isGenius || rankEvalPt >= 84) ? (1 + Math.floor(Math.random() * 2)) : 1)
+        : (isGeniusDraft ? (2 + Math.floor(Math.random() * 3)) : (1 + Math.floor(Math.random() * 2)));
       let others = [];
       if (qTeams && qTeams.length > 0) {
         const interestPriority = { TOP: 0, NORMAL: 1, LOW: 2 };
@@ -1307,7 +1328,7 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
           [competeTeamNames[i], competeTeamNames[j]] = [competeTeamNames[j], competeTeamNames[i]];
         }
       }
-    } else if (!isGeniusDraft && Math.random() < 0.35) {
+    } else if ((!isGeniusDraft || isCorporateBg) && Math.random() < (isCorporateBg ? 0.40 : 0.35)) {
       draft1stType = "HAZURE";
     }
   }
@@ -1494,20 +1515,26 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   player.ikuseiYears = isIkuseiDraft ? 1 : 0;
   player.ikuseiType = isIkuseiDraft ? (isIndieBg ? "INDEPENDENT" : "DRAFT") : "NONE";
   // ドラフト上位指名はスカウトが見込んだ素質を潜在能力へ反映（1位〜3位）
-  if (!isIkuseiDraft && draftRank <= 3 && player.potentials) {
-    const rankBoost = draftRank === 1 ? 4 : (draftRank === 2 ? 2 : 1);
+  if (typeof rollHiddenPotentialOnDraft === "function") {
+    rollHiddenPotentialOnDraft(player, {
+      isLowOrIkusei: isIkuseiDraft || Number(draftRank) >= 5,
+      isTopDraft: !isIkuseiDraft && Number(draftRank) >= 1 && Number(draftRank) <= 3,
+      isGeniusDraft
+    });
+  }
+  if (!isIkuseiDraft && draftRank <= 3 && player.potentials && player.hiddenPotential !== "EARLY_CEILING") {
+    const isProWall = player.hiddenPotential === "PRO_WALL";
+    const rankBoost = isProWall
+      ? (draftRank === 1 ? 2 : (draftRank === 2 ? 1 : 0))
+      : (draftRank === 1 ? 4 : (draftRank === 2 ? 2 : 1));
     const mainKeys = player.isPitcher ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
-    const mainFloor = draftRank === 1 ? 66 : (draftRank === 2 ? 62 : 0);
+    const mainFloor = isProWall
+      ? (draftRank === 1 ? 62 : (draftRank === 2 ? 58 : 0))
+      : (draftRank === 1 ? 66 : (draftRank === 2 ? 62 : 0));
     Object.keys(player.potentials).forEach(k => {
       let nextPot = (player.potentials[k] || 55) + rankBoost;
       if (mainFloor > 0 && mainKeys.includes(k)) nextPot = Math.max(nextPot, mainFloor);
       player.potentials[k] = Math.min(98, nextPot);
-    });
-  }
-  if (typeof rollHiddenPotentialOnDraft === "function") {
-    rollHiddenPotentialOnDraft(player, {
-      isLowOrIkusei: isIkuseiDraft || Number(draftRank) >= 5,
-      isGeniusDraft
     });
   }
   if (typeof applyHiddenPotentialCapRelief === "function") {

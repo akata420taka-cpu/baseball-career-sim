@@ -1001,8 +1001,8 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
   let finalStageLabel = "";
   const seasonBaseAdj = Math.max(-0.04, Math.min(0.06, playerContrib * 0.004));
 
-  player._mlbPsExcludedThisYear = false;
-  if (isMLB && player.mlbRosterStatus === "MAJOR" && player.mlbSeptemberCallupThisYear) {
+  player._mlbPsExcludedThisYear = Boolean(player._mlbPsExcludedThisYear);
+  if (!player._mlbPsExcludedThisYear && isMLB && player.mlbRosterStatus === "MAJOR" && player.mlbSeptemberCallupThisYear) {
     if (player.mlbSeptemberFirst40ManThisYear) {
       const ilSubProb = (player.managerTrust || 50) >= 70 ? 0.25 : 0.15;
       if (Math.random() < ilSubProb) {
@@ -1855,6 +1855,26 @@ async function checkAndRunWBCTournament() {
 
   const wbcStats = createStatObject(player.isPitcher);
   const matchLogs = [];
+  const selfCountryLabelWbc = hcWbc === "US" ? "アメリカ" : (hcWbc === "KR" ? "韓国" : (hcWbc === "TW" ? "チャイニーズ・タイペイ" : "日本"));
+  const wbcOppStrengthMod = (opp) => {
+    if (["アメリカ", "日本", "ドミニカ共和国"].includes(opp)) return -0.03;
+    if (["ベネズエラ", "プエルトリコ", "メキシコ"].includes(opp)) return 0.0;
+    if (["キューバ", "イタリア", "オランダ", "韓国", "チャイニーズ・タイペイ"].includes(opp)) return 0.04;
+    return 0.07;
+  };
+  const pickRandomOpp = (pool, excludeList) => {
+    const cands = pool.filter(c => !excludeList.includes(c));
+    const src = cands.length > 0 ? cands : pool;
+    return src[Math.floor(Math.random() * src.length)];
+  };
+  const wbcBaseRates = {
+    JP: { pool: 0.80, qf: 0.74, sf: 0.66, fin: 0.60 },
+    US: { pool: 0.79, qf: 0.72, sf: 0.65, fin: 0.59 },
+    KR: { pool: 0.45, qf: 0.36, sf: 0.30, fin: 0.26 },
+    TW: { pool: 0.41, qf: 0.33, sf: 0.27, fin: 0.24 }
+  };
+  const wbcRate = wbcBaseRates[hcWbc] || wbcBaseRates.JP;
+
   const poolOpponents = hcWbc === "US"
     ? ["メキシコ", "カナダ", "イギリス", "コロンビア"]
     : (hcWbc === "KR"
@@ -1867,7 +1887,7 @@ async function checkAndRunWBCTournament() {
 
   for (let i = 0; i < 4; i++) {
     const gRes = simulateOneTournamentGame(wbcStats, { allowDH: true, gameIndex: i + 1, isInternational: true, specialistRole: sel.specialistRole || "" });
-    const winProb = Math.min(0.88, Math.max(0.42, 0.70 + gRes.matchContrib));
+    const winProb = Math.min(0.92, Math.max(0.20, wbcRate.pool + wbcOppStrengthMod(poolOpponents[i]) + gRes.matchContrib));
     const won = Math.random() < winProb;
     if (won) poolWins++;
     else poolLosses++;
@@ -1875,27 +1895,32 @@ async function checkAndRunWBCTournament() {
   }
 
   let stageLabel = "1次R敗退";
-  const advancedPool = poolWins >= 3 || (poolWins === 2 && Math.random() < 0.75);
+  const advancedPool = poolWins >= 3 || (poolWins === 2 && Math.random() < 0.45);
 
   if (advancedPool) {
+    const usedKoOpps = [selfCountryLabelWbc];
     // 準々決勝（第5戦）
+    const qfOpp = pickRandomOpp(["ベネズエラ", "プエルトリコ", "メキシコ", "キューバ", "イタリア", "オランダ"], usedKoOpps);
+    usedKoOpps.push(qfOpp);
     const qfRes = simulateOneTournamentGame(wbcStats, { allowDH: true, gameIndex: 5, isInternational: true, specialistRole: sel.specialistRole || "" });
-    const qfWon = Math.random() < Math.min(0.84, Math.max(0.35, 0.64 + qfRes.matchContrib));
-    matchLogs.push(`準々決勝(vsベネズエラ):${qfWon ? "⚪勝" : "⚫負"}`);
+    const qfWon = Math.random() < Math.min(0.88, Math.max(0.18, wbcRate.qf + wbcOppStrengthMod(qfOpp) + qfRes.matchContrib));
+    matchLogs.push(`準々決勝(vs${qfOpp}):${qfWon ? "⚪勝" : "⚫負"}`);
     if (!qfWon) {
       stageLabel = "ベスト8";
     } else {
       // 準決勝（第6戦）
+      const sfOpp = pickRandomOpp(["ドミニカ共和国", "アメリカ", "ベネズエラ", "メキシコ", "プエルトリコ", "日本"], usedKoOpps);
+      usedKoOpps.push(sfOpp);
       const sfRes = simulateOneTournamentGame(wbcStats, { allowDH: true, gameIndex: 6, isInternational: true, specialistRole: sel.specialistRole || "" });
-      const sfWon = Math.random() < Math.min(0.80, Math.max(0.32, 0.57 + sfRes.matchContrib));
-      matchLogs.push(`準決勝(vsドミニカ共和国):${sfWon ? "⚪勝" : "⚫負"}`);
+      const sfWon = Math.random() < Math.min(0.84, Math.max(0.16, wbcRate.sf + wbcOppStrengthMod(sfOpp) + sfRes.matchContrib));
+      matchLogs.push(`準決勝(vs${sfOpp}):${sfWon ? "⚪勝" : "⚫負"}`);
       if (!sfWon) {
         stageLabel = "🥉 ベスト4";
       } else {
         // 決勝（第7戦）
+        const finalOppWbc = pickRandomOpp(["アメリカ", "ドミニカ共和国", "ベネズエラ", "プエルトリコ", "日本", "メキシコ"], usedKoOpps);
         const fRes = simulateOneTournamentGame(wbcStats, { allowDH: true, gameIndex: 7, isInternational: true, specialistRole: sel.specialistRole || "" });
-        const fWon = Math.random() < Math.min(0.78, Math.max(0.32, 0.53 + fRes.matchContrib));
-        const finalOppWbc = hcWbc === "US" ? "日本" : "アメリカ";
+        const fWon = Math.random() < Math.min(0.82, Math.max(0.15, wbcRate.fin + wbcOppStrengthMod(finalOppWbc) + fRes.matchContrib));
         matchLogs.push(`決勝(vs${finalOppWbc}):${fWon ? "⚪勝" : "⚫負"}`);
         stageLabel = fWon ? "🏆 世界一" : "🥈 準優勝";
       }
@@ -1908,27 +1933,38 @@ async function checkAndRunWBCTournament() {
   if (player.isPitcher) {
     const pr = calcPitcherRates(wbcStats);
     const eraNum = parseFloat(pr.era);
-    isGreatWBC = (wbcStats.ipOuts >= 27 && !isNaN(eraNum) && eraNum <= 1.80 && wbcStats.w >= 2)
-      || (wbcStats.ipOuts >= 12 && !isNaN(eraNum) && eraNum <= 1.20 && (wbcStats.sv >= 2 || wbcStats.hld >= 3 || (wbcStats.w + wbcStats.sv + wbcStats.hld >= 3 && wbcStats.so >= 7)));
-    isMvpWBC = (stageLabel === "🏆 世界一") && (
-      (wbcStats.ipOuts >= 33 && !isNaN(eraNum) && eraNum <= 1.20 && wbcStats.w >= 2) ||
-      (wbcStats.ipOuts >= 15 && !isNaN(eraNum) && eraNum <= 0.60 && (wbcStats.sv >= 3 || (wbcStats.w + wbcStats.sv >= 3 && wbcStats.so >= 10)))
+    const greatPitchCand = (wbcStats.ipOuts >= 30 && !isNaN(eraNum) && eraNum <= 1.20 && wbcStats.w >= 2 && wbcStats.so >= 10)
+      || (wbcStats.ipOuts >= 15 && !isNaN(eraNum) && eraNum <= 0.60 && (wbcStats.sv >= 3 || wbcStats.hld >= 4 || (wbcStats.w + wbcStats.sv + wbcStats.hld >= 4 && wbcStats.so >= 9)));
+    const dominantPitchB9 = (wbcStats.ipOuts >= 36 && !isNaN(eraNum) && eraNum <= 0.50 && wbcStats.w >= 2)
+      || (wbcStats.ipOuts >= 18 && !isNaN(eraNum) && eraNum === 0 && wbcStats.sv >= 3);
+    isGreatWBC = greatPitchCand && (dominantPitchB9 || Math.random() < 0.65);
+
+    const mvpPitchCand = (stageLabel === "🏆 世界一") && (
+      (wbcStats.ipOuts >= 36 && !isNaN(eraNum) && eraNum <= 0.75 && wbcStats.w >= 2 && wbcStats.so >= 13) ||
+      (wbcStats.ipOuts >= 18 && !isNaN(eraNum) && eraNum === 0 && wbcStats.sv >= 3 && wbcStats.so >= 10)
     );
+    const dominantPitchMvp = (wbcStats.ipOuts >= 42 && !isNaN(eraNum) && eraNum <= 0.30 && wbcStats.w >= 3);
+    isMvpWBC = mvpPitchCand && (dominantPitchMvp || Math.random() < 0.55);
   } else {
     const br = calcRates(wbcStats);
     const opsNum = parseFloat(br.ops) || 0;
     const avgNum = parseFloat(br.avg) || 0;
-    isGreatWBC = (wbcStats.ab >= 16 && (
-      (opsNum >= 1.000 && wbcStats.rbi >= 4) ||
-      (wbcStats.hr >= 2 && wbcStats.rbi >= 5 && opsNum >= 0.900) ||
-      (avgNum >= 0.375 && wbcStats.h >= 7 && wbcStats.rbi >= 3)
-    )) || (wbcStats.ab >= 14 && avgNum >= 0.333 && wbcStats.sb >= 4);
-    isMvpWBC = (stageLabel === "🏆 世界一") && (wbcStats.ab >= 18 && (
-      (opsNum >= 1.200 && wbcStats.rbi >= 6) ||
-      (wbcStats.hr >= 3 && wbcStats.rbi >= 7 && opsNum >= 1.050) ||
-      (wbcStats.rbi >= 9 && avgNum >= 0.360) ||
-      (avgNum >= 0.440 && wbcStats.h >= 10 && wbcStats.rbi >= 5)
+    const greatBatCand = (wbcStats.ab >= 18 && (
+      (opsNum >= 1.150 && wbcStats.rbi >= 6) ||
+      (wbcStats.hr >= 3 && wbcStats.rbi >= 7 && opsNum >= 1.000) ||
+      (avgNum >= 0.420 && wbcStats.h >= 9 && wbcStats.rbi >= 4)
+    )) || (wbcStats.ab >= 16 && avgNum >= 0.375 && wbcStats.sb >= 5);
+    const dominantBatB9 = wbcStats.ab >= 18 && opsNum >= 1.350 && wbcStats.rbi >= 7;
+    isGreatWBC = greatBatCand && (dominantBatB9 || Math.random() < 0.65);
+
+    const mvpBatCand = (stageLabel === "🏆 世界一") && (wbcStats.ab >= 20 && (
+      (opsNum >= 1.350 && wbcStats.rbi >= 8) ||
+      (wbcStats.hr >= 4 && wbcStats.rbi >= 9 && opsNum >= 1.150) ||
+      (wbcStats.rbi >= 11 && avgNum >= 0.380) ||
+      (avgNum >= 0.480 && wbcStats.h >= 11 && wbcStats.rbi >= 7)
     ));
+    const dominantBatMvp = wbcStats.ab >= 20 && opsNum >= 1.550 && wbcStats.rbi >= 9;
+    isMvpWBC = mvpBatCand && (dominantBatMvp || Math.random() < 0.55);
   }
 
   let rewardBonus = 0;
@@ -2277,6 +2313,24 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
 
     const p12Stats = createStatObject(player.isPitcher);
     const matchLogs = [];
+    const selfCountryLabelP12 = hcP12 === "KR" ? "韓国" : (hcP12 === "TW" ? "チャイニーズ・タイペイ" : "日本");
+    const p12OppStrengthMod = (opp) => {
+      if (["日本", "アメリカ"].includes(opp)) return -0.03;
+      if (["チャイニーズ・タイペイ", "韓国", "ベネズエラ", "メキシコ", "ドミニカ共和国"].includes(opp)) return 0.0;
+      return 0.05;
+    };
+    const pickP12Opp = (pool, excludeList) => {
+      const cands = pool.filter(c => !excludeList.includes(c));
+      const src = cands.length > 0 ? cands : pool;
+      return src[Math.floor(Math.random() * src.length)];
+    };
+    const p12BaseRates = {
+      JP: { op: 0.78, sr: 0.72, fin: 0.62, br: 0.68 },
+      TW: { op: 0.49, sr: 0.42, fin: 0.36, br: 0.42 },
+      KR: { op: 0.47, sr: 0.40, fin: 0.34, br: 0.40 }
+    };
+    const p12Rate = p12BaseRates[hcP12] || p12BaseRates.JP;
+
     const opOpponents = hcP12 === "KR"
       ? ["日本", "チャイニーズ・タイペイ", "オーストラリア", "キューバ", "ドミニカ共和国"]
       : (hcP12 === "TW"
@@ -2288,7 +2342,7 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
     // オープニングラウンド（5試合）
     for (let i = 0; i < 5; i++) {
       const gRes = simulateOneTournamentGame(p12Stats, { allowDH: true, gameIndex: i + 1, isInternational: true, specialistRole: sel.specialistRole || "" });
-      const winProb = Math.min(0.88, Math.max(0.42, 0.68 + gRes.matchContrib));
+      const winProb = Math.min(0.92, Math.max(0.20, p12Rate.op + p12OppStrengthMod(opOpponents[i]) + gRes.matchContrib));
       const won = Math.random() < winProb;
       if (won) opWins++;
       else opLosses++;
@@ -2296,32 +2350,40 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
     }
 
     let stageLabel = "OPラウンド敗退";
-    const advancedSuper = opWins >= 3 || (opWins === 2 && Math.random() < 0.35);
+    const advancedSuper = opWins >= 3 || (opWins === 2 && Math.random() < 0.25);
 
     if (advancedSuper) {
-      // スーパーラウンド（2試合）
-      const srOpponents = ["アメリカ", "ベネズエラ"];
+      // スーパーラウンド（2試合・ランダム対戦国）
+      const srPool = ["アメリカ", "ベネズエラ", "メキシコ", "キューバ", "ドミニカ共和国", "チャイニーズ・タイペイ", "韓国", "日本"];
+      const usedSrOpps = [selfCountryLabelP12];
+      const srOpponents = [];
+      for (let j = 0; j < 2; j++) {
+        const opp = pickP12Opp(srPool, usedSrOpps);
+        usedSrOpps.push(opp);
+        srOpponents.push(opp);
+      }
       let srWins = 0;
       for (let j = 0; j < 2; j++) {
         const srRes = simulateOneTournamentGame(p12Stats, { allowDH: true, gameIndex: 6 + j, isInternational: true, specialistRole: sel.specialistRole || "" });
-        const srWon = Math.random() < Math.min(0.84, Math.max(0.35, 0.60 + srRes.matchContrib));
+        const srWon = Math.random() < Math.min(0.88, Math.max(0.18, p12Rate.sr + p12OppStrengthMod(srOpponents[j]) + srRes.matchContrib));
         if (srWon) srWins++;
         matchLogs.push(`スーパーR第${j + 1}戦(vs${srOpponents[j]}):${srWon ? "⚪勝" : "⚫負"}`);
       }
 
-      const toFinal = srWins >= 2 || (srWins === 1 && (opWins >= 4 || Math.random() < 0.65));
+      const toFinal = srWins >= 2 || (srWins === 1 && (opWins >= 4 || Math.random() < 0.50));
       if (toFinal) {
-        // 決勝戦（第8戦）
+        // 決勝戦（第8戦・ランダム強豪）
+        const finalOpp = pickP12Opp(["アメリカ", "ベネズエラ", "チャイニーズ・タイペイ", "メキシコ", "韓国", "日本"], [selfCountryLabelP12]);
         const fRes = simulateOneTournamentGame(p12Stats, { allowDH: true, gameIndex: 8, isInternational: true, specialistRole: sel.specialistRole || "" });
-        const fWon = Math.random() < Math.min(0.80, Math.max(0.35, 0.56 + fRes.matchContrib));
-        const finalOpp = hcP12 === "TW" ? "侍ジャパン" : "チャイニーズ・タイペイ";
+        const fWon = Math.random() < Math.min(0.84, Math.max(0.16, p12Rate.fin + p12OppStrengthMod(finalOpp) + fRes.matchContrib));
         matchLogs.push(`決勝(vs${finalOpp}):${fWon ? "⚪勝" : "⚫負"}`);
         stageLabel = fWon ? "🏆 世界一" : "🥈 準優勝";
       } else {
-        // 3位決定戦（第8戦）
+        // 3位決定戦（第8戦・ランダム対戦国）
+        const bronzeOpp = pickP12Opp(["アメリカ", "ベネズエラ", "メキシコ", "キューバ", "チャイニーズ・タイペイ", "韓国"], [selfCountryLabelP12]);
         const bRes = simulateOneTournamentGame(p12Stats, { allowDH: true, gameIndex: 8, isInternational: true, specialistRole: sel.specialistRole || "" });
-        const bWon = Math.random() < Math.min(0.82, Math.max(0.38, 0.60 + bRes.matchContrib));
-        matchLogs.push(`3位決定戦(vsベネズエラ):${bWon ? "⚪勝" : "⚫負"}`);
+        const bWon = Math.random() < Math.min(0.84, Math.max(0.20, p12Rate.br + p12OppStrengthMod(bronzeOpp) + bRes.matchContrib));
+        matchLogs.push(`3位決定戦(vs${bronzeOpp}):${bWon ? "⚪勝" : "⚫負"}`);
         stageLabel = bWon ? "🥉 3位" : "4位(スーパーR)";
       }
     }
@@ -2332,27 +2394,38 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
     if (player.isPitcher) {
       const pr = calcPitcherRates(p12Stats);
       const eraNum = parseFloat(pr.era);
-      isGreatP12 = (p12Stats.ipOuts >= 30 && !isNaN(eraNum) && eraNum <= 1.80 && p12Stats.w >= 2)
-        || (p12Stats.ipOuts >= 12 && !isNaN(eraNum) && eraNum <= 1.20 && (p12Stats.sv >= 2 || p12Stats.hld >= 3 || (p12Stats.w + p12Stats.sv + p12Stats.hld >= 3 && p12Stats.so >= 8)));
-      isMvpP12 = (stageLabel === "🏆 世界一") && (
-        (p12Stats.ipOuts >= 36 && !isNaN(eraNum) && eraNum <= 1.25 && p12Stats.w >= 2) ||
-        (p12Stats.ipOuts >= 15 && !isNaN(eraNum) && eraNum <= 0.60 && (p12Stats.sv >= 3 || (p12Stats.w + p12Stats.sv >= 3 && p12Stats.so >= 10)))
+      const greatPitchCand = (p12Stats.ipOuts >= 33 && !isNaN(eraNum) && eraNum <= 1.25 && p12Stats.w >= 2 && p12Stats.so >= 10)
+        || (p12Stats.ipOuts >= 15 && !isNaN(eraNum) && eraNum <= 0.60 && (p12Stats.sv >= 3 || p12Stats.hld >= 4 || (p12Stats.w + p12Stats.sv + p12Stats.hld >= 4 && p12Stats.so >= 9)));
+      const dominantPitchB9 = (p12Stats.ipOuts >= 39 && !isNaN(eraNum) && eraNum <= 0.50 && p12Stats.w >= 2)
+        || (p12Stats.ipOuts >= 18 && !isNaN(eraNum) && eraNum === 0 && p12Stats.sv >= 3);
+      isGreatP12 = greatPitchCand && (dominantPitchB9 || Math.random() < 0.70);
+
+      const mvpPitchCand = (stageLabel === "🏆 世界一") && (
+        (p12Stats.ipOuts >= 39 && !isNaN(eraNum) && eraNum <= 0.80 && p12Stats.w >= 2 && p12Stats.so >= 13) ||
+        (p12Stats.ipOuts >= 18 && !isNaN(eraNum) && eraNum === 0 && p12Stats.sv >= 3 && p12Stats.so >= 10)
       );
+      const dominantPitchMvp = (p12Stats.ipOuts >= 45 && !isNaN(eraNum) && eraNum <= 0.30 && p12Stats.w >= 3);
+      isMvpP12 = mvpPitchCand && (dominantPitchMvp || Math.random() < 0.60);
     } else {
       const br = calcRates(p12Stats);
       const opsNum = parseFloat(br.ops) || 0;
       const avgNum = parseFloat(br.avg) || 0;
-      isGreatP12 = (p12Stats.ab >= 18 && (
-        (opsNum >= 0.980 && p12Stats.rbi >= 5) ||
-        (p12Stats.hr >= 2 && p12Stats.rbi >= 6 && opsNum >= 0.880) ||
-        (avgNum >= 0.370 && p12Stats.h >= 8 && p12Stats.rbi >= 3)
-      )) || (p12Stats.ab >= 16 && avgNum >= 0.333 && p12Stats.sb >= 4);
-      isMvpP12 = (stageLabel === "🏆 世界一") && (p12Stats.ab >= 20 && (
-        (opsNum >= 1.180 && p12Stats.rbi >= 7) ||
-        (p12Stats.hr >= 3 && p12Stats.rbi >= 7 && opsNum >= 1.020) ||
-        (p12Stats.rbi >= 10 && avgNum >= 0.350) ||
-        (avgNum >= 0.430 && p12Stats.h >= 11 && p12Stats.rbi >= 5)
+      const greatBatCand = (p12Stats.ab >= 20 && (
+        (opsNum >= 1.120 && p12Stats.rbi >= 6) ||
+        (p12Stats.hr >= 3 && p12Stats.rbi >= 7 && opsNum >= 0.980) ||
+        (avgNum >= 0.410 && p12Stats.h >= 10 && p12Stats.rbi >= 4)
+      )) || (p12Stats.ab >= 18 && avgNum >= 0.370 && p12Stats.sb >= 5);
+      const dominantBatB9 = p12Stats.ab >= 20 && opsNum >= 1.320 && p12Stats.rbi >= 8;
+      isGreatP12 = greatBatCand && (dominantBatB9 || Math.random() < 0.70);
+
+      const mvpBatCand = (stageLabel === "🏆 世界一") && (p12Stats.ab >= 22 && (
+        (opsNum >= 1.320 && p12Stats.rbi >= 9) ||
+        (p12Stats.hr >= 4 && p12Stats.rbi >= 9 && opsNum >= 1.120) ||
+        (p12Stats.rbi >= 12 && avgNum >= 0.370) ||
+        (avgNum >= 0.470 && p12Stats.h >= 12 && p12Stats.rbi >= 7)
       ));
+      const dominantBatMvp = p12Stats.ab >= 22 && opsNum >= 1.500 && p12Stats.rbi >= 10;
+      isMvpP12 = mvpBatCand && (dominantBatMvp || Math.random() < 0.60);
     }
 
     let rewardBonus = 0;

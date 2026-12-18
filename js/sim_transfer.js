@@ -1,4 +1,4 @@
-function evaluatePostingPetitionApproval(p = player) {
+﻿function evaluatePostingPetitionApproval(p = player) {
   const emptyRes = (reason = "") => ({
     approved: false,
     autoApproved: false,
@@ -31,9 +31,12 @@ function evaluatePostingPetitionApproval(p = player) {
   const tProfPost = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(p.teamKey) : { postingTolerance: 1.0 };
   const tol = tProfPost.postingTolerance || 1.0;
   const age = p.age || 25;
-  const proYear = p.proYear || 1;
+  const rule25Post = typeof getMlb25RuleStatus === "function"
+    ? getMlb25RuleStatus(p, { forNextSeason: true, includeCurrentSeason: !p._inOffseasonWrap })
+    : { isUnder25Rule: (age + 1) < 25 || (p.proYear || 1) < 6, effectiveAge: age + 1, overseasProYears: p.proYear || 1 };
+  const proYear = rule25Post.overseasProYears;
   const isEarlyYears = proYear < 6;
-  const isUnder25Rule = age < 25 || proYear < 6; // MLB 25歳ルール（譲渡金激減）
+  const isUnder25Rule = rule25Post.isUnder25Rule; // MLB 25歳ルール（譲渡金激減）
 
   // 成績参照（今季一軍成績が一定以上あれば今季、シーズン終了後・リセット後なら直近履歴を使用）
   const c1Now = p.current1 || {};
@@ -162,6 +165,8 @@ function evaluatePostingPetitionApproval(p = player) {
     ovrVal,
     age,
     proYear,
+    effectiveAge: rule25Post.effectiveAge,
+    overseasProYears: rule25Post.overseasProYears,
     totalIpOuts,
     totalPitchG,
     totalHits,
@@ -242,6 +247,8 @@ function buildPostingChecklistData(p = player) {
   const age = res.age || p.age || 25;
   const proYear = res.proYear || p.proYear || 1;
   const isOver25RuleOk = !res.isUnder25Rule;
+  const effAgeDisp = res.effectiveAge || (age + 1);
+  const proYrsDisp = res.overseasProYears != null ? res.overseasProYears : proYear;
   const isPitcher = Boolean(p.isPitcher);
   const careerDetail = isPitcher
     ? `現在 ${(res.totalIpOuts / 3).toFixed(1)}回・${res.totalPitchG}登板（目安: ${res.isUnder25Rule ? "250回または120登板" : "500回または220登板"}）`
@@ -266,7 +273,7 @@ function buildPostingChecklistData(p = player) {
     {
       label: "25歳以上 ＆ プロ6年以上（25歳ルール回避）",
       met: isOver25RuleOk,
-      detail: `現在 ${age}歳・プロ${proYear}年目${isOver25RuleOk ? "（大型契約対象）" : (tol >= 1.15 ? "（容認的球団のみ早期特例余地あり）" : "（25歳ルール適用下）")}`
+      detail: `翌季 ${effAgeDisp}歳・海外プロ実働${proYrsDisp}年${isOver25RuleOk ? "（大型契約対象）" : (tol >= 1.15 ? "（容認的球団のみ早期特例余地あり）" : "（25歳ルール適用下）")}`
     },
     {
       label: "通算1軍実績",
@@ -691,13 +698,11 @@ async function openTeamPetitionModal(fromReview = false) {
           recordSeasonHighlight("直訴によりポスティング移籍容認の確約を獲得", { priority: "A", type: "promotion" });
         }
         resTitle = "✨ ポスティング挑戦の確約を獲得！";
-        const proYearsPostWarn = player.leagueMode === "KBO"
-          ? Math.max(player.proYear || 1, player.kboYearsCount || 1)
-          : (player.leagueMode === "CPBL"
-            ? Math.max(player.proYear || 1, player.cpblServiceYears || 1)
-            : (player.proYear || 1));
-        const under25Warn = ((player.age || 25) < 25 || proYearsPostWarn < 6)
-          ? "\n\n※なお、あなたは25歳未満またはプロ実働6年未満のためMLBの「25歳ルール（国際ボーナスプール制限）」が適用され、初年度はマイナー契約からのスタートになります。"
+        const rule25Warn = typeof getMlb25RuleStatus === "function"
+          ? getMlb25RuleStatus(player, { forNextSeason: true, includeCurrentSeason: true })
+          : { isUnder25Rule: ((player.age || 25) + 1) < 25 || (player.proYear || 1) < 6 };
+        const under25Warn = rule25Warn.isUnder25Rule
+          ? "\n\n※なお、あなたは移籍翌季時点で25歳未満または海外プロ実働6年未満のためMLBの「25歳ルール（国際ボーナスプール制限）」が適用され、初年度はマイナー契約からのスタートになります。"
           : "";
         resMsg = `球団フロント（ポスティング姿勢: ${tol >= 1.15 ? "寛容" : (tol <= 0.85 ? "慎重" : "標準")}）がこれまでの成績と貢献を評価し、「今季終了後のポスティングによるMLB挑戦を容認する」と約束してくれました！${under25Warn}`;
       } else {

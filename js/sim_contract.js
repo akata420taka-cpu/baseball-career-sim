@@ -1817,8 +1817,13 @@ function buildContractNegotiationHtml({
   const diffColor = newSal > curSal ? "#15803d" : (newSal < curSal ? "#b91c1c" : "#475569");
   let html = `<div class="salary-modal-card">`;
   html += `<div style="font-size:13.5px; line-height:1.6;">現行：<b>${formatMoney(curSal)}円</b> ➔ 提示：<b style="color:#1e3a8a; font-size:15px;">${formatMoney(newSal)}円</b>（<span style="color:${diffColor}; font-weight:700;">${diffLabel}</span>）`;
-  if (typeof marketValue === "number" && marketValue > 0) {
-    html += `<br><span style="font-size:12px; color:#64748b;">市場評価目安：${formatMoney(marketValue)}円</span>`;
+  if (typeof curSal === "number" && curSal > 0 && typeof newSal === "number") {
+    const pctRaw = ((newSal - curSal) / curSal) * 100;
+    const pctRounded = pctRaw > 0 ? Math.max(1, Math.round(pctRaw)) : (pctRaw < 0 ? Math.min(-1, Math.round(pctRaw)) : 0);
+    const pctLabel = pctRounded > 0
+      ? `+${pctRounded}%アップ`
+      : (pctRounded < 0 ? `${pctRounded}%ダウン` : "現状維持（±0%）");
+    html += `<br><span style="font-size:12px; color:#64748b;">前年比：<b style="color:${diffColor};">${pctLabel}</b></span>`;
   }
   html += `</div>`;
 
@@ -2079,7 +2084,7 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
         title: `📉 減額制限（${limitPct}%）超えの大幅ダウン提示`,
         policyKey: "contract_holdout",
         forceShow: true,
-        text: `【現行】${formatMoney(curSal)}円 ➔ 【提示】${formatMoney(renewal.newSalary)}円（-${actualCutPct}%）\n【市場評価】${formatMoney(renewal.marketValue)}円${warEvalLine ? `\n${warEvalLine}` : ""}\n\n⚠️ 野球協約の減額制限（1億円超40%／1億円以下25%）を超える提示のため、拒否して自由契約（保留者名簿外）を選択できます。`,
+        text: `【現行】${formatMoney(curSal)}円 ➔ 【提示】${formatMoney(renewal.newSalary)}円（-${actualCutPct}%）${warEvalLine ? `\n${warEvalLine}` : ""}\n\n⚠️ 野球協約の減額制限（1億円超40%／1億円以下25%）を超える提示のため、拒否して自由契約（保留者名簿外）を選択できます。`,
         html: cutModalHtml,
         choices: [
           { label: `🙇 減額提示を受け入れて現球団に残留する（年俸${formatMoney(renewal.newSalary)}円）`, value: "stay" },
@@ -2277,7 +2282,7 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
             title: "💬 1回目の保留交渉は平行線",
             policyKey: "contract_holdout",
             forceShow: true,
-            text: `球団側の査定は固く、1回目の保留交渉では上乗せが認められませんでした。\n\n・提示年俸：${formatMoney(newSalary)}円（現行：${formatMoney(curSal)}円 / 市場評価目安：${formatMoney(renewal.marketValue)}円）\n\n提示額で折れてサインするか、さらに納得せず再保留して年をまたぐ【越年交渉（自費キャンプ覚悟）】へ突入するかを選択してください。`,
+            text: `球団側の査定は固く、1回目の保留交渉では上乗せが認められませんでした。\n\n・提示年俸：${formatMoney(newSalary)}円（現行：${formatMoney(curSal)}円 / 前年比：${curSal > 0 ? (newSalary > curSal ? `+${Math.max(1, Math.round(((newSalary - curSal) / curSal) * 100))}%アップ` : (newSalary < curSal ? `${Math.min(-1, Math.round(((newSalary - curSal) / curSal) * 100))}%ダウン` : "現状維持（±0%）")) : "―"}）\n\n提示額で折れてサインするか、さらに納得せず再保留して年をまたぐ【越年交渉（自費キャンプ覚悟）】へ突入するかを選択してください。`,
             choices: [
               { label: `🤝 提示額で折れてサインする（${formatMoney(newSalary)}円）`, value: "accept" },
               { label: "🔥 納得せず再保留（越年交渉へ突入）", value: "over_year" }

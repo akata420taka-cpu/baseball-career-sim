@@ -1,4 +1,4 @@
-/**
+﻿/**
  * NPB1軍での継続的な活躍期間（年数・連続性・主力級シーズン数）を評価する
  */
 function evaluateNpbActiveTrackRecord(p = player, lastSeasonStats = null, lastTitles = []) {
@@ -400,31 +400,16 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
   const keys = getStatKeys(p.isPitcher);
   const ovr = keys.reduce((acc, k) => acc + (p.stats?.[k] || 0), 0) / keys.length;
   const age = p.age || 25;
-  const homeCountry = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(p) : "JP";
-  const isIntlAmateurSubject = homeCountry !== "US" && !p.hasPlayedMLB && p.mlbDraftRound == null;
-  // 独立リーグ・兵役行を除いた NPB / KBO / CPBL 実働完了年数でプロ年数を算出
-  const isMilTeamName = (tn) => {
-    const s = String(tn || "");
-    return s.includes("尚武") || s.includes("兵役") || s.includes("一般現役兵");
-  };
-  const proHistYearsSet = new Set();
-  if (Array.isArray(p.history)) {
-    p.history.forEach((h, idx) => {
-      if (!h || isMilTeamName(h.teamName)) return;
-      const lg = h.leagueMode || (h.isMLB ? "MLB" : "NPB");
-      if (lg === "NPB" || lg === "KBO" || lg === "CPBL") {
-        proHistYearsSet.add(h.year != null ? h.year : `idx_${idx}`);
-      }
-    });
-  }
-  const cubaDomesticProYrs = (homeCountry === "CU" && p.cuDefected) ? (p.cubaDomesticYears || 0) : 0;
-  const proYears = (proHistYearsSet.size > 0
-    ? proHistYearsSet.size
-    : ((p.leagueMode === "JP_INDIE" || p.leagueMode === "NPB_FARM_EXP") ? 0 : (p.proYears ?? p.proYear ?? p.kboYearsCount ?? p.cpblServiceYears ?? 0))) + cubaDomesticProYrs;
+  // 25歳ルール判定は共通関数に統一（独立リーグ・兵役行除外、キューバ国内年数加算を含む）
+  const rule25 = typeof getMlb25RuleStatus === "function"
+    ? getMlb25RuleStatus(p, { forNextSeason: true, includeCurrentSeason: false })
+    : { isIntlAmateurSubject: true, isUnder25Rule: ((p.age || 25) + 1) < 25 || (p.proYear || 1) < 6, effectiveAge: (p.age || 25) + 1, overseasProYears: p.proYear || 1 };
+  const isIntlAmateurSubject = rule25.isIntlAmateurSubject;
+  const proYears = rule25.overseasProYears;
   const originLeague = p.leagueMode === "KBO" ? "KBO" : (p.leagueMode === "CPBL" ? "CPBL" : "NPB");
   const lastTitles = Array.isArray(opts.lastTitles) ? opts.lastTitles : [];
   const hasTitles = lastTitles.length > 0 || (p.totalTitles || 0) > 0;
-  const isRestrictedIntlAmateur = isIntlAmateurSubject && ((age < 25) || (proYears < 6));
+  const isRestrictedIntlAmateur = rule25.isUnder25Rule;
   const agentMultCh = getAgentSalaryMultiplier(p);
   const unprovenMlb3A = isNpbUnprovenForMlb3A(p, opts.lastSeasonStats || null);
   const minimalNpbFor2A = originLeague === "NPB"
@@ -603,6 +588,19 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
       minSal = 15000; maxSal = 45000;
       majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 68) * 4500 + (hasTitles ? 4000 : 0)) * agentMultCh) / 500) * 500));
       years = ovr >= 73 ? 2 : 1;
+    }
+
+    const isRelieverChallenge = Boolean(p.isPitcher && p.pitcherRole && p.pitcherRole !== "SP");
+    if (isRelieverChallenge) {
+      // MLBリリーフ市場は先発・野手よりAAVと年数が抑制される（NPBトップ守護神でも年8〜15億・最大4〜5年規模）
+      const relSalMult = p.pitcherRole === "CP" ? 0.48 : 0.42;
+      const relCap = p.pitcherRole === "CP" ? 150000 : 110000;
+      const relMinFloor = 12000;
+      majorSalary = Math.max(relMinFloor, Math.min(relCap, Math.round((majorSalary * relSalMult) / 500) * 500));
+      minSal = Math.max(relMinFloor, Math.min(majorSalary, Math.round((minSal * relSalMult) / 500) * 500));
+      maxSal = Math.max(majorSalary, Math.min(relCap, Math.round((maxSal * relSalMult) / 500) * 500));
+      const maxRelYears = p.pitcherRole === "CP" ? (age <= 29 ? 5 : (age <= 31 ? 4 : 3)) : (age <= 29 ? 4 : 3);
+      years = Math.min(years, maxRelYears);
     }
 
     if (age >= 34) {
@@ -881,12 +879,10 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     };
   }
 
-  const proYearsForRule = player.leagueMode === "KBO"
-    ? Math.max(player.proYear || 1, player.kboYearsCount || 1)
-    : (player.leagueMode === "CPBL"
-      ? Math.max(player.proYear || 1, player.cpblServiceYears || 1)
-      : (player.proYear || 1));
-  const isUnder25Posting = isPostingMove && ((player.age || 25) < 25 || proYearsForRule < 6);
+  const rule25Fallback = typeof getMlb25RuleStatus === "function"
+    ? getMlb25RuleStatus(player, { forNextSeason: true, includeCurrentSeason: false })
+    : { isUnder25Rule: ((player.age || 25) + 1) < 25 || (player.proYear || 1) < 6 };
+  const isUnder25Posting = isPostingMove && rule25Fallback.isUnder25Rule;
 
   const isStrongVetNriTerms = Boolean(
     (vetPedMlbOffer && (vetPedMlbOffer.hasStrongMlbPedigree || vetPedMlbOffer.hasStrongNpbPedigree || vetPedMlbOffer.isMlbLegendTier || vetPedMlbOffer.hasEliteTopLeaguePedigree))
@@ -1107,17 +1103,44 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
 
     const effWar = Math.max(0.2, projWAR);
     const isMlbStarter = player.isPitcher && !isRelieverMlb;
-    const roleFactorFa = isRelieverMlb ? (isStrongCloserCreds ? 0.85 : 0.68) : (isMlbStarter ? 0.84 : 1.00);
-    const ageFaFactor = faAgeM >= 37 ? 0.64 : (faAgeM >= 35 ? 0.76 : (faAgeM >= 33 ? 0.88 : (faAgeM <= 28 ? 1.08 : 1.00)));
+    // 先発・リリーフそれぞれのMLB FA実相場（エースSP年35〜55億、トップ守護神年15〜26億、ベテランSP年12〜20億）に整合
+    const roleFactorFa = isRelieverMlb ? 1.00 : (isMlbStarter ? 0.98 : 1.00);
+    const ageFaFactor = faAgeM >= 37 ? 0.68 : (faAgeM >= 35 ? (isMlbStarter ? 0.86 : 0.78) : (faAgeM >= 33 ? 0.90 : (faAgeM <= 28 ? 1.08 : 1.00)));
     const ovrFactorFa = Math.max(0.75, Math.min(1.25, 0.92 + (avgAbility - 60) * 0.015));
     const styleFaMult = offerStyle === "SHORT_HIGH" ? 1.12 : (offerStyle === "LONG_STABLE" ? 0.92 : 1.00);
 
     let minAav = 15000, maxAav = 50000, minYrsFa = 1, maxYrsFa = 1, rawFaCenter = 30000;
-    if (effWar >= 4.8) {
+    if (isRelieverMlb) {
+      // リリーフは投球回が少ないためWAR基準を専用設計（トップ守護神で3〜5年・年15〜26億規模）
+      if (effWar >= 1.8 || (isStrongCloserCreds && effWar >= 1.35)) {
+        minAav = 135000; maxAav = 280000;
+        rawFaCenter = 155000 + Math.max(0, effWar - 1.5) * 65000 + (hasRecentTitles ? 25000 : 0);
+        if (faAgeM <= 30) { minYrsFa = 4; maxYrsFa = 5; }
+        else if (faAgeM <= 32) { minYrsFa = 3; maxYrsFa = 4; }
+        else if (faAgeM <= 34) { minYrsFa = 2; maxYrsFa = 3; }
+        else { minYrsFa = 1; maxYrsFa = 2; }
+      } else if (effWar >= 1.0 || isStrongCloserCreds) {
+        minAav = 75000; maxAav = 165000;
+        const relMidRatio = Math.max(0, Math.min(1, (effWar - 0.8) / 1.0));
+        rawFaCenter = 80000 + relMidRatio * 75000;
+        if (faAgeM <= 31) { minYrsFa = 2; maxYrsFa = 4; }
+        else if (faAgeM <= 34) { minYrsFa = 2; maxYrsFa = 3; }
+        else { minYrsFa = 1; maxYrsFa = 2; }
+      } else if (effWar >= 0.45) {
+        minAav = 30000; maxAav = 85000;
+        const relLowRatio = Math.max(0, Math.min(1, (effWar - 0.45) / 0.55));
+        rawFaCenter = 32000 + relLowRatio * 48000;
+        minYrsFa = 1; maxYrsFa = faAgeM <= 32 ? 2 : 1;
+      } else {
+        minAav = 15000; maxAav = 35000;
+        rawFaCenter = 18000 + Math.max(0, effWar - 0.15) * 35000;
+        minYrsFa = 1; maxYrsFa = 1;
+      }
+    } else if (isMlbStarter ? effWar >= 3.8 : effWar >= 4.8) {
       minAav = isMlbStarter ? 300000 : 350000;
       maxAav = isMlbStarter ? 580000 : 800000;
       rawFaCenter = isMlbStarter
-        ? (310000 + (effWar - 4.8) * 85000)
+        ? (335000 + (effWar - 3.8) * 90000 + (hasRecentTitles ? 30000 : 0))
         : (350000 + (effWar - 4.8) * 125000);
       if (isMlbStarter) {
         if (faAgeM <= 28) { minYrsFa = 6; maxYrsFa = 8; }
@@ -1132,18 +1155,26 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
         else if (faAgeM <= 35) { minYrsFa = 2; maxYrsFa = 3; }
         else { minYrsFa = 1; maxYrsFa = 2; }
       }
-    } else if (effWar >= 2.5) {
-      minAav = 150000; maxAav = isMlbStarter ? 330000 : 350000;
-      rawFaCenter = 150000 + ((effWar - 2.5) / 2.3) * 195000;
+    } else if (isMlbStarter ? effWar >= 2.0 : effWar >= 2.5) {
+      minAav = isMlbStarter ? 160000 : 150000;
+      maxAav = isMlbStarter ? 340000 : 350000;
+      rawFaCenter = isMlbStarter
+        ? (165000 + ((effWar - 2.0) / 1.8) * 165000)
+        : (150000 + ((effWar - 2.5) / 2.3) * 195000);
       if (faAgeM <= 28) { minYrsFa = 4; maxYrsFa = 6; }
       else if (faAgeM <= 31) { minYrsFa = 3; maxYrsFa = 5; }
       else if (faAgeM <= 33) { minYrsFa = 2; maxYrsFa = 4; }
       else if (faAgeM <= 35) { minYrsFa = 2; maxYrsFa = 3; }
       else { minYrsFa = 1; maxYrsFa = 2; }
-    } else if (effWar >= 1.1 || (isRelieverMlb && effWar >= 0.70)) {
-      minAav = 50000; maxAav = 150000;
-      const semiRatio = Math.max(0, Math.min(1, (effWar - 0.70) / 1.80));
-      rawFaCenter = 50000 + semiRatio * 95000;
+    } else if (isMlbStarter ? effWar >= 1.0 : effWar >= 1.1) {
+      minAav = isMlbStarter ? 85000 : 50000;
+      maxAav = isMlbStarter ? 190000 : 150000;
+      const semiRatio = isMlbStarter
+        ? Math.max(0, Math.min(1, (effWar - 1.0) / 1.0))
+        : Math.max(0, Math.min(1, (effWar - 0.70) / 1.80));
+      rawFaCenter = isMlbStarter
+        ? (95000 + semiRatio * 85000)
+        : (50000 + semiRatio * 95000);
       if (faAgeM <= 29) { minYrsFa = 2; maxYrsFa = 4; }
       else if (faAgeM <= 33) { minYrsFa = 2; maxYrsFa = 3; }
       else { minYrsFa = 1; maxYrsFa = 2; }
