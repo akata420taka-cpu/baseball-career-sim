@@ -363,8 +363,8 @@ function evaluateSingleSeasonMarketValue(playerObj, stats1, titles = []) {
 
 function getMaxRaiseMultiplier(prevSalary, titlesCount = 0, hasMajorAward = false) {
   if (prevSalary <= 1600) {
-    if (hasMajorAward) return { maxMult: 11.5, hardCap: 9500 };
-    return titlesCount > 0 ? { maxMult: 10.5, hardCap: 8500 } : { maxMult: 3.4, hardCap: 5500 };
+    if (hasMajorAward) return { maxMult: 8.5, hardCap: 9000 };
+    return titlesCount > 0 ? { maxMult: 7.5, hardCap: 7500 } : { maxMult: 4.5, hardCap: 5500 };
   }
   if (prevSalary < 3500) {
     if (hasMajorAward) return { maxMult: 4.2, hardCap: 13500 };
@@ -698,17 +698,25 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
   }
 
   if (tier === "REGULAR") {
-    let baseTarget = 3000 + Math.round(Math.min(1.0, regIdx) * 3200);
+    let baseTarget = 3000 + Math.round(Math.min(1.0, regIdx) * 2800);
     if (regIdx > 1.0) {
-      baseTarget += Math.round((regIdx - 1.0) * 7500);
+      baseTarget += Math.round((regIdx - 1.0) * 3800);
     }
     if (hasMajorAward || (titlesCount >= 2 && w0 >= 3.5)) {
-      baseTarget = Math.max(baseTarget, 9000);
+      baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 7500 : 9000);
     } else if (titlesCount >= 1 && w0 >= 2.8) {
-      baseTarget = Math.max(baseTarget, 6500);
+      baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 6000 : 6500);
     }
     const minRaise = 1200 + Math.round(Math.min(1.2, regIdx) * 1800);
-    const capCeiling = Math.max(6000, Math.round(baseTarget * 1.35));
+    let capCeiling = Math.max(6000, Math.round(baseTarget * 1.25));
+    if (prevSalary <= 1600) {
+      const firstBreakMax = hasMajorAward ? 9000 : (titlesCount >= 1 ? 7500 : 5800);
+      baseTarget = Math.min(baseTarget, firstBreakMax);
+      capCeiling = Math.min(capCeiling, firstBreakMax);
+    } else if (prevSalary < 3500) {
+      const secondBreakMax = hasMajorAward ? 13000 : (titlesCount >= 1 ? 11000 : 8800);
+      capCeiling = Math.min(capCeiling, secondBreakMax);
+    }
 
     const scaledTarget = roundSal(baseTarget * scale);
     const scaledMinRaise = roundSal(minRaise * scale);
@@ -905,7 +913,10 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       marketWeight = Math.max(marketWeight, 0.41);
     }
     if (earlyPlan.tier === "REGULAR") {
-      marketWeight = Math.max(marketWeight, (hasMajorAward || titlesCount >= 1 || w0 >= 3.5) ? 0.68 : 0.56);
+      const regMinW = prevSalary <= 1600
+        ? ((hasMajorAward || titlesCount >= 1 || w0 >= 3.5) ? 0.50 : 0.44)
+        : ((hasMajorAward || titlesCount >= 1 || w0 >= 3.5) ? 0.68 : 0.56);
+      marketWeight = Math.max(marketWeight, regMinW);
     } else if (earlyPlan.tier === "SEMI_REGULAR") {
       marketWeight = Math.max(marketWeight, 0.48);
     } else if (earlyPlan.tier === "BENCH") {
@@ -2545,4 +2556,3 @@ function applyNpbStayOffer(stayOffer, logPrefix = "") {
   const diffTxt = diff > 0 ? `（▲ ${formatMoney(diff)} アップ）` : (diff < 0 ? `（▼ ${formatMoney(Math.abs(diff))} ダウン）` : "（現状維持）");
   return `${logPrefix} 来季契約：<b>${stayOffer.label}</b> ${diffTxt}<br>`;
 }
-

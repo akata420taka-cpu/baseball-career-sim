@@ -990,15 +990,6 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     totalText = safeFormatEventMoney(totalNum);
   }
   if (Number.isFinite(salaryNum) && !salaryText) salaryText = safeFormatEventMoney(salaryNum);
-  if ((leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL" || leagueCode === "NPB2軍" || (leagueCode === "MLB" && !isMinorOffer && !isSplitContract))
-      && !diffText && Number.isFinite(salaryNum)
-      && typeof player !== "undefined" && player && typeof player.salary === "number" && Number.isFinite(player.salary) && player.salary > 0) {
-    const salDiffMan = Math.round(salaryNum - player.salary);
-    if (salDiffMan > 0) diffText = `▲${safeFormatEventMoney(salDiffMan)}`;
-    else if (salDiffMan < 0) diffText = `▼${safeFormatEventMoney(Math.abs(salDiffMan))}`;
-    else diffText = "現状維持";
-  }
-
   // 育成 / マイナー / 外国人枠等の所属枠ラベル決定
   const isIkusei = Boolean(c.isIkusei || offerObj.isIkuseiOffer || offerObj.isIkusei || offerObj.isIkuseiContract || wrapperType === "IKUSEI" || /育成・|育成契約|育成枠|育成オファー|育成洋將/.test(rawLabel));
   const isSplitContract = Boolean(
@@ -1019,6 +1010,15 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
       /マイナー契約|招待選手|マイナー招待/.test(rawLabel)
     )
   );
+
+  if ((leagueCode === "NPB" || leagueCode === "KBO" || leagueCode === "CPBL" || leagueCode === "NPB2軍" || (leagueCode === "MLB" && !isMinorOffer && !isSplitContract))
+      && !diffText && Number.isFinite(salaryNum)
+      && typeof player !== "undefined" && player && typeof player.salary === "number" && Number.isFinite(player.salary) && player.salary > 0) {
+    const salDiffMan = Math.round(salaryNum - player.salary);
+    if (salDiffMan > 0) diffText = `▲${safeFormatEventMoney(salDiffMan)}`;
+    else if (salDiffMan < 0) diffText = `▼${safeFormatEventMoney(Math.abs(salDiffMan))}`;
+    else diffText = "現状維持";
+  }
 
   let slotTag = "";
   let slotClass = "";
@@ -1520,6 +1520,14 @@ function triggerEvent(evData) {
   _eventModalTail = new Promise((res) => { releaseLock = res; });
 
   return prevTail.then(() => new Promise((resolve) => {
+    const safeReleaseLock = () => {
+      if (releaseLock) {
+        const rel = releaseLock;
+        releaseLock = null;
+        rel();
+      }
+    };
+    try {
     const choices = Array.isArray(evData.choices) ? evData.choices : [];
     const currentFundsRaw = typeof getFunds === "function" ? getFunds() : 0;
     const currentFunds = typeof currentFundsRaw === "number" && Number.isFinite(currentFundsRaw) ? currentFundsRaw : 0;
@@ -1882,6 +1890,13 @@ function triggerEvent(evData) {
     }
     const modalEl = document.getElementById("eventModal");
     if (modalEl) modalEl.style.display = "flex";
+    } catch (err) {
+      console.error("[triggerEvent] modal render error:", err);
+      const modalEl = document.getElementById("eventModal");
+      if (modalEl) modalEl.style.display = "none";
+      safeReleaseLock();
+      resolve(null);
+    }
   }));
 }
 
