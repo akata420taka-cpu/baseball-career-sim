@@ -1206,7 +1206,9 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
           overProb = Math.max(0.35, Math.min(0.55, overProb));
           const triggered = Math.random() < overProb;
           const severityRatio = Math.max(0, Math.min(1, 1 - (marketValue / Math.max(1, legalFloor))));
-          const ratio = Math.max(0.50, Math.min(0.70, 0.50 + severityRatio * 0.14 + Math.random() * 0.06));
+          const ratio = prevSalary > 10000
+            ? Math.max(0.50, Math.min(0.70, 0.50 + severityRatio * 0.14 + Math.random() * 0.06))
+            : Math.max(0.38, Math.min(0.58, 0.38 + severityRatio * 0.14 + Math.random() * 0.06));
           playerObj._offseasonOverLimitCutCache = {
             year: curCalYr,
             prevSalary,

@@ -9826,7 +9826,8 @@ function formatCareerStatsShareText(pObj, amObj = null) {
     primaryPos !== p.posKey
   );
   const posBase = isDifferentPrimary ? `${curPos} / 主:${primaryPos}` : curPos;
-  const posText = posBase + (subs.length > 0 ? `（サブ:${subs.join(",")}）` : "");
+  const filteredSubs = subs.filter(sp => sp && sp !== curPos && sp !== primaryPos && sp !== p.posName && sp !== p.posKey);
+  const posText = posBase + (filteredSubs.length > 0 ? `（サブ:${filteredSubs.join(",")}）` : "");
 
   const lines = [];
   lines.push(`【選手成績レポート】${p.name}（${p.nationality || "JPN"} / ${posText}）`);
@@ -9849,7 +9850,8 @@ function formatCareerStatsShareText(pObj, amObj = null) {
       const note = Array.isArray(h.titles) && h.titles.length > 0
         ? h.titles.map(t => typeof t === "string" ? t : (t.n || t.name || "")).filter(Boolean).join(",")
         : (h._isCurrent ? "進行中" : "-");
-      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${h.role || "-"} | ${h.ovr ?? "-"} | ${s.g || 0} | ${pa} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} | ${uzr} | ${war} | ${note} |`);
+      const roleDisp = (s.g || 0) > 0 ? (h.role || "-") : "-";
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${pa} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} | ${uzr} | ${war} | ${note} |`);
     });
   } else {
     lines.push("| 年度 | 年齢 | 所属 | 年俸 | 役割 | OVR | 登板 | 先発 | 投球回 | 勝-敗 | HLD | SV | 防御率 | 奪三振 | 四球 | WHIP | WAR | 特記 |");
@@ -9862,7 +9864,8 @@ function formatCareerStatsShareText(pObj, amObj = null) {
       const note = Array.isArray(h.titles) && h.titles.length > 0
         ? h.titles.map(t => typeof t === "string" ? t : (t.n || t.name || "")).filter(Boolean).join(",")
         : (h._isCurrent ? "進行中" : "-");
-      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${h.role || "-"} | ${h.ovr ?? "-"} | ${s.g || 0} | ${s.gs || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.hld || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} | ${war} | ${note} |`);
+      const roleDisp = (s.g || 0) > 0 ? (h.role || "-") : "-";
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${s.gs || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.hld || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} | ${war} | ${note} |`);
     });
   }
 

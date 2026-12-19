@@ -10,6 +10,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
   const teamDisp = oldTeamName || getTeamInfo(player.teamKey).name;
   const teamTenureYears = (player.history || []).filter(h => h && h.teamName === teamDisp).length;
   let preRolledFarmExpOffers = null;
+  let npbReleaseRates = null;
 
   // NPB外国人選手（日本人枠未取得）が戦力外（契約非更新）になった場合は、
   // 功労者引退勧告・育成再契約・合同トライアウトではなく、毎年の自由契約（保留者名簿外）と同じ流れ（ただし現球団残留なし）へ進む
@@ -368,12 +369,17 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
 
     const offers = [];
     if ((gotFaReg || gotFaIk) && availableTeams.length > 0) {
+      const prevSalFa = Number(player.salary || 0);
+      const cutPrevAnchor = prevSalFa >= 30000
+        ? Math.round(prevSalFa * 0.35)
+        : (prevSalFa >= 10000 ? Math.round(prevSalFa * 0.44) : Math.round(prevSalFa * 0.48));
+      const cutEvalRaw = evaluation || (1500 + Math.max(0, avgStat - 45) * 450);
       const baseEval = isIkuseiReject
         ? Math.max(500, Math.min(1800, Math.round((player.salary || 700) * 0.78 + Math.max(0, avgStat - 48) * 90)))
         : (isRecommendReject
           ? Math.max(1200, Math.min(6000, Math.round((player.salary || 3000) * 0.28 + Math.max(0, avgStat - 42) * 180)))
-          : Math.max(1500, evaluation || (1500 + Math.max(0, avgStat - 45) * 450)));
-      const minOfferSal = isIkuseiReject ? 500 : 1200;
+          : Math.max(1800, Math.round(Math.max(cutEvalRaw, cutPrevAnchor * 0.85, cutEvalRaw * 0.50 + cutPrevAnchor * 0.50))));
+      const minOfferSal = isIkuseiReject ? 500 : (isRecommendReject ? 1200 : Math.max(1500, Math.round((prevSalFa * 0.30) / 100) * 100));
       const pickupEvalFa = typeof getSenryokugaiPickupEvalReason === "function" ? getSenryokugaiPickupEvalReason(player) : null;
       const scoutReasonTxt = (pickupEvalFa && pickupEvalFa.text) || formatCompactScoutReason(getPlayerScoutReason(player));
       const pickupBadgesFa = (pickupEvalFa && pickupEvalFa.tag) ? [{ text: pickupEvalFa.tag, cls: "badge-positive" }] : undefined;
@@ -383,7 +389,8 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
         const pushRegFaOffer = (tk) => {
           const t = teamsData[tk];
           const unit = baseEval < 1000 ? 50 : 100;
-          const offeredSal = Math.max(minOfferSal, Math.min(25000, Math.round((baseEval * (0.75 + Math.random() * 0.35)) / unit) * unit));
+          const faMult = (!isIkuseiReject && !isRecommendReject) ? (0.85 + Math.random() * 0.30) : (0.75 + Math.random() * 0.35);
+          const offeredSal = Math.max(minOfferSal, Math.min(25000, Math.round((baseEval * faMult) / unit) * unit));
           offers.push({
             teamKey: tk,
             years: 1,
