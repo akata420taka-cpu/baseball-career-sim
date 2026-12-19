@@ -2249,8 +2249,8 @@ function getTypeCardEntries(isPitcher) {
     { value: "defender",   title: "🛡️ 守備職人",           desc: "守備と肩力○" },
     { value: "athlete",    title: "🌟 アスリート",         desc: "身体能力○・走攻守型" },
     { value: "allRounder", title: "⚖️ バランス型",         desc: "総合力○・万能型" },
-    { value: "obpMaster",  title: "👁️ 出塁の鬼",           desc: "選球眼極振り・四球と出塁率" },
-    { value: "powerSpeed", title: "⚡ 核弾頭スラッガー",   desc: "パワー＆走力・トリプルスリー" }
+    { value: "obpMaster",  title: "👁️ 出塁の鬼",           desc: "選球眼極振り" },
+    { value: "powerSpeed", title: "⚡ 核弾頭スラッガー",   desc: "パワー＆走力" }
   ];
 }
 
@@ -2517,6 +2517,51 @@ function renderCreatePreview() {
   }).join("");
 }
 
+const DAILY_GENIUS_STORAGE_KEY = "gbc_daily_genius_used_date";
+
+function getDailyGeniusTodayKey() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function isDailyGeniusAvailable() {
+  try {
+    return localStorage.getItem(DAILY_GENIUS_STORAGE_KEY) !== getDailyGeniusTodayKey();
+  } catch (e) {
+    return true;
+  }
+}
+
+function markDailyGeniusUsed() {
+  try {
+    localStorage.setItem(DAILY_GENIUS_STORAGE_KEY, getDailyGeniusTodayKey());
+  } catch (e) {}
+  renderDailyGeniusButton();
+}
+
+function renderDailyGeniusButton() {
+  const btn = document.getElementById("dailyGeniusStartBtn");
+  if (!btn) return;
+  const avail = isDailyGeniusAvailable();
+  btn.disabled = !avail;
+  if (avail) {
+    btn.textContent = "🌟 1日1回限定：天才確定でスタート";
+    btn.style.background = "linear-gradient(135deg, #f59e0b, #d97706)";
+    btn.style.color = "#ffffff";
+    btn.style.cursor = "pointer";
+    btn.style.opacity = "1";
+  } else {
+    btn.textContent = "🌟 本日の天才確定は使用済み（明日0:00リセット）";
+    btn.style.background = "#cbd5e1";
+    btn.style.color = "#475569";
+    btn.style.cursor = "not-allowed";
+    btn.style.opacity = "0.85";
+  }
+}
+
 function ensureCreateScreenExtensions() {
   const latamEnabled = typeof isLatamCareerRoutesEnabled === "function" && isLatamCareerRoutesEnabled();
   const natSelect = document.getElementById("inputNationality");
@@ -2548,6 +2593,16 @@ function ensureCreateScreenExtensions() {
   }
 
   const startBtn = document.getElementById("startCareerBtn");
+  if (startBtn && !document.getElementById("dailyGeniusStartWrap")) {
+    const gWrap = document.createElement("div");
+    gWrap.id = "dailyGeniusStartWrap";
+    gWrap.style.cssText = "margin: 8px 0 6px 0;";
+    gWrap.innerHTML = `<button type="button" id="dailyGeniusStartBtn" onclick="startHighSchool({ forceGenius: true })" style="width:100%; padding:10px 14px; border:none; border-radius:8px; font-size:13.5px; font-weight:800; cursor:pointer; transition:opacity 0.15s;"></button>`;
+    startBtn.parentNode.insertBefore(gWrap, startBtn);
+  }
+  if (typeof renderDailyGeniusButton === "function") {
+    renderDailyGeniusButton();
+  }
   if (startBtn && !document.getElementById("challengeAgentSetupBox")) {
     const box = document.createElement("div");
     box.id = "challengeAgentSetupBox";
@@ -2991,8 +3046,8 @@ function onPositionSelectChange() {
       <option value="defender">守備職人（守備力・肩力特化）</option>
       <option value="athlete">アスリート（身体能力重視・走攻守の素材型）</option>
       <option value="allRounder">バランス型（弱点の少ない万能タイプ）</option>
-      <option value="obpMaster">出塁の鬼（選球眼特化・四球と高出塁率の1・2番型）</option>
-      <option value="powerSpeed">核弾頭スラッガー（パワー＆走力両立・トリプルスリー型）</option>
+      <option value="obpMaster">出塁の鬼（選球眼極振り）</option>
+      <option value="powerSpeed">核弾頭スラッガー（パワー＆走力）</option>
     `;
   }
   if (Array.from(typeSelect.options).some(o => o.value === prevType)) {
@@ -4300,31 +4355,24 @@ async function resetGame() {
   if (isProcessing) return;
   isProcessing = true;
   try {
-    const ok = await showConfirmModal(
-      "🔄 最初からやり直す",
-      "本当に最初からやり直しますか？\n現在のプレイデータ（およびオートセーブ）はすべて失われます。",
-      "やり直す",
-      "キャンセル"
-    );
-    if (ok) {
-      clearSaveData();
-      currentPhase = "create";
-      player = {};
-      amateur = {};
-      document.getElementById("gameScreen").style.display = "none";
-      document.getElementById("amateurScreen").style.display = "none";
-      document.getElementById("retirementScreen").style.display = "none";
-      document.getElementById("resetBtn").style.display = "none";
-      document.getElementById("createScreen").style.display = "block";
-      document.getElementById("gameLog").innerHTML = "試合を行うとここに実況と成長イベントが表示されます。";
-      if (typeof initCreateScreenCards === "function") initCreateScreenCards();
-      if (typeof restoreLastStartSettingsToUI === "function") restoreLastStartSettingsToUI();
-      if (typeof switchMobileProTab === "function") switchMobileProTab("home");
-      if (typeof switchTab === "function") switchTab("1軍");
-      currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
-      renderResumeBanner();
-      renderArchiveSection();
-    }
+    clearSaveData();
+    currentPhase = "create";
+    player = {};
+    amateur = {};
+    document.getElementById("gameScreen").style.display = "none";
+    document.getElementById("amateurScreen").style.display = "none";
+    document.getElementById("retirementScreen").style.display = "none";
+    document.getElementById("resetBtn").style.display = "none";
+    document.getElementById("createScreen").style.display = "block";
+    document.getElementById("gameLog").innerHTML = "試合を行うとここに実況と成長イベントが表示されます。";
+    if (typeof initCreateScreenCards === "function") initCreateScreenCards();
+    if (typeof restoreLastStartSettingsToUI === "function") restoreLastStartSettingsToUI();
+    if (typeof renderDailyGeniusButton === "function") renderDailyGeniusButton();
+    if (typeof switchMobileProTab === "function") switchMobileProTab("home");
+    if (typeof switchTab === "function") switchTab("1軍");
+    currentArchiveDisplayLimit = ARCHIVE_PAGE_SIZE;
+    renderResumeBanner();
+    renderArchiveSection();
   } finally {
     isProcessing = false;
   }

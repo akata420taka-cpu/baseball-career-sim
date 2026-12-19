@@ -1,5 +1,10 @@
-async function startHighSchool() {
+async function startHighSchool(options = {}) {
   if (isProcessing) return;
+  const wantDailyGenius = Boolean(options && options.forceGenius);
+  if (wantDailyGenius && typeof isDailyGeniusAvailable === "function" && !isDailyGeniusAvailable()) {
+    if (typeof renderDailyGeniusButton === "function") renderDailyGeniusButton();
+    return;
+  }
   isProcessing = true;
   try {
     const existingSave = loadGameState();
@@ -41,7 +46,11 @@ async function startHighSchool() {
     const initStats = {};
     const statsKeys = getStatKeys(isPitcher);
 
-    const isGenius = Math.random() < 0.04;
+    let isGenius = Math.random() < 0.04;
+    if (wantDailyGenius && (typeof isDailyGeniusAvailable !== "function" || isDailyGeniusAvailable())) {
+      isGenius = true;
+      if (typeof markDailyGeniusUsed === "function") markDailyGeniusUsed();
+    }
     // 選手ごとの素質バイアス（上下に広く分布させ、伸び悩む控え級〜球界を代表する怪物級まで幅を出す）
     const playerTalentShift = Math.round(((Math.random() + Math.random()) / 2 - 0.5) * 40);
 
