@@ -1291,6 +1291,7 @@ const ARCHIVE_HEAVY_OMIT_KEYS = new Set([
 const ARCHIVE_KEEP_ZERO_OR_FALSE_KEYS = new Set([
   "isPitcher",
   "careerScore",
+  "scoreFormulaVersion",
   "totalSalary",
   "proYear",
   "age",
@@ -1929,15 +1930,175 @@ function resolveArchiveEntryDetails(entry) {
  * 歴代選手アーカイブを読み込む（スコア降順・上限超過データも安全に保持）。
  * @returns {Array<object>}
  */
+const CAREER_SCORE_FORMULA_VERSION = 3;
+
+function calcArchiveSalaryScoreV2(totalSalaryMan) {
+  if (typeof calcCareerSalaryScore === "function") {
+    return calcCareerSalaryScore(totalSalaryMan);
+  }
+  const s = Math.max(0, Number(totalSalaryMan) || 0);
+  let pt = 0;
+  pt += Math.min(s, 100000) * 0.45;
+  if (s > 100000) pt += Math.min(s - 100000, 400000) * 0.18;
+  if (s > 500000) pt += Math.min(s - 500000, 1500000) * 0.05;
+  if (s > 2000000) pt += (s - 2000000) * 0.01;
+  return Math.min(280000, pt);
+}
+
+function getArchiveLeagueMultV2(leagueMode, isPitcher = false) {
+  if (typeof getCareerScoreLeagueMultiplier === "function") {
+    return getCareerScoreLeagueMultiplier(leagueMode, isPitcher);
+  }
+  const lg = String(leagueMode || "NPB").toUpperCase();
+  if (lg === "MLB") return isPitcher ? 1.65 : 1.45;
+  if (lg === "NPB") return 1.00;
+  if (lg === "KBO") return 0.78;
+  if (lg === "CPBL") return 0.65;
+  if (lg === "JP_INDIE" || lg === "NPB_FARM_EXP") return 0.20;
+  return 1.00;
+}
+
+function recalculateArchiveEntryScoreV2(item) {
+  if (!item || typeof item !== "object") return 0;
+  if (item.isAmateurRetire || (Number(item.proYear || 0) <= 0 && String(item.teamName || "").includes("アマ"))) {
+    return Number.isFinite(Number(item.careerScore)) ? Math.max(0, Math.floor(Number(item.careerScore))) : 0;
+  }
+  const safeNum = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const sumStr = String(item.statsSummaryText || "");
+  const isP = typeof item.isPitcher === "boolean"
+    ? item.isPitcher
+    : (/勝.*敗|奪三振|振/.test(sumStr) || ["投手", "先発", "中継ぎ", "抑え", "SP", "RP", "CP"].some(k => String(item.posName || "").includes(k)));
+
+  let score = calcArchiveSalaryScoreV2(safeNum(item.totalSalary));
+  const hist = Array.isArray(item.seasonHistory) ? item.seasonHistory : [];
+
+  if (hist.length > 0) {
+    const yearsWithNonTot = new Set(hist.filter(r => r && !r.tot && r.y).map(r => r.y));
+    let weightedTitles = 0;
+    let rawTitlesInHist = 0;
+    let leagueChampsFromHist = 0;
+    let champBonusFromHist = 0;
+    const seenLeagueChampYear = new Set();
+    const seenChampYear = new Set();
+
+    hist.forEach(row => {
+      if (!row || typeof row !== "object") return;
+      if (row.tot && yearsWithNonTot.has(row.y)) return;
+      const tm = String(row.tm || "");
+      if (tm.includes("兵役") || tm.includes("尚武")) return;
+
+      const lg = String(row.lg || "NPB").toUpperCase();
+      const mult = getArchiveLeagueMultV2(lg, isP);
+      const s1 = row.s1 || {};
+      let rawStat = 0;
+      if (isP) {
+        rawStat += safeNum(s1.w) * 1180;
+        rawStat += safeNum(s1.sv) * 1800;
+        rawStat += safeNum(s1.hld) * 1500;
+        rawStat += safeNum(s1.so) * 80;
+        rawStat += Math.floor(safeNum(s1.ipOuts) / 3) * 65;
+        rawStat += safeNum(s1.g) * 120;
+        rawStat += safeNum(s1.noHitters) * 35000;
+        rawStat += safeNum(s1.perfectGames) * 70000;
+      } else {
+        rawStat += safeNum(s1.h) * 95;
+        rawStat += safeNum(s1.hr) * 375;
+        rawStat += safeNum(s1.rbi) * 80;
+        rawStat += safeNum(s1.sb) * 95;
+        rawStat += safeNum(s1.g) * 28;
+      }
+      score += rawStat * mult;
+
+      const w = Number(row.war);
+      if (Number.isFinite(w) && w > 0) {
+        score += w * 6800 * mult;
+      }
+
+      if (Array.isArray(row.t)) {
+        row.t.forEach(t => {
+          const tn = typeof t === "string" ? t : (t && (t.n || t.name) ? (t.n || t.name) : "");
+          if (!tn || tn.startsWith("兵役完了")) return;
+          rawTitlesInHist++;
+          weightedTitles += mult;
+        });
+      }
+
+      const yKey = `${row.y || ""}:${lg}`;
+      if (row.rk === 1 && !seenLeagueChampYear.has(yKey)) {
+        seenLeagueChampYear.add(yKey);
+        leagueChampsFromHist++;
+      }
+      if (row.wc && !seenChampYear.has(yKey)) {
+        seenChampYear.add(yKey);
+        if (lg === "MLB") champBonusFromHist += 22000;
+        else if (lg === "KBO") champBonusFromHist += 10500;
+        else if (lg === "CPBL") champBonusFromHist += 8500;
+        else champBonusFromHist += 13000;
+      }
+    });
+
+    const extraTitles = Math.max(0, safeNum(item.titlesCount ?? item.totalTitles) - rawTitlesInHist);
+    score += (weightedTitles + extraTitles) * 13000;
+    score += leagueChampsFromHist * 8000 + champBonusFromHist;
+  } else {
+    const c1 = item.career1 && typeof item.career1 === "object" ? item.career1 : null;
+    if (isP) {
+      const w = safeNum(item.wins ?? (c1 ? c1.w : (sumStr.match(/(\d+)勝/) || [])[1]));
+      const sv = safeNum(item.saves ?? (c1 ? c1.sv : (sumStr.match(/(\d+)S/) || [])[1]));
+      const hld = safeNum(item.holds ?? (c1 ? c1.hld : (sumStr.match(/(\d+)H/) || [])[1]));
+      const so = safeNum(item.so ?? (c1 ? c1.so : (sumStr.match(/(\d+)振/) || [])[1]));
+      const g = safeNum(item.games ?? (c1 ? c1.g : 0));
+      const ip = c1 && safeNum(c1.ipOuts) > 0 ? Math.floor(safeNum(c1.ipOuts) / 3) : 0;
+      score += w * 1000 + sv * 1520 + hld * 1250 + so * 68 + ip * 52 + g * 90;
+    } else {
+      const h = safeNum(item.hits ?? (c1 ? c1.h : (sumStr.match(/(\d+)安/) || [])[1]));
+      const hr = safeNum(item.hr ?? (c1 ? c1.hr : (sumStr.match(/(\d+)本/) || [])[1]));
+      const rbi = safeNum(item.rbi ?? (c1 ? c1.rbi : (sumStr.match(/(\d+)点/) || [])[1]));
+      const sb = safeNum(item.sb ?? (c1 ? c1.sb : 0));
+      const g = safeNum(item.games ?? (c1 ? c1.g : 0));
+      score += h * 110 + hr * 420 + rbi * 90 + sb * 105 + g * 32;
+    }
+    score += safeNum(item.titlesCount ?? item.totalTitles) * 13000;
+    score += safeNum(item.championshipsCount) * 10000;
+  }
+
+  const milestones = safeNum(item.milestonesCount) + safeNum(item.rareMilestonesCount);
+  score += milestones * 4000;
+  return Math.max(0, Math.floor(score));
+}
+
 function loadArchive() {
   try {
     const raw = localStorage.getItem(ARCHIVE_STORAGE_KEY);
     if (!raw) return [];
     const list = JSON.parse(raw);
     if (!Array.isArray(list)) return [];
-    return list
+    let migrated = false;
+    const validList = list
       .filter(item => item && typeof item === "object" && !Array.isArray(item))
+      .map(item => {
+        if (item.scoreFormulaVersion !== CAREER_SCORE_FORMULA_VERSION) {
+          migrated = true;
+          return {
+            ...item,
+            careerScore: recalculateArchiveEntryScoreV2(item),
+            scoreFormulaVersion: CAREER_SCORE_FORMULA_VERSION
+          };
+        }
+        return item;
+      })
       .sort((a, b) => (b.careerScore || 0) - (a.careerScore || 0));
+    if (migrated) {
+      try {
+        localStorage.setItem(ARCHIVE_STORAGE_KEY, JSON.stringify(validList));
+      } catch (saveErr) {
+        console.warn("アーカイブ新スコア自動移行の保存に失敗しました:", saveErr);
+      }
+    }
+    return validList;
   } catch (err) {
     console.warn("アーカイブ読み込みに失敗しました:", err);
     return [];
@@ -1952,6 +2113,7 @@ function loadArchive() {
 function savePlayerToArchive(entry) {
   try {
     const normalizedEntry = sanitizeArchiveEntry(entry);
+    if (normalizedEntry && normalizedEntry.scoreFormulaVersion !== CAREER_SCORE_FORMULA_VERSION) normalizedEntry.scoreFormulaVersion = CAREER_SCORE_FORMULA_VERSION;
     if (!normalizedEntry) return 0;
 
     const existing = loadArchive();

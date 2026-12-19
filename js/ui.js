@@ -8854,6 +8854,8 @@ function processRetirement() {
     if (!isAmateurRetire && leg) {
       const legacyScore = resolveArchiveScoreValue({
         careerScore: finalScore,
+      scoreFormulaVersion: 3,
+        scoreFormulaVersion: 3,
         totalSalary: tSalary,
         hits: c1.h || 0,
         hr: c1.hr || 0,
@@ -9317,6 +9319,7 @@ function processRetirement() {
       proYear: player.proYear,
       age: player.age,
       careerScore: finalScore,
+      scoreFormulaVersion: 3,
       totalSalary: tSalary,
       hits: c1.h || 0,
       hr: c1.hr || 0,
@@ -10151,7 +10154,7 @@ const ARCHIVE_SCORE_TIERS = [
   {
     key: "legend",
     label: "伝説級",
-    minScore: 350000,
+    minScore: 1000000,
     cardBorder: "1.5px solid #d97706",
     cardBorderLeft: "4px solid #b45309",
     cardBg: "linear-gradient(135deg, #ffffff 0%, #fef6d8 100%)",
@@ -10162,7 +10165,7 @@ const ARCHIVE_SCORE_TIERS = [
   {
     key: "star",
     label: "好成績",
-    minScore: 150000,
+    minScore: 450000,
     cardBorder: "1.5px solid #f59e0b",
     cardBorderLeft: "4px solid #f59e0b",
     cardBg: "linear-gradient(135deg, #ffffff 0%, #fffbeb 100%)",
@@ -10173,7 +10176,7 @@ const ARCHIVE_SCORE_TIERS = [
   {
     key: "solid",
     label: "主力・中堅",
-    minScore: 50000,
+    minScore: 150000,
     cardBorder: "1px solid #93c5fd",
     cardBorderLeft: "4px solid #3b82f6",
     cardBg: "linear-gradient(135deg, #ffffff 0%, #f8fbff 100%)",
@@ -10221,7 +10224,9 @@ function resolveArchiveScoreValue(scoreOrItem) {
     return Number.isFinite(n) && n > 0 ? n : 0;
   };
 
-  let est = safeNum(scoreOrItem.totalSalary) * 0.35;
+  let est = typeof calcCareerSalaryScore === "function"
+    ? calcCareerSalaryScore(safeNum(scoreOrItem.totalSalary))
+    : Math.min(280000, safeNum(scoreOrItem.totalSalary) * 0.45);
   const c1 = scoreOrItem.career1 && typeof scoreOrItem.career1 === "object" ? scoreOrItem.career1 : null;
   if (isP) {
     const w = safeNum(scoreOrItem.wins ?? (c1 ? c1.w : (sumStr.match(/(\d+)勝/) || [])[1]));
@@ -10230,23 +10235,23 @@ function resolveArchiveScoreValue(scoreOrItem) {
     const so = safeNum(scoreOrItem.so ?? (c1 ? c1.so : (sumStr.match(/(\d+)振/) || [])[1]));
     const g = safeNum(scoreOrItem.games ?? (c1 ? c1.g : 0));
     const ip = c1 && safeNum(c1.ipOuts) > 0 ? Math.floor(safeNum(c1.ipOuts) / 3) : 0;
-    est += w * 650 + sv * 420 + hld * 320 + so * 45 + ip * 35 + g * 20;
+    est += w * 1000 + sv * 1520 + hld * 1250 + so * 68 + ip * 52 + g * 90;
   } else {
     const h = safeNum(scoreOrItem.hits ?? (c1 ? c1.h : (sumStr.match(/(\d+)安/) || [])[1]));
     const hr = safeNum(scoreOrItem.hr ?? (c1 ? c1.hr : (sumStr.match(/(\d+)本/) || [])[1]));
     const rbi = safeNum(scoreOrItem.rbi ?? (c1 ? c1.rbi : (sumStr.match(/(\d+)点/) || [])[1]));
     const sb = safeNum(scoreOrItem.sb ?? (c1 ? c1.sb : 0));
     const g = safeNum(scoreOrItem.games ?? (c1 ? c1.g : 0));
-    est += h * 60 + hr * 220 + rbi * 50 + sb * 50 + g * 15;
+    est += h * 110 + hr * 420 + rbi * 90 + sb * 105 + g * 32;
   }
 
   const titles = safeNum(scoreOrItem.titlesCount ?? scoreOrItem.totalTitles);
   const milestones = safeNum(scoreOrItem.milestonesCount) + safeNum(scoreOrItem.rareMilestonesCount);
   const champs = safeNum(scoreOrItem.championshipsCount);
-  est += titles * 5000 + milestones * 1500 + champs * 3500;
+  est += titles * 13000 + milestones * 4000 + champs * 10000;
 
   if (est <= 0 && scoreOrItem.legacyGrade) {
-    const gradeFallbackScore = { SSS: 400000, SS: 300000, S: 180000, A: 90000, B: 50000, C: 15000, D: 0 };
+    const gradeFallbackScore = { SSS: 1150000, SS: 800000, S: 500000, A: 260000, B: 150000, C: 50000, D: 0 };
     est = gradeFallbackScore[String(scoreOrItem.legacyGrade)] || 0;
   }
   return Number.isFinite(est) ? Math.max(0, Math.floor(est)) : 0;

@@ -5360,7 +5360,7 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
       } else {
         eventLog += `<span style="color: #718096; font-weight: bold;">💬 【コンバート拒否】 監督からの打診を断り、現在のポジションへのこだわりを見せました。</span><br>`;
       }
-    } else if (getSubPositions(player).length < 3 && Math.random() < 0.22) {
+    } else if ((player.subPosOfferCooldownYears || 0) <= 0 && getSubPositions(player).length < (typeof getMaxSubPositionSlots === "function" ? getMaxSubPositionSlots(player) : 3) && Math.random() < (getSubPositions(player).length > 0 ? 0.04 : 0.08)) {
       // 首脳陣からのオフシーズン・サブポジション挑戦提案（2択）
       const curSubs = getSubPositions(player);
       const cands = getRelatedSubPositionCandidates(player.posKey).filter(k => k !== player.posKey && !curSubs.includes(k));
@@ -5383,7 +5383,8 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
           eventLog += `<span style="color: #0d9488; font-weight: bold;">🛡️ 【サブポジ習得】 首脳陣の提案を受け入れ、サブポジション【${candName}】を習得しました！（${formatPlayerPosWithSub(player)}）</span><br>`;
           recordCareerHighlight(`🛡️ オフに首脳陣の提案でサブポジション【${candName}】を習得（${formatPlayerPosWithSub(player)}）。`);
         } else {
-          eventLog += `<span style="color: #718096;">💬 【本職専念】 サブポジション挑戦の提案を断り、本職（${player.posName}）での勝負を選択しました。</span><br>`;
+          player.subPosOfferCooldownYears = 2;
+          eventLog += `<span style="color: #718096;">💬 【本職専念】 サブポジション挑戦の提案を断り、本職（${player.posName}）での勝負を選択しました（サブポジ打診は2年間見送り）。</span><br>`;
         }
       }
     }
@@ -9165,6 +9166,9 @@ async function wrapUpSeason(isVoluntaryRetire = false) {
     }
     delete player._promotedFromIkuseiCalendarYear;
     player.subPosOfferCheckedThisYear = false;
+    if ((player.subPosOfferCooldownYears || 0) > 0) {
+      player.subPosOfferCooldownYears = Math.max(0, player.subPosOfferCooldownYears - 1);
+    }
     player.midSeasonRivalCheckedThisYear = false;
     player.petitionUsedThisYear = false;
     player.postingApproved = false;

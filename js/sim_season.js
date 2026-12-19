@@ -5892,13 +5892,14 @@ async function processMonthChunk(skipEvent = false) {
         }
       }
     }
-  } else if (!skipEvent && !player.subPosOfferCheckedThisYear && player.current1.teamG >= 45 && getSubPositions(player).length < 3) {
+  } else if (!skipEvent && !player.subPosOfferCheckedThisYear && (player.subPosOfferCooldownYears || 0) <= 0 && player.current1.teamG >= 45 && getSubPositions(player).length < (typeof getMaxSubPositionSlots === "function" ? getMaxSubPositionSlots(player) : 3)) {
+    player.subPosOfferCheckedThisYear = true;
     const curSubs = getSubPositions(player);
     const s = player.stats;
     const cands = getRelatedSubPositionCandidates(player.posKey).filter(k => k !== player.posKey && !curSubs.includes(k));
     const isCompetingOrVersatile = (player.rivalRating || 54) >= 58 || player.current1.g < Math.floor(player.current1.teamG * 0.75) || s.defense >= 58 || (s.contact + s.power) >= 115;
-    if (cands.length > 0 && isCompetingOrVersatile && Math.random() < 0.16) {
-      player.subPosOfferCheckedThisYear = true;
+    const subOfferProb = curSubs.length > 0 ? 0.035 : 0.06;
+    if (cands.length > 0 && isCompetingOrVersatile && Math.random() < subOfferProb) {
       const candKey = cands[Math.floor(Math.random() * cands.length)];
       const candName = posData[candKey]?.name || candKey;
       const reasonTxt = (player.rivalRating || 54) >= 60
@@ -5917,7 +5918,8 @@ async function processMonthChunk(skipEvent = false) {
         recordCareerHighlight(`🛡️ 首脳陣の提案を受け入れサブポジション【${candName}】を習得（${formatPlayerPosWithSub(player)}）。`);
         monthLog += `<span style="color: #0d9488; font-weight: bold;">🛡️【サブポジ習得】首脳陣の提案で【${candName}】のサブポジションを習得しました！（${formatPlayerPosWithSub(player)} / 信頼度+4）</span><br>`;
       } else {
-        monthLog += `<span style="color: #64748b;">💬【本職専念】サブポジション打診を丁重に断り、本職（${player.posName}）での勝負にこだわりました。</span><br>`;
+        player.subPosOfferCooldownYears = 2;
+        monthLog += `<span style="color: #64748b;">💬【本職専念】サブポジション打診を丁重に断り、本職（${player.posName}）での勝負にこだわりました（サブポジ打診は2年間見送り）。</span><br>`;
       }
     }
   }
@@ -6028,7 +6030,7 @@ async function processMonthChunk(skipEvent = false) {
           applyStatDeltaW("defense", 4);
           applyStatDeltaW("speed", 2);
           let subAddedTxt = "";
-          if (typeof getSubPositions === "function" && typeof getRelatedSubPositionCandidates === "function" && getSubPositions(player).length < 3) {
+          if (typeof getSubPositions === "function" && typeof getRelatedSubPositionCandidates === "function" && getSubPositions(player).length < (typeof getMaxSubPositionSlots === "function" ? getMaxSubPositionSlots(player) : 3)) {
             const curSubsW = getSubPositions(player);
             const candsW = getRelatedSubPositionCandidates(player.posKey).filter(k => k !== player.posKey && !curSubsW.includes(k));
             if (candsW.length > 0) {

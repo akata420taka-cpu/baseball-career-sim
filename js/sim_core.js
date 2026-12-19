@@ -2965,6 +2965,15 @@ const SUB_POS_SHORT_NAMES = {
   OF: "外"
 };
 
+function getMaxSubPositionSlots(p = player) {
+  if (!p || p.isPitcher) return 0;
+  const def = Number((p.stats && p.stats.defense) ?? 0);
+  if (def >= 65) return 3;
+  if (def >= 50) return 2;
+  if (def >= 35) return 1;
+  return 0;
+}
+
 function getSubPositions(p = player) {
   if (!p || p.isPitcher || !Array.isArray(p.subPositions)) return [];
   return p.subPositions.filter(k => k && k !== p.posKey && k !== "DH" && SUB_POS_SHORT_NAMES[k]);
@@ -3033,7 +3042,8 @@ function swapMainAndSubPositionOnConvert(oldPosKey, newPosKey, p = player) {
   const hadNewInSub = p.subPositions.includes(newPosKey);
   p.subPositions = p.subPositions.filter(k => k && k !== newPosKey && k !== "DH");
   if (hadNewInSub && oldPosKey && oldPosKey !== "DH" && oldPosKey !== newPosKey && !p.subPositions.includes(oldPosKey)) {
-    if (p.subPositions.length < 3) {
+    const maxSlots = Math.max(1, getMaxSubPositionSlots(p));
+    if (p.subPositions.length < maxSlots) {
       p.subPositions.unshift(oldPosKey);
     } else {
       p.subPositions[0] = oldPosKey;
@@ -4168,35 +4178,114 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
   recordPlayerTeamMove(false, opts.resetTeamMoveCounts !== false);
 }
 
+function calcCareerSalaryScore(totalSalaryMan) {
+  const s = Math.max(0, Number(totalSalaryMan) || 0);
+  let pt = 0;
+  // 段階減衰（伝説級=100万pt基準、MLB高額年俸の極端なインフレを防止・上限280,000pt）
+  pt += Math.min(s, 100000) * 0.45; // 0〜10億: 最大45,000pt
+  if (s > 100000) pt += Math.min(s - 100000, 400000) * 0.18; // 10〜50億: +72,000pt (累計117,000pt)
+  if (s > 500000) pt += Math.min(s - 500000, 1500000) * 0.05; // 50〜200億: +75,000pt (累計192,000pt)
+  if (s > 2000000) pt += (s - 2000000) * 0.01; // 200億超: 緩やかに加算
+  return Math.min(280000, pt);
+}
+
+function getCareerScoreLeagueMultiplier(leagueMode, isPitcher = false) {
+  const lg = String(leagueMode || "NPB").toUpperCase();
+  if (lg === "MLB") return isPitcher ? 1.65 : 1.45;
+  if (lg === "NPB") return 1.00;
+  if (lg === "KBO") return 0.78;
+  if (lg === "CPBL") return 0.65;
+  if (lg === "JP_INDIE" || lg === "NPB_FARM_EXP") return 0.20;
+  return 1.00;
+}
+
 function calculateCareerScore() {
-  let score = 0;
-  score += player.totalSalary * 0.35;
-  if (player.isPitcher) {
-    score += (player.career1.w || 0) * 650;
-    score += (player.career1.sv || 0) * 420;
-    score += (player.career1.hld || 0) * 320;
-    score += (player.career1.so || 0) * 45;
-    score += Math.floor((player.career1.ipOuts || 0) / 3) * 35;
-    score += (player.career1.g || 0) * 20;
-    score += (player.career1.noHitters || 0) * 15000;
-    score += (player.career1.perfectGames || 0) * 30000;
+  if (!player) return 0;
+  let score = calcCareerSalaryScore(player.totalSalary || 0);
+
+  const hist = Array.isArray(player.history)
+    ? player.history.filter(h => h && !h.isSeasonTotalRow && !h.isSeasonTotal && !String(h.teamName || "").includes("兵役"))
+    : [];
+
+  let weightedTitlesCount = 0;
+  let rawTitlesInHist = 0;
+
+  if (hist.length > 0) {
+    hist.forEach(h => {
+      const mult = getCareerScoreLeagueMultiplier(h.leagueMode || "NPB", Boolean(player.isPitcher));
+      const s1 = h.stats1 || {};
+      let rawStat = 0;
+      if (player.isPitcher) {
+        rawStat += (s1.w || 0) * 1180;
+        rawStat += (s1.sv || 0) * 1800;
+        rawStat += (s1.hld || 0) * 1500;
+        rawStat += (s1.so || 0) * 80;
+        rawStat += Math.floor((s1.ipOuts || 0) / 3) * 65;
+        rawStat += (s1.g || 0) * 120;
+        rawStat += (s1.noHitters || 0) * 35000;
+        rawStat += (s1.perfectGames || 0) * 70000;
+      } else {
+        rawStat += (s1.h || 0) * 95;
+        rawStat += (s1.hr || 0) * 375;
+        rawStat += (s1.rbi || 0) * 80;
+        rawStat += (s1.sb || 0) * 95;
+        rawStat += (s1.g || 0) * 28;
+      }
+      score += rawStat * mult;
+
+      let w = (typeof h.war === "number" && Number.isFinite(h.war)) ? h.war : null;
+      if (w === null && typeof calculateHistoryRecordWAR === "function") {
+        const calc = calculateHistoryRecordWAR(h, player);
+        w = (calc && typeof calc.war === "number" && Number.isFinite(calc.war)) ? calc.war : 0;
+      }
+      if (w > 0) {
+        score += w * 6800 * mult;
+      }
+
+      if (Array.isArray(h.titles)) {
+        h.titles.forEach(t => {
+          const tn = typeof t === "string" ? t : (t && (t.name || t.n) ? (t.name || t.n) : "");
+          if (!tn || tn.startsWith("兵役完了")) return;
+          rawTitlesInHist++;
+          weightedTitlesCount += mult;
+        });
+      }
+    });
+    const extraTitles = Math.max(0, (player.totalTitles || 0) - rawTitlesInHist);
+    score += (weightedTitlesCount + extraTitles) * 13000;
   } else {
-    score += player.career1.h * 60;
-    score += player.career1.hr * 220;
-    score += player.career1.rbi * 50;
-    score += player.career1.sb * 50;
-    score += player.career1.g * 15;
+    const mult = getCareerScoreLeagueMultiplier(player.leagueMode || "NPB", Boolean(player.isPitcher));
+    const c1 = player.career1 || {};
+    let rawStat = 0;
+    if (player.isPitcher) {
+      rawStat += (c1.w || 0) * 1180;
+      rawStat += (c1.sv || 0) * 1800;
+      rawStat += (c1.hld || 0) * 1500;
+      rawStat += (c1.so || 0) * 80;
+      rawStat += Math.floor((c1.ipOuts || 0) / 3) * 65;
+      rawStat += (c1.g || 0) * 120;
+      rawStat += (c1.noHitters || 0) * 35000;
+      rawStat += (c1.perfectGames || 0) * 70000;
+    } else {
+      rawStat += (c1.h || 0) * 95;
+      rawStat += (c1.hr || 0) * 375;
+      rawStat += (c1.rbi || 0) * 80;
+      rawStat += (c1.sb || 0) * 95;
+      rawStat += (c1.g || 0) * 28;
+    }
+    score += rawStat * mult;
+    score += (player.totalTitles || 0) * 13000 * mult;
   }
-  score += player.totalTitles * 5000;
-  score += (player.milestones ? player.milestones.length * 1500 : 0);
-  score += (player.leagueChampions || 0) * 3000;
-  score += (player.japanChampions || 0) * 5000;
-  score += (player.kboChampions || 0) * 4500;
-  score += (player.cpblChampions || 0) * 3500;
-  score += (player.wsChampions || 0) * 8000;
-  score += (player.seriesMvpCount || 0) * 4000;
-  score += (player.wbcChampions || 0) * 5000;
-  score += (player.wbcMvpCount || 0) * 6000;
+
+  score += (player.milestones ? player.milestones.length * 4000 : 0);
+  score += (player.leagueChampions || 0) * 8000;
+  score += (player.japanChampions || 0) * 13000;
+  score += (player.kboChampions || 0) * 10500;
+  score += (player.cpblChampions || 0) * 8500;
+  score += (player.wsChampions || 0) * 22000;
+  score += (player.seriesMvpCount || 0) * 10000;
+  score += (player.wbcChampions || 0) * 13000;
+  score += (player.wbcMvpCount || 0) * 16000;
   score += (player.proToCorpBonus || 0);
   return Math.floor(score);
 }

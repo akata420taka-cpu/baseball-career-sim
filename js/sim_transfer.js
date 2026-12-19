@@ -1,4 +1,4 @@
-﻿function evaluatePostingPetitionApproval(p = player) {
+function evaluatePostingPetitionApproval(p = player) {
   const emptyRes = (reason = "") => ({
     approved: false,
     autoApproved: false,
@@ -358,8 +358,9 @@ async function openTeamPetitionModal(fromReview = false) {
       if (role !== "CP") choices.push({ label: "🔥 抑え（守護神）への抜擢・転向を直訴する（目安: 信頼度68・平均能力55以上）", value: "role_CP" });
     } else {
       const curSubs = getSubPositions(player);
-      if (curSubs.length < 3) {
-        choices.push({ label: `🛡️ サブポジション練習の許可を申し出る（現在: ${curSubs.length}/3枠・能力低下なし）`, value: "req_subpos" });
+      const maxSubSlots = typeof getMaxSubPositionSlots === "function" ? getMaxSubPositionSlots(player) : 3;
+      if (curSubs.length < maxSubSlots) {
+        choices.push({ label: `🛡️ サブポジション練習の許可を申し出る（現在: ${curSubs.length}/${maxSubSlots}枠・能力低下なし）`, value: "req_subpos" });
       }
       const curBatLabel = player.bats === "L" ? "左打ち" : (player.bats === "S" ? "両打ち" : "右打ち");
       choices.push({ label: `🏏 立つ打席の変更（右打ち／左打ち／両打ち）を直訴する（現在: ${curBatLabel}）`, value: "req_bat_hand" });
@@ -486,7 +487,7 @@ async function openTeamPetitionModal(fromReview = false) {
 
       const subTarget = await triggerEvent({
         title: "🛡️ サブポジション練習の許可申請",
-        text: `本職の【${player.posName}】を維持したまま、出場機会の拡大や緊急時のバックアップに備えてサブポジションを習得します（能力低下なし・最大3枠）。\nどのポジションのサブポジ練習を申し出ますか？\n（現在の守備:${s.defense} / 走力:${s.speed} / 肩力:${s.arm}）`,
+        text: `本職の【${player.posName}】を維持したまま、出場機会の拡大や緊急時のバックアップに備えてサブポジションを習得します（能力低下なし・守備35+:1枠 / 50+:2枠 / 65+:3枠）。\nどのポジションのサブポジ練習を申し出ますか？\n（現在の守備:${s.defense} / 走力:${s.speed} / 肩力:${s.arm}）`,
         choices: subChoices
       });
       if (!subTarget) return false;
