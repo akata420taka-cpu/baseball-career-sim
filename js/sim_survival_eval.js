@@ -272,9 +272,13 @@ function checkSenryokugai() {
     const ops2B = getSurvivalBatRates(c2Cur).ops;
     hasGoodFarmProspect = pa2B >= 30 && ops2B >= 0.700;
   }
+  const clamp01Cut = (v) => Math.max(0, Math.min(1, v));
   const isLocalProtectedLeague = player.leagueMode === "NPB" || player.leagueMode === "KBO" || player.leagueMode === "CPBL";
+  const isCoreRegularProtected = player.isPitcher
+    ? (player.pitcherRole === "SP" ? (c1Cur.ipOuts || 0) >= 330 : (c1Cur.g || 0) >= 48)
+    : ((c1Cur.g || 0) >= 100 || curPa1 >= 340);
   const isNpbFirstTeamProtected = isLocalProtectedLeague && !player.isIkusei
-    && hasFirstTeamWorkload && (curAgeCut <= 31 || maintainsFirstTeamPerf);
+    && isCoreRegularProtected && (curAgeCut <= 33 || maintainsFirstTeamPerf);
   const isNpbYoungFullProtected = isLocalProtectedLeague && !player.isIkusei
     && curAgeCut <= 23 && ((c1Cur.g || 0) >= 20);
   const isNpbYoungSuppressProtected = isLocalProtectedLeague && !player.isIkusei
@@ -290,36 +294,50 @@ function checkSenryokugai() {
   let fireProb = 0;
 
   const isCpblLocalCut = player.leagueMode === "CPBL";
+  // 1軍出場量・成績・年齢に応じた連続グラデーション（階段・崖の解消）
+  let usageRatioCut = 0;
   if (player.isPitcher) {
     if (player.pitcherRole === "SP") {
       const ipO = player.current1.ipOuts || 0;
-      const t1 = isCpblLocalCut ? 36 : 45;
-      const t2 = isCpblLocalCut ? 96 : 120;
-      const t3 = isCpblLocalCut ? 156 : 195;
-      if (ipO === 0) fireProb += 38;
-      else if (ipO < t1) fireProb += 30;
-      else if (ipO < t2) fireProb += 20;
-      else if (ipO < t3) fireProb += 8;
+      const zeroPoint = isCpblLocalCut ? 168 : 210;
+      const bonusSpan = isCpblLocalCut ? 120 : 150;
+      usageRatioCut = clamp01Cut(ipO / zeroPoint);
+      if (ipO < zeroPoint) {
+        fireProb += 38 * (1 - ipO / zeroPoint);
+      } else {
+        fireProb -= 28 * clamp01Cut((ipO - zeroPoint) / bonusSpan);
+      }
     } else {
-      // リリーフは先発より入れ替わりが激しいため、戦力外リスクをやや高めに設定
       const g1 = player.current1.g || 0;
-      const gT1 = isCpblLocalCut ? 7 : 8;
-      const gT2 = isCpblLocalCut ? 12 : 15;
-      const gT3 = isCpblLocalCut ? 20 : 25;
-      if (g1 === 0) fireProb += 43;
-      else if (g1 < gT1) fireProb += 35;
-      else if (g1 < gT2) fireProb += 25;
-      else if (g1 < gT3) fireProb += 14;
+      const zeroPoint = isCpblLocalCut ? 22 : 28;
+      const bonusSpan = isCpblLocalCut ? 18 : 24;
+      usageRatioCut = clamp01Cut(g1 / zeroPoint);
+      if (g1 < zeroPoint) {
+        fireProb += 43 * (1 - g1 / zeroPoint);
+      } else {
+        fireProb -= 32 * clamp01Cut((g1 - zeroPoint) / bonusSpan);
+      }
+    }
+    const sampleWeightP = clamp01Cut(((player.current1.ipOuts || 0) - 12) / 54);
+    if (sampleWeightP > 0 && !isNaN(curEra1)) {
+      const perfDelta = Math.max(-1, Math.min(1, (4.35 - curEra1) / 1.65));
+      fireProb -= perfDelta * (perfDelta > 0 ? 34 : 18) * sampleWeightP;
     }
   } else {
     const g1 = player.current1.g || 0;
-    const bT1 = isCpblLocalCut ? 8 : 10;
-    const bT2 = isCpblLocalCut ? 20 : 25;
-    const bT3 = isCpblLocalCut ? 32 : 40;
-    if (g1 === 0) fireProb += 38;
-    else if (g1 < bT1) fireProb += 30;
-    else if (g1 <= bT2) fireProb += 20;
-    else if (g1 < bT3) fireProb += 8;
+    const zeroPoint = isCpblLocalCut ? 36 : 45;
+    const bonusSpan = isCpblLocalCut ? 44 : 55;
+    usageRatioCut = clamp01Cut(Math.max(g1 / zeroPoint, curPa1 / (zeroPoint * 3.0)));
+    if (g1 < zeroPoint) {
+      fireProb += 38 * (1 - g1 / zeroPoint);
+    } else {
+      fireProb -= 32 * clamp01Cut((g1 - zeroPoint) / bonusSpan);
+    }
+    const sampleWeightB = clamp01Cut((curPa1 - 15) / 65);
+    if (sampleWeightB > 0) {
+      const perfDelta = Math.max(-1, Math.min(1, (curBatRates1.ops - 0.635) / 0.135));
+      fireProb -= perfDelta * (perfDelta > 0 ? 36 : 16) * sampleWeightB;
+    }
     // ポジション別の戦力外になりやすさ補正（捕手は専門職のため残りやすく、一塁手・外野手は少し切られやすい）
     const subsForCut = getSubPositions(player);
     const hasInfieldOrCatcherSub = subsForCut.some(k => k === "C" || k === "2B" || k === "3B" || k === "SS");
@@ -330,6 +348,11 @@ function checkSenryokugai() {
     } else if (player.posKey === "OF") {
       fireProb += (hasInfieldOrCatcherSub ? 3 : 7);
     }
+  }
+  // ローカル支配下の若手〜中堅（24〜29歳）への1軍出場に応じた連続的な育成保護
+  if (isLocalProtectedLeague && !player.isIkusei && curAgeCut >= 24 && curAgeCut <= 29 && usageRatioCut > 0.08) {
+    const youthFactor = clamp01Cut((30 - curAgeCut) / 6);
+    fireProb -= 38 * youthFactor * Math.min(1, usageRatioCut * 1.15);
   }
   if (avgStat < 45) fireProb += 30;
 
@@ -391,30 +414,39 @@ function checkSenryokugai() {
     }
   }
 
-  // NPB平均戦力外年齢（27歳前後）の見極め・世代交代圧（26〜29歳・1軍実績薄・OVR53以下は見切り強化、OVR54以上は現ドラ候補として猶予）
-  if (player.age >= 26 && player.age <= 29) {
+  // NPB中堅期（26〜32歳）の見極め・世代交代圧（年齢×出場不足×通算実績薄の連続グラデーション）
+  if (player.age >= 26 && player.age <= 32) {
     const ovrCutMid = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : Math.round(avgStat);
-    const isLow1st = player.isPitcher
-      ? ((player.pitcherRole === "SP" && (player.current1.ipOuts || 0) < 60) || (player.pitcherRole !== "SP" && (player.current1.g || 0) < 15))
-      : ((player.current1.g || 0) < 25);
-    if (isLow1st) {
-      const hasActiveDraftAppeal = player.leagueMode === "NPB" && proYr >= 3 && (player.salary || 0) < 5000 && ovrCutMid >= 54;
+    const ageRampMid = clamp01Cut((player.age - 25) / 6);
+    const shortageMid = clamp01Cut(1 - usageRatioCut);
+    if (shortageMid > 0.05) {
+      const hasActiveDraftAppeal = player.leagueMode === "NPB" && player.age <= 28 && proYr >= 3 && (player.salary || 0) < 5000 && ovrCutMid >= 54;
       if (hasActiveDraftAppeal) {
-        fireProb -= 12;
+        fireProb -= 12 * shortageMid;
       } else {
-        fireProb += (player.age >= 27 ? 14 : 8);
+        fireProb += (8 + 14 * ageRampMid) * shortageMid;
       }
     }
-    const isThinCareerAndSeasonMid = player.isPitcher
-      ? ((player.career1?.ipOuts || 0) < 120 && (player.current1?.ipOuts || 0) < 45 && (player.current1?.g || 0) < 15)
-      : ((player.career1?.g || 0) < 80 && (player.current1?.g || 0) < 25);
+    const careerThinRatio = player.isPitcher
+      ? clamp01Cut(1 - (player.career1?.ipOuts || 0) / 240)
+      : clamp01Cut(1 - (player.career1?.g || 0) / 180);
     const recentHistMid = Array.isArray(player.history) ? player.history.slice(-2) : [];
     const hasRecentStrong1stMid = recentHistMid.some(h => h && h.stats1 && (player.isPitcher
       ? ((h.stats1.ipOuts || 0) >= 120 || (h.stats1.g || 0) >= 25)
       : ((h.stats1.g || 0) >= 50)));
     const rankTierMid = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(player).tier : "C";
-    if (!player.isIkusei && ovrCutMid <= 53 && isThinCareerAndSeasonMid && !hasRecentStrong1stMid && (player.totalTitles || 0) === 0 && rankTierMid !== "SS" && rankTierMid !== "S") {
-      fireProb += (player.age >= 28 ? 24 : 16);
+    if (!player.isIkusei && ovrCutMid <= 54 && careerThinRatio > 0.15 && !hasRecentStrong1stMid && (player.totalTitles || 0) === 0 && rankTierMid !== "SS" && rankTierMid !== "S") {
+      const slumpingMid = !maintainsFirstTeamPerf ? 1.0 : 0.35;
+      fireProb += (12 + 16 * ageRampMid) * careerThinRatio * Math.max(0.30, shortageMid) * slumpingMid;
+    }
+    const isMidAgeSlumpLowImpact = player.isPitcher
+      ? ((c1Cur.g || 0) < 20 && (c1Cur.ipOuts || 0) < 90 && (isNaN(curEra1) || curEra1 >= 4.50))
+      : ((c1Cur.g || 0) < 45 && ((c1Cur.g || 0) < 25 || (curPa1 >= 40 && curBatRates1.ops < 0.620)));
+    const isThinCareerMidVet = player.isPitcher
+      ? ((player.career1?.ipOuts || 0) < 240)
+      : ((player.career1?.g || 0) < 180);
+    if (!player.isIkusei && player.age >= 28 && isMidAgeSlumpLowImpact && isThinCareerMidVet && !hasRecentStrong1stMid && (player.totalTitles || 0) === 0) {
+      fireProb += (player.age >= 30 ? 24 : 14);
     }
   }
 
@@ -526,15 +558,12 @@ function checkSenryokugai() {
 
   let hasSevereVeteranSlump = false;
   if (player.isPitcher) {
-    if (!isNaN(curEra1) && (c1Cur.ipOuts || 0) >= 24 && curEra1 >= 4.80 && c1Cur.ipOuts < 270 && c1Cur.g < 40) {
-      fireProb += (curEra1 >= 5.50 ? 18 : 12);
-    }
     if (player.age >= 32 && !isNaN(curEra1) && curEra1 >= 4.60 && (c1Cur.ipOuts || 0) >= 60) {
       hasSevereVeteranSlump = true;
       fireProb += (isLegendRankCut ? 6 : 14);
     }
     if (proYr >= 4 && (c1Cur.ipOuts || 0) < 150 && (c1Cur.g || 0) < 25) {
-      fireProb += 6;
+      fireProb += 6 * clamp01Cut((proYr - 3) / 2);
     }
     if (!hasSevereVeteranSlump && (c1Cur.ipOuts >= 270 || c1Cur.g >= 40)) {
       fireProb = 0;
@@ -544,16 +573,13 @@ function checkSenryokugai() {
   } else {
     const ops1 = curBatRates1.ops;
     const avg1 = curBatRates1.avg;
-    if (curPa1 >= 40 && ops1 < 0.610 && c1Cur.g < 80) {
-      fireProb += (ops1 < 0.540 ? 18 : 12);
-    }
     const isDefOrCatcherVet = player.posKey === "C" || (player.stats.defense || 0) >= 72;
     if (player.age >= 32 && curPa1 >= 120 && ops1 < 0.625 && !isDefOrCatcherVet) {
       hasSevereVeteranSlump = true;
       fireProb += (isLegendRankCut ? 6 : 14);
     }
     if (proYr >= 4 && curPa1 < 180 && !hasSpecialistValue) {
-      fireProb += 6;
+      fireProb += 6 * clamp01Cut((proYr - 3) / 2);
     }
     const allow80GamesProtect = !hasSevereVeteranSlump && (bStreak < 3 || curPa1 >= 220 || hasSpecialistValue);
     if ((c1Cur.g >= 80 && allow80GamesProtect) || (c1Cur.g >= 50 && (ops1 >= 0.700 || avg1 >= 0.260))) {
@@ -572,11 +598,12 @@ function checkSenryokugai() {
     fireProb = Math.min(fireProb, 15);
   }
 
+  const smoothFireProb = Math.max(0, Math.min(98, (fireProb - 18) * 1.15));
   if (isNpbYoungSuppressProtected) {
-    const suppressedProb = Math.max(0, Math.min(12, Math.round((fireProb - 26) * 0.25)));
+    const suppressedProb = Math.max(0, Math.min(12, Math.round(smoothFireProb * 0.22)));
     return suppressedProb > 0 && (Math.random() * 100 < suppressedProb);
   }
-  return (fireProb > 26 && Math.random() * 100 < fireProb);
+  return (smoothFireProb > 0 && Math.random() * 100 < smoothFireProb);
 }
 
 function formatCompactScoutReason(rawReason) {

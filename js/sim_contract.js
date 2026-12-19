@@ -555,8 +555,6 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
     salaryCapAllow: 0
   };
   if (!playerObj || playerObj.isIkusei) return empty;
-  const proYr = playerObj.proYear || 1;
-  if (proYr > 4) return empty;
 
   const {
     prevSalary = 1000,
@@ -572,18 +570,22 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
   const s = seasonStats1 || {};
   const isP = Boolean(playerObj.isPitcher);
   const scale = isKBO ? 0.65 : (isCPBL ? 0.35 : 1.0);
+  const proYr = playerObj.proYear || 1;
+  // プロ5年目以降でも低年俸帯（NPB基準4,000万未満）からの遅咲き定着・ブレイクはフロア対象
+  if (proYr > 4 && prevSalary >= Math.round(4000 * scale)) return empty;
+
   const roundSal = (val) => {
     const v = Math.max(0, val);
     const u = v < 1000 ? 50 : 100;
     return Math.round(v / u) * u;
   };
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const lerp = (a, b, t) => a + (b - a) * clamp01(t);
 
-  let tier = "NONE";
   let isSevereSlump = false;
-  let regIdx = 0;
-  let semiScore = 0;
-  let benchScore = 0;
+  let volIdx = 0;
+  let qualIdx = 0;
+  let titleBoost = 0;
 
   if (!isP) {
     const g = s.g || 0;
@@ -595,49 +597,31 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
     const sb = s.sb || 0;
     const uzr = s.uzr || 0;
     const defStat = (playerObj.stats && playerObj.stats.defense) || 50;
+    const isCatcherPos = playerObj.posKey === "C";
     const regPA = isKBO ? 446 : (isCPBL ? 372 : 443);
 
     isSevereSlump = w0 <= -0.35
-      || (pa >= 60 && ops < 0.560 && sb < 12 && uzr < 3.0)
-      || (pa >= 150 && ops < 0.605 && w0 < 0.15 && uzr < 4.0)
-      || (g >= 20 && pa >= 30 && ops < 0.540 && sb < 8 && uzr < 2.0);
+      || (pa >= 60 && ops < (isCatcherPos ? 0.520 : 0.555) && sb < 12 && uzr < 3.0)
+      || (pa >= 150 && ops < (isCatcherPos ? 0.560 : 0.595) && w0 < 0.05 && uzr < 4.0)
+      || (g >= 20 && pa >= 30 && ops < 0.530 && sb < 8 && uzr < 2.0);
 
-    if (!isSevereSlump) {
-      const hasRegVolume = g >= 100 || pa >= regPA || w0 >= 1.8;
-      const hasRegQuality = w0 >= 0.70 || ops >= 0.680 || (pa >= regPA && ops >= 0.650)
-        || (g >= 100 && (sb >= 20 || uzr >= 4.0) && ops >= 0.620) || titlesCount > 0;
-      const hasSemiVolume = g >= 50 || pa >= 150 || w0 >= 0.5;
-      const hasSemiQuality = w0 >= 0.15 || ops >= 0.650
-        || (sb >= 12 && ops >= 0.590) || (uzr >= 2.5 && ops >= 0.590);
-      const hasBenchVolume = g >= 20 && g < 50;
-      const hasBenchQuality = w0 >= 0.05 || (pa >= 30 && ops >= 0.660)
-        || sb >= 6 || uzr >= 1.5 || (g >= 25 && defStat >= 68 && ops >= 0.580);
+    if (!isSevereSlump && (g >= 5 || pa >= 12 || w0 >= 0.15)) {
+      const gFull = isCatcherPos ? 95 : 115;
+      const paFull = isCatcherPos ? Math.round(regPA * 0.68) : regPA;
+      const gVol = clamp01((g - 5) / (gFull - 5));
+      const paVol = clamp01((pa - 12) / Math.max(100, paFull - 12));
+      const warVol = clamp01((w0 - 0.05) / 1.95);
+      volIdx = Math.max(gVol * 0.92 + paVol * 0.08, paVol, warVol);
 
-      if (hasRegVolume && hasRegQuality) {
-        tier = "REGULAR";
-        const warPart = Math.max(0, Math.min(1.35, (w0 - 0.8) / 3.2));
-        const opsPart = Math.max(0, Math.min(1.20, (ops - 0.680) / 0.220));
-        const paPart = clamp01((pa - 300) / Math.max(120, regPA - 240));
-        const countPart = Math.max(0, Math.min(1.10, (hr * 0.025) + (rbi * 0.006) + (sb * 0.012) + Math.max(0, uzr) * 0.03));
-        const titleBoost = (hasMajorAward ? 0.45 : 0) + Math.min(0.45, titlesCount * 0.22);
-        regIdx = warPart * 0.45 + opsPart * 0.25 + paPart * 0.15 + countPart * 0.15 + titleBoost;
-      } else if (hasSemiVolume && hasSemiQuality) {
-        tier = "SEMI_REGULAR";
-        const paPart = clamp01((pa - 120) / 220);
-        const gPart = clamp01((g - 45) / 55);
-        const opsPart = clamp01((ops - 0.630) / 0.210);
-        const warPart = clamp01((w0 - 0.2) / 1.6);
-        const utilBonus = (sb >= 15 ? 0.12 : 0) + (uzr >= 3.0 ? 0.12 : 0) + (hr >= 8 ? 0.12 : 0);
-        semiScore = clamp01(warPart * 0.40 + opsPart * 0.25 + Math.max(paPart, gPart) * 0.25 + utilBonus);
-      } else if (hasBenchVolume && hasBenchQuality) {
-        tier = "BENCH";
-        const gPart = clamp01((g - 20) / 29);
-        const paPart = clamp01((pa - 25) / 115);
-        const opsPart = clamp01((ops - 0.600) / 0.200);
-        const warPart = clamp01((w0 - 0.05) / 0.44);
-        const utilBonus = (sb >= 6 ? 0.12 : 0) + (uzr >= 1.5 ? 0.12 : 0);
-        benchScore = clamp01(warPart * 0.35 + opsPart * 0.25 + Math.max(gPart, paPart) * 0.30 + utilBonus);
-      }
+      const opsBase = isCatcherPos ? 0.560 : 0.590;
+      const opsSpan = isCatcherPos ? 0.240 : 0.270;
+      const opsPart = Math.max(0, Math.min(1.30, (ops - opsBase) / opsSpan));
+      const warPart = Math.max(0, Math.min(1.40, (w0 + 0.10) / 3.30));
+      const countPart = Math.max(0, Math.min(1.10, (hr * 0.022) + (rbi * 0.0055) + (sb * 0.012) + Math.max(0, uzr) * 0.03));
+      const catcherBonus = isCatcherPos ? (0.14 + clamp01((defStat - 55) / 25) * 0.08) : 0;
+      const defBonus = !isCatcherPos && defStat >= 68 ? clamp01((defStat - 65) / 25) * 0.08 : 0;
+      qualIdx = Math.max(0.18, warPart * 0.44 + opsPart * 0.34 + countPart * 0.22 + catcherBonus + defBonus);
+      titleBoost = (hasMajorAward ? 0.42 : 0) + Math.min(0.42, titlesCount * 0.20);
     }
   } else {
     const g = s.g || 0;
@@ -653,132 +637,83 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
     const isStarter = gs >= g * 0.4;
 
     isSevereSlump = w0 <= -0.35
-      || (ip >= 20 && era >= 4.90 && hld < 10 && sv < 8)
-      || (ip >= 45 && era >= 4.55 && w0 < 0.15 && hld < 12 && sv < 10)
-      || (g >= 10 && ip >= 10 && era >= 5.20 && w0 < 0.05);
+      || (ip >= 20 && era >= 4.95 && hld < 10 && sv < 8)
+      || (ip >= 45 && era >= 4.65 && w0 < 0.05 && hld < 12 && sv < 10)
+      || (g >= 10 && ip >= 10 && era >= 5.25 && w0 < 0.0);
 
-    if (!isSevereSlump) {
-      const hasRegVolume = g >= 40 || ip >= 100 || ip >= regIP || w0 >= 1.8;
-      const hasRegQuality = w0 >= 0.70 || era <= 3.90
-        || (sv >= 15 && era <= 4.10) || (hld >= 20 && era <= 4.10) || titlesCount > 0;
-      const hasSemiVolume = g >= 20 || ip >= 45 || w0 >= 0.5;
-      const hasSemiQuality = w0 >= 0.15 || era <= 4.10 || ((hld + sv) >= 8 && era <= 4.35);
-      const hasBenchVolume = g >= 10 && g < 20;
-      const hasBenchQuality = w0 >= 0.05 || (ip >= 10 && era <= 4.10)
-        || ((hld + sv) >= 3 && era <= 4.30) || (w >= 2 && era <= 4.30);
+    if (!isSevereSlump && (g >= 4 || ip >= 6 || w0 >= 0.15)) {
+      const ipVol = clamp01((ip - 6) / Math.max(60, regIP - 6));
+      const gVol = isStarter
+        ? clamp01((g - 3) / 21)
+        : clamp01((g - 4) / 46);
+      const warVol = clamp01((w0 - 0.05) / 1.95);
+      volIdx = isStarter ? Math.max(ipVol, gVol * 0.78, warVol) : Math.max(gVol, ipVol * 0.85, warVol);
 
-      if (hasRegVolume && hasRegQuality) {
-        tier = "REGULAR";
-        const warPart = Math.max(0, Math.min(1.35, (w0 - 0.8) / 3.2));
-        const eraPart = Math.max(0, Math.min(1.20, (3.80 - era) / 1.80));
-        const volPart = isStarter
-          ? clamp01((ip - 85) / Math.max(55, regIP - 75))
-          : clamp01((g - 35) / 25);
-        const impactPart = Math.max(0, Math.min(1.10, (w * 0.05) + (sv * 0.025) + (hld * 0.022) + (so * 0.002)));
-        const titleBoost = (hasMajorAward ? 0.45 : 0) + Math.min(0.45, titlesCount * 0.22);
-        regIdx = warPart * 0.45 + eraPart * 0.25 + volPart * 0.15 + impactPart * 0.15 + titleBoost;
-      } else if (hasSemiVolume && hasSemiQuality) {
-        tier = "SEMI_REGULAR";
-        const ipPart = clamp01((ip - 35) / 65);
-        const gPart = clamp01((g - 18) / 22);
-        const eraPart = clamp01((4.10 - era) / 1.90);
-        const warPart = clamp01((w0 - 0.2) / 1.6);
-        const roleBonus = ((hld + sv) >= 12 ? 0.14 : ((hld + sv) >= 6 ? 0.07 : 0)) + (w >= 5 ? 0.10 : 0);
-        semiScore = clamp01(warPart * 0.40 + eraPart * 0.28 + Math.max(ipPart, gPart) * 0.22 + roleBonus);
-      } else if (hasBenchVolume && hasBenchQuality) {
-        tier = "BENCH";
-        const gPart = clamp01((g - 10) / 9);
-        const ipPart = clamp01((ip - 10) / 34);
-        const eraPart = clamp01((4.20 - era) / 2.00);
-        const warPart = clamp01((w0 - 0.05) / 0.44);
-        const roleBonus = ((hld + sv) >= 3 ? 0.12 : 0) + (w >= 2 ? 0.10 : 0);
-        benchScore = clamp01(warPart * 0.35 + eraPart * 0.25 + Math.max(gPart, ipPart) * 0.30 + roleBonus);
-      }
+      const eraPart = Math.max(0, Math.min(1.30, (4.70 - era) / 2.50));
+      const warPart = Math.max(0, Math.min(1.40, (w0 + 0.10) / 3.30));
+      const impactPart = Math.max(0, Math.min(1.10, (w * 0.048) + (sv * 0.024) + (hld * 0.022) + (so * 0.0018)));
+      qualIdx = Math.max(0.18, warPart * 0.42 + eraPart * 0.36 + impactPart * 0.22);
+      titleBoost = (hasMajorAward ? 0.42 : 0) + Math.min(0.42, titlesCount * 0.20);
     }
   }
 
-  if (tier === "REGULAR") {
-    let baseTarget = 3000 + Math.round(Math.min(1.0, regIdx) * 2800);
-    if (regIdx > 1.0) {
-      baseTarget += Math.round((regIdx - 1.0) * 3800);
-    }
-    if (hasMajorAward || (titlesCount >= 2 && w0 >= 3.5)) {
-      baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 7500 : 9000);
-    } else if (titlesCount >= 1 && w0 >= 2.8) {
-      baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 6000 : 6500);
-    }
-    const minRaise = 1200 + Math.round(Math.min(1.2, regIdx) * 1800);
-    let capCeiling = Math.max(6000, Math.round(baseTarget * 1.25));
-    if (prevSalary <= 1600) {
-      const firstBreakMax = hasMajorAward ? 9000 : (titlesCount >= 1 ? 7500 : 5800);
-      baseTarget = Math.min(baseTarget, firstBreakMax);
-      capCeiling = Math.min(capCeiling, firstBreakMax);
-    } else if (prevSalary < 3500) {
-      const secondBreakMax = hasMajorAward ? 13000 : (titlesCount >= 1 ? 11000 : 8800);
-      capCeiling = Math.min(capCeiling, secondBreakMax);
-    }
+  // 出場量×質で連続スコアを算出（段階ジャンプなし）
+  const evalScore = volIdx > 0
+    ? (volIdx * (0.48 + 0.52 * Math.min(1.35, qualIdx)) + (volIdx >= 0.55 ? titleBoost : titleBoost * volIdx))
+    : 0;
 
-    const scaledTarget = roundSal(baseTarget * scale);
-    const scaledMinRaise = roundSal(minRaise * scale);
-    const scaledCapCeil = roundSal(capCeiling * scale);
-    const minMarketFloor = roundSal(Math.max(scaledTarget, baseTarget * 1.12 * scale));
-    const salaryFloor = prevSalary < scaledCapCeil
-      ? Math.min(scaledCapCeil, Math.max(scaledTarget, prevSalary + scaledMinRaise))
-      : 0;
-    return {
-      tier,
-      isSevereSlump,
-      score: regIdx,
-      minMarketFloor,
-      salaryFloor,
-      salaryCapAllow: Math.max(salaryFloor, scaledCapCeil)
-    };
+  if (isSevereSlump || evalScore < 0.05) {
+    return { ...empty, isSevereSlump };
   }
 
-  if (tier === "SEMI_REGULAR") {
-    const extraGood = (w0 >= 1.3 ? Math.round((w0 - 1.2) * 500) : 0) + (semiScore >= 0.78 ? 300 : 0);
-    const baseTarget = 1500 + Math.round(semiScore * 1300) + extraGood;
-    const minRaise = 400 + Math.round(semiScore * 800);
-    const capCeiling = 2800 + extraGood + 400;
+  const tier = evalScore >= 0.65 ? "REGULAR" : (evalScore >= 0.30 ? "SEMI_REGULAR" : "BENCH");
+  const t = clamp01((evalScore - 0.05) / 0.95);
+  const tCurve = Math.pow(t, 1.18);
 
-    const scaledTarget = roundSal(baseTarget * scale);
-    const scaledMinRaise = roundSal(minRaise * scale);
-    const scaledCapCeil = roundSal(capCeiling * scale);
-    const minMarketFloor = roundSal(Math.max(scaledTarget, baseTarget * 1.08 * scale));
-    const salaryFloor = prevSalary < scaledCapCeil
-      ? Math.min(scaledCapCeil, Math.max(scaledTarget, prevSalary + scaledMinRaise))
-      : 0;
-    return {
-      tier,
-      isSevereSlump,
-      score: semiScore,
-      minMarketFloor,
-      salaryFloor,
-      salaryCapAllow: Math.max(salaryFloor, scaledCapCeil)
-    };
+  let baseTarget = 500 + Math.round(tCurve * 4400);
+  if (evalScore > 1.0) {
+    baseTarget += Math.round((evalScore - 1.0) * 3800);
+  }
+  if (hasMajorAward || (titlesCount >= 2 && w0 >= 3.5)) {
+    baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 7500 : 9000);
+  } else if (titlesCount >= 1 && w0 >= 2.8) {
+    baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 6000 : 6500);
   }
 
-  if (tier === "BENCH") {
-    const minRaise = 150 + Math.round(benchScore * 250);
-    const capCeiling = 2100;
-    const scaledMinRaise = roundSal(minRaise * scale);
-    const scaledCapCeil = roundSal(capCeiling * scale);
-    const salaryFloor = prevSalary < scaledCapCeil
-      ? roundSal(Math.min(scaledCapCeil, prevSalary + scaledMinRaise))
-      : 0;
-    return {
-      tier,
-      isSevereSlump,
-      score: benchScore,
-      minMarketFloor: salaryFloor,
-      salaryFloor,
-      salaryCapAllow: Math.max(salaryFloor, scaledCapCeil)
-    };
+  // minRaiseは前年度年俸がbaseTargetに近いほど緩やかに減衰させ、微増帯の過剰跳ね上げを防ぐ
+  const gapRatio = clamp01((baseTarget * scale - prevSalary) / Math.max(800 * scale, baseTarget * scale));
+  const minRaise = 50 + Math.round(Math.pow(t, 1.15) * 1450 * (0.35 + 0.65 * gapRatio));
+  let capCeiling = Math.max(Math.round(lerp(1500, 6200, t)), Math.round(baseTarget * 1.22));
+  if (prevSalary <= 1600) {
+    const firstBreakMax = hasMajorAward ? 9000 : (titlesCount >= 1 ? 7500 : 5800);
+    baseTarget = Math.min(baseTarget, firstBreakMax);
+    capCeiling = Math.min(capCeiling, firstBreakMax);
+  } else if (prevSalary < 3500) {
+    const secondBreakMax = hasMajorAward ? 13000 : (titlesCount >= 1 ? 11000 : 8800);
+    capCeiling = Math.min(capCeiling, secondBreakMax);
   }
 
+  // プロ5年目以降は前年度年俸4,000万付近で滑らかにフェードアウト
+  let vetFade = 1.0;
+  if (proYr > 4) {
+    vetFade = clamp01((4000 * scale - prevSalary) / (1200 * scale));
+  }
+
+  const scaledTarget = roundSal(baseTarget * scale * vetFade);
+  const scaledMinRaise = roundSal(minRaise * scale * vetFade);
+  const scaledCapCeil = roundSal(capCeiling * scale);
+  const marketMult = lerp(1.0, 1.12, t);
+  const minMarketFloor = roundSal(Math.max(scaledTarget, baseTarget * marketMult * scale * vetFade));
+  const salaryFloor = (prevSalary < scaledCapCeil && vetFade > 0)
+    ? Math.min(scaledCapCeil, Math.max(scaledTarget, prevSalary + scaledMinRaise))
+    : 0;
   return {
-    ...empty,
-    isSevereSlump
+    tier,
+    isSevereSlump,
+    score: evalScore,
+    minMarketFloor,
+    salaryFloor,
+    salaryCapAllow: Math.max(salaryFloor, scaledCapCeil)
   };
 }
 
