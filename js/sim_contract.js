@@ -1322,14 +1322,29 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
         && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000));
       if (!isLegend3YrOk) offerYears = 2;
     }
-    const rawMultiSal = Math.round((finalSalary * (age >= 35 ? 1.06 : 1.12)) / 100) * 100;
+    const multiPremiumMult = age >= 35
+      ? (offerYears >= 3 ? 1.30 : 1.22)
+      : (offerYears >= 5 ? 1.65 : (offerYears === 4 ? 1.45 : (offerYears === 3 ? 1.35 : 1.25)));
+    const marketBuyoutTarget = (age <= 34 && marketValue > finalSalary)
+      ? Math.round((marketValue * (offerYears >= 5 ? 1.25 : (offerYears === 4 ? 1.18 : 1.10))) / 100) * 100
+      : 0;
+    const rawMultiSal = Math.max(
+      Math.round((finalSalary * multiPremiumMult) / 100) * 100,
+      marketBuyoutTarget
+    );
+    const multiFinanceCap = Math.round((finance.maxCap * 1.45) / 100) * 100;
+    const multiLeagueCap = Math.round((leagueMaxCap * 1.35) / 100) * 100;
     const kboMultiPrevCap = (isKBO && !isKboForeign && prevSalary > 0)
-      ? Math.round((prevSalary * 4.5) / 100) * 100
-      : leagueMaxCap;
-    const cappedMultiSal = Math.min(finance.maxCap, leagueMaxCap, kboMultiPrevCap, rawMultiSal);
+      ? Math.round((prevSalary * 5.2) / 100) * 100
+      : multiLeagueCap;
+    const cappedMultiSal = Math.min(multiFinanceCap, multiLeagueCap, kboMultiPrevCap, rawMultiSal);
+    const minMultiFloor = Math.min(
+      multiLeagueCap,
+      finalSalary + Math.max(1500, Math.round((finalSalary * 0.20) / 100) * 100)
+    );
     multiYearOffer = {
       years: offerYears,
-      annualSalary: Math.max(finalSalary, cappedMultiSal),
+      annualSalary: Math.max(finalSalary, minMultiFloor, cappedMultiSal),
       note: `※${offerYears}年契約中は年俸が保証されますが、ポスティング移籍は不可になります`
     };
   }
@@ -2330,12 +2345,14 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
           minYears: 2,
           maxYears: maxOfferYears
         });
-        const offeredAnnual = Math.round(newSalary / 10) * 10;
+        const singleAnnual = Math.round(newSalary / 10) * 10;
+        const multiBonusMult = years >= 6 ? 1.65 : (years >= 4 ? 1.50 : (years >= 3 ? 1.35 : 1.25));
+        const offeredAnnual = Math.round((singleAnnual * multiBonusMult) / 100) * 100;
         const restrictNote = isMLB ? "FA移籍・NPB復帰" : "FA・ポスティング移籍";
         const faStatusText = formatFAStatusForMultiYearOffer();
         const acceptMulti = await showConfirmModal(
           "🎉 複数年契約オファー",
-          `【${years}年・年俸${formatMoney(offeredAnnual)}円（総額${formatMoney(offeredAnnual * years)}円）】\n\n${faStatusText}\n※契約期間中は${restrictNote}不可`,
+          `【${years}年・年俸${formatMoney(offeredAnnual)}円（総額${formatMoney(offeredAnnual * years)}円）】\n（単年契約の場合：年俸${formatMoney(singleAnnual)}円）\n\n${faStatusText}\n※契約期間中は${restrictNote}不可`,
           `📝 ${years}年契約を結ぶ`,
           "🔥 単年契約にする",
           { policyKey: "contract_multi_year", forceShow: true }
@@ -2344,10 +2361,11 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
           player.contractYearsLeft = years;
           player.contractAnnualSalary = offeredAnnual;
           player.isMultiYearContract = years >= 2;
+          newSalary = offeredAnnual;
           if (isMLB) player.mlbContractElapsedYears = 0;
           logEventStr = `<span style="color: #805ad5; font-weight: bold;">🎉 【大型契約】 ${years}年 総額${formatMoney(player.contractAnnualSalary * years)}円 の複数年契約を締結！</span>`;
         } else {
-          logEventStr = `<span style="color: #2b6cb0; font-weight: bold;">🔥 【単年契約】 複数年オファーを固辞し、単年契約（年俸${formatMoney(offeredAnnual)}円）を選択！</span>`;
+          logEventStr = `<span style="color: #2b6cb0; font-weight: bold;">🔥 【単年契約】 複数年オファーを固辞し、単年契約（年俸${formatMoney(singleAnnual)}円）を選択！</span>`;
         }
       }
     } else {
@@ -2434,10 +2452,13 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   const stayJumpCapMult = stayAge >= 38 ? 1.20 : (stayAge >= 35 ? 1.35 : (stayAge >= 33 ? 1.55 : 1.85));
   const stayJumpCap = Math.round((curSalStay * stayJumpCapMult) / 100) * 100;
   const blendedStaySal = Math.round(((baseStayTarget * 0.65 + marketStayTarget * 0.35)) / 100) * 100;
-  const singleSal = Math.min(
+  const singleStayCeiling = Math.round((renewal.newSalary * 1.05) / 100) * 100;
+  const rawSingleStay = Math.min(
     faStayCap,
-    Math.max(renewal.newSalary, Math.min(stayJumpCap, blendedStaySal))
+    singleStayCeiling,
+    Math.max(renewal.newSalary, Math.min(stayJumpCap, Math.round((blendedStaySal * 0.92) / 100) * 100))
   );
+  const singleSal = Math.max(renewal.newSalary, rawSingleStay);
   const singleOffer = {
     years: 1,
     annualSalary: singleSal,
@@ -2453,8 +2474,20 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
     const mYrs = renewal.multiYearOffer
       ? Math.max(renewal.multiYearOffer.years, Math.min(maxCapYrs, calcOfferContractYears({ age, avgAbility, perfLevel, minYears: 2, maxYears: maxCapYrs })))
       : calcOfferContractYears({ age, avgAbility, perfLevel, minYears: 2, maxYears: maxCapYrs });
-    const multiMult = mYrs >= 4 ? 1.04 : 1.03;
-    const mSal = Math.min(faStayCap, Math.max(singleSal, Math.round((singleSal * multiMult) / 100) * 100));
+    const rankBonus = faRankInfo.faRank === "A" ? 0.10 : (faRankInfo.faRank === "B" ? 0.05 : 0);
+    const multiMult = (mYrs >= 5 ? 1.65 : (mYrs === 4 ? 1.40 : (mYrs === 3 ? 1.30 : 1.20))) + rankBonus;
+    const faStayMultiCap = Math.round((faStayCap * 1.45) / 100) * 100;
+    const stayMarketBuyout = (age <= 34 && (renewal.marketValue || 0) > singleSal)
+      ? Math.round(((renewal.marketValue || 0) * (mYrs >= 5 ? 1.25 : 1.15)) / 100) * 100
+      : 0;
+    const minStayMultiFloor = Math.min(
+      faStayMultiCap,
+      singleSal + Math.max(2000, Math.round((singleSal * 0.22) / 100) * 100)
+    );
+    const mSal = Math.min(
+      faStayMultiCap,
+      Math.max(minStayMultiFloor, stayMarketBuyout, Math.round((singleSal * multiMult) / 100) * 100)
+    );
     multiOffer = {
       years: mYrs,
       annualSalary: mSal,

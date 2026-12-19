@@ -1,4 +1,4 @@
-﻿function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
+function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
   ensureIkuseiState(p);
   const isP = Boolean(p.isPitcher);
   const ovr = getPlayerOvr(p);
@@ -1913,22 +1913,25 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
         && extOfferProb > 0
         && Math.random() < extOfferProb) {
         player.mlbPreArbExtCheckedYear = player.calendarYear;
-        const extYears = 5 + Math.floor(Math.random() * 5); // 5〜9年
         const hasExtTitle = Array.isArray(lastTitles) && lastTitles.length > 0;
+        const isSuperYoungExt = player.mlbRosterStatus !== "MINORS" && extAvg >= 76 && (player.age || 25) <= 24 && hasExtTitle;
+        const extYears = isSuperYoungExt
+          ? (8 + Math.floor(Math.random() * 4)) // 世代最強の超大物若手のみ8〜11年（Witt Jr./Julio型）
+          : (5 + Math.floor(Math.random() * 5)); // 通常は5〜9年
         const extMarketSalMult = extTmProf.marketTier === "BIG" ? 1.08 : (extTmProf.marketTier === "SMALL" ? 0.88 : 1.0);
         let rawExtAav;
         let extBonus;
         let extTotal;
         if (player.mlbRosterStatus === "MINORS") {
           rawExtAav = (65000 + Math.max(0, extAvg - 58) * 6500 + (hasExtTitle ? 10000 : 0)) * extMarketSalMult;
-          rawExtAav = Math.max(60000, Math.min(150000, Math.round(rawExtAav / 5000) * 5000));
+          rawExtAav = Math.max(60000, Math.min(165000, Math.round(rawExtAav / 5000) * 5000));
           extBonus = Math.round((rawExtAav * 0.20) / 1000) * 1000;
-          extTotal = Math.min(1200000, rawExtAav * extYears + extBonus);
+          extTotal = Math.min(1500000, rawExtAav * extYears + extBonus);
         } else {
-          rawExtAav = (180000 + Math.max(0, extAvg - 64) * 14000 + (hasExtTitle ? 25000 : 0)) * extMarketSalMult;
-          rawExtAav = Math.max(150000, Math.min(350000, Math.round(rawExtAav / 5000) * 5000));
+          rawExtAav = (200000 + Math.max(0, extAvg - 64) * 16000 + (hasExtTitle ? 30000 : 0)) * extMarketSalMult;
+          rawExtAav = Math.max(160000, Math.min(420000, Math.round(rawExtAav / 5000) * 5000));
           extBonus = Math.round((rawExtAav * 0.25) / 1000) * 1000;
-          extTotal = Math.max(1200000, Math.min(3000000, rawExtAav * extYears + extBonus));
+          extTotal = Math.max(1200000, Math.min(4500000, rawExtAav * extYears + extBonus));
         }
         const extStageLabel = srvYears < 3 ? "調停権取得前（Pre-Arb）" : "FA取得前（調停期間）";
         const extChoice = await triggerEvent({
@@ -2261,7 +2264,8 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
 
       const chooseMlbStayTerms = async (terms) => {
         if (!terms || terms.years < 2) return terms;
-        const singleSal = Math.max(12000, Math.round((terms.annualSalary * 0.94) / 100) * 100);
+        const singleRatio = terms.years >= 5 ? 0.72 : (terms.years >= 3 ? 0.76 : 0.80);
+        const singleSal = Math.max(12000, Math.round((terms.annualSalary * singleRatio) / 100) * 100);
         const singleTerms = {
           ...terms,
           years: 1,

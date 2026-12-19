@@ -4060,8 +4060,8 @@ function calcBatterRates(stats = {}, leagueEnv = BATTER_LEAGUE_ENV.NPB) {
   const freeSwinger = Math.max(0, 55 - eye) / 100;
 
   const disciplineFactor = clampBatterRate((eye - 30) / 50, 0, 1);
-  const fearBonus = Math.max(0, power - 65) * 0.0010 * disciplineFactor;
-  const bbRate = clampBatterRate(env.bbBase + (eye - 55) * 0.0016 + fearBonus, 0.030, 0.210);
+  const fearBonus = Math.max(0, power - 70) * 0.00075 * disciplineFactor;
+  const bbRate = clampBatterRate(env.bbBase + (eye - 55) * 0.00115 + fearBonus, 0.030, 0.165);
   const hbpRate = env.hbpRate;
 
   const kRate = clampBatterRate(

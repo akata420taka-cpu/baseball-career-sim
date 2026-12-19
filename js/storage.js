@@ -1470,16 +1470,18 @@ function buildCompactSeasonHistoryForArchive(history, psHistory, isPitcher) {
   const enriched = history.map(h => {
     if (!h || typeof h !== "object") return null;
     const yr = h.year;
-    const psList = (yr && psByYear[yr]) ? psByYear[yr] : [];
+    const isMidDeparted = Boolean(h.isMidSeasonStint);
+    const psList = (!isMidDeparted && yr && psByYear[yr]) ? psByYear[yr] : [];
     let matchedPs = null;
-    if (psList.length === 1) {
-      matchedPs = psList[0];
-    } else if (psList.length > 1) {
+    if (psList.length > 0) {
       const baseTm = String(h.teamName || "").split("(")[0].trim();
-      matchedPs = psList.find(p => p && String(p.teamName || "").split("(")[0].trim() === baseTm) || psList[psList.length - 1];
+      matchedPs = psList.find(p => p && ((h.teamKey && p.teamKey && p.teamKey === h.teamKey) || String(p.teamName || "").split("(")[0].trim() === baseTm)) || null;
+      if (!matchedPs && psList.length === 1 && !h.isSeasonTotal) {
+        matchedPs = psList[0];
+      }
     }
     const stageLabel = matchedPs && matchedPs.stageLabel ? String(matchedPs.stageLabel) : "";
-    const psWonChamp = Boolean(h.wonChamp) || /日本一|WS制覇|韓国S制覇|台湾S制覇/.test(stageLabel);
+    const psWonChamp = !isMidDeparted && (Boolean(h.wonChamp) || /日本一|WS制覇|韓国S制覇|台湾S制覇/.test(stageLabel));
     return {
       y: yr,
       a: h.age,
@@ -1490,7 +1492,7 @@ function buildCompactSeasonHistoryForArchive(history, psHistory, isPitcher) {
       sal: h.salary || 0,
       rk: h.teamRank || null,
       wc: psWonChamp,
-      ps: (!h.isContinuationStint && stageLabel) ? stageLabel : "",
+      ps: (!isMidDeparted && !h.isSeasonTotal && stageLabel) ? stageLabel : "",
       st: h.stintNote || "",
       mc: Boolean(h.isContinuationStint),
       tot: Boolean(h.isSeasonTotal),

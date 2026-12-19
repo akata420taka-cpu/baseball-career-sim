@@ -62,12 +62,13 @@ function evaluateSeasonMvpAward(titles, seasonWAR, isPitcher) {
 
   let mvpProb = 0;
   if (isMLB) {
-    const mvpScore = seasonWAR * 10.0 + majorTitleCount * 3.0 + (isTeamChamp ? 3.5 : (isPlayoffTeam ? 1.5 : 0));
-    if (seasonWAR >= 7.5 && (majorTitleCount >= 1 || seasonWAR >= 8.2)) {
-      // Bクラス（PS逃し）でもWAR 7.5+＆圧倒的成績なら受賞可能
-      mvpProb = Math.min(0.96, 0.72 + Math.max(0, mvpScore - 75) * 0.02);
-    } else if (mvpScore >= 72) {
-      mvpProb = Math.min(0.95, 0.35 + (mvpScore - 72) * 0.045);
+    const mlbRankPen = isPlayoffTeam ? 0 : -0.16;
+    const mvpScore = seasonWAR * 10.0 + majorTitleCount * 2.5 + (isTeamChamp ? 3.5 : (isPlayoffTeam ? 1.5 : 0));
+    if (seasonWAR >= 8.8 && (majorTitleCount >= 1 || seasonWAR >= 9.5)) {
+      // Bクラス（PS逃し）でもWAR 8.8+級の歴史的成績なら受賞可能
+      mvpProb = Math.max(0.15, Math.min(0.92, 0.62 + Math.max(0, mvpScore - 88) * 0.02 + mlbRankPen));
+    } else if (mvpScore >= 82 && seasonWAR >= 7.4) {
+      mvpProb = Math.max(0.08, Math.min(0.84, 0.24 + (mvpScore - 82) * 0.038 + mlbRankPen));
     }
   } else {
     const warNorm = lg === "CPBL" ? (seasonWAR * (143 / 120)) : seasonWAR;
@@ -346,25 +347,31 @@ function evaluateTitles() {
   const b9EnvShift = (lgOpsBase - 0.665) * 0.75 + (env - 1) * 0.40;
   const basePosThresh = { "C": 0.690, "SS": 0.720, "2B": 0.760, "3B": 0.790, "1B": 0.810, "OF": 0.790, "DH": 0.820 };
 
+  const mlbSsShift = isMLB ? 0.040 : 0;
+  const ssBaseProb = isMLB ? 0.46 : 0.62;
+  const ssMaxProb = isMLB ? 0.86 : 0.95;
   if (isMainlyDH) {
-    const dhThresh = basePosThresh.DH + b9EnvShift;
+    const dhThresh = basePosThresh.DH + b9EnvShift + mlbSsShift;
     const dhScore = myOPS + runB9Bonus * 0.6;
-    const dhProb = Math.max(0.35, Math.min(0.95, 0.62 + Math.min(0.23, Math.max(0, dhScore - dhThresh) * 1.4) + fanAdj));
+    const dhProb = Math.max(0.30, Math.min(ssMaxProb, ssBaseProb + Math.min(0.26, Math.max(0, dhScore - dhThresh) * 1.3) + fanAdj));
     if (isRegPA && dhScore >= dhThresh && Math.random() < dhProb) {
       titles.push({ name: isMLB ? "SS(DH)" : (isKBO ? "GG(DH/KBO)" : (isCPBL ? "最佳十人(DH)" : "B9(DH)")), class: "t-awd" });
     }
   } else {
     const isCatcherPos = player.posKey === "C";
     const eligibleB9GG = isRegPA || (isCatcherPos && pa >= Math.round(regPA * 0.74));
-    const thresh = (basePosThresh[player.posKey] ?? basePosThresh.OF) + b9EnvShift;
+    const thresh = (basePosThresh[player.posKey] ?? basePosThresh.OF) + b9EnvShift + mlbSsShift;
     const b9Score = myOPS + runB9Bonus + defB9Bonus;
-    const b9Prob = Math.max(0.35, Math.min(0.95, 0.62 + Math.min(0.23, Math.max(0, b9Score - thresh) * 1.4) + fanAdj));
+    const b9Prob = Math.max(0.30, Math.min(ssMaxProb, ssBaseProb + Math.min(0.26, Math.max(0, b9Score - thresh) * 1.3) + fanAdj));
     if (eligibleB9GG && b9Score >= thresh && Math.random() < b9Prob) {
       titles.push({ name: isMLB ? "SS" : (isKBO ? "GG(KBO)" : (isCPBL ? "最佳十人(CPBL)" : "B9")), class: "t-awd" });
     }
-    const ggUzrMin = { SS: 6.5, "2B": 6.0, "3B": 6.0, OF: 5.0, C: 4.5, "1B": 3.5 }[player.posKey] ?? 5.5;
+    const ggUzrMin = ({ SS: 6.5, "2B": 6.0, "3B": 6.0, OF: 5.0, C: 4.5, "1B": 3.5 }[player.posKey] ?? 5.5) + (isMLB ? 2.5 : 0);
     const ggErrMax = { SS: 14, "2B": 12, "3B": 13, OF: 8, C: 10, "1B": 8 }[player.posKey] ?? 12;
-    if (!isKBO && eligibleB9GG && player.current1.uzr >= ggUzrMin && player.current1.e <= ggErrMax) {
+    const ggProb = isMLB
+      ? Math.max(0.35, Math.min(0.82, 0.45 + Math.max(0, (player.current1.uzr || 0) - ggUzrMin) * 0.045))
+      : 1.0;
+    if (!isKBO && eligibleB9GG && player.current1.uzr >= ggUzrMin && player.current1.e <= ggErrMax && Math.random() < ggProb) {
       titles.push({ name: isMLB ? "GG(MLB)" : (isCPBL ? "金手套(CPBL)" : "GG"), class: "t-awd" });
     }
   }
@@ -731,8 +738,8 @@ function simulateOneTournamentGame(targetStats, options = {}) {
       const gRBI = (targetStats.rbi || 0) - beforeRBI;
       const gBB = (targetStats.bb || 0) - beforeBB;
       const gSB = (targetStats.sb || 0) - beforeSB;
-      matchContrib = Math.max(-0.08, Math.min(0.26,
-        gHR * 0.13 + Math.max(0, gH - gHR) * 0.055 + gRBI * 0.035 + gBB * 0.02 + gSB * 0.035 - (gAB > 0 && gH === 0 && gBB === 0 ? 0.04 : 0)
+      matchContrib = Math.max(-0.08, Math.min(0.14,
+        gHR * 0.085 + Math.max(0, gH - gHR) * 0.035 + gRBI * 0.020 + gBB * 0.012 + gSB * 0.020 - 0.045 - (gAB > 0 && gH === 0 && gBB === 0 ? 0.025 : 0)
       ));
     }
   }
@@ -856,7 +863,7 @@ async function playPostseasonSeriesStage(cfg, psYearStats, psAwards) {
     } else {
       seriesStats.teamG = (seriesStats.teamG || 0) + 1;
     }
-    const winProb = Math.min(0.80, Math.max(0.22, cfg.baseWinProb + matchContrib));
+    const winProb = Math.min(0.72, Math.max(0.26, cfg.baseWinProb + matchContrib));
     const won = Math.random() < winProb;
     if (won) {
       myWins++;
@@ -999,7 +1006,7 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
   const psYearStats = createStatObject(player.isPitcher);
   const psAwards = [];
   let finalStageLabel = "";
-  const seasonBaseAdj = Math.max(-0.04, Math.min(0.06, playerContrib * 0.004));
+  const seasonBaseAdj = Math.max(-0.03, Math.min(0.03, playerContrib * 0.0025));
 
   player._mlbPsExcludedThisYear = Boolean(player._mlbPsExcludedThisYear);
   if (!player._mlbPsExcludedThisYear && isMLB && player.mlbRosterStatus === "MAJOR" && player.mlbSeptemberCallupThisYear) {
@@ -2812,4 +2819,3 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
 
   return { newlyUnlocked, newlyUnlockedRare };
 }
-

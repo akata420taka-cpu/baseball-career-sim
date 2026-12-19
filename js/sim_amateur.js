@@ -551,24 +551,32 @@ async function maybeTriggerAmateurStealEvent(stageType, opts = {}) {
   }
 
   player.stealReason = reason;
-  player.hiddenPotential = Math.random() < 0.60 ? "SUPER_GEM" : "GEM";
+  // 現実的なハイリスク・ハイリターン配分（SUPER_GEM 35% / GEM 40% / NONE(伸び悩み) 25%）
+  const hpRoll = Math.random();
+  player.hiddenPotential = hpRoll < 0.35 ? "SUPER_GEM" : (hpRoll < 0.75 ? "GEM" : "NONE");
+  player._stealPotentialRolled = true;
 
-  // 訳あり大物の素材（能力潜在）を上位級以上に保証
+  // 当たり（SUPER_GEM / GEM）の場合のみ素材（能力潜在）を上位級以上に保証
   const isP = Boolean(player.isPitcher);
   const mainKeys = isP ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
   const jpNames = typeof getStatNamesJP === "function" ? getStatNamesJP(isP) : {};
-  const potFloor = player.hiddenPotential === "SUPER_GEM" ? 78 : 70;
-  if (player.potentials) {
+  const potFloor = player.hiddenPotential === "SUPER_GEM" ? 78 : (player.hiddenPotential === "GEM" ? 70 : 0);
+  if (player.potentials && potFloor > 0) {
     mainKeys.forEach(k => {
       player.potentials[k] = Math.min(100, Math.max(player.potentials[k] || 60, potFloor));
     });
   }
 
+  // 高卒・大卒・社卒でドラフト前の即時能力上昇幅を差別化（高卒は素材・潜在重視で即時上昇を抑える）
   let statNote = "";
   if (reason === "LATE_BLOOM" && player.stats) {
     const upParts = [];
     mainKeys.forEach(k => {
-      const add = 2 + Math.floor(Math.random() * 2);
+      const add = stageType === "HS"
+        ? (1 + (Math.random() < 0.45 ? 1 : 0))
+        : (stageType === "COLLEGE"
+          ? (2 + Math.floor(Math.random() * 2))
+          : (2 + Math.floor(Math.random() * 3)));
       const before = player.stats[k] || 40;
       const after = Math.min(95, before + add);
       player.stats[k] = after;
@@ -576,8 +584,9 @@ async function maybeTriggerAmateurStealEvent(stageType, opts = {}) {
     });
     if (upParts.length > 0) statNote = `\n（最終盤の急成長: ${upParts.join(" / ")}）`;
   } else if (player.stats) {
-    // 故障落ち・隠し玉でも基礎素質をわずかに底上げ
-    mainKeys.slice(0, 2).forEach(k => {
+    // 故障落ち・隠し玉の即時底上げ：高卒は0（潜在上限保証のみ）、大卒は主要1項目+1、社卒は主要2項目+1
+    const bumpCount = stageType === "HS" ? 0 : (stageType === "COLLEGE" ? 1 : 2);
+    mainKeys.slice(0, bumpCount).forEach(k => {
       player.stats[k] = Math.min(92, (player.stats[k] || 40) + 1);
     });
   }
@@ -5739,4 +5748,3 @@ async function startCubaCareer() {
   if (typeof updateUI === "function") updateUI();
   if (typeof saveGameState === "function") saveGameState("pro");
 }
-

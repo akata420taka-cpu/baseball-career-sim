@@ -240,11 +240,15 @@ function normalizeOfferLeagueCode(rawLeague, tInfo, fallbackText = "") {
     if (tInfo.league === "E" || tInfo.league === "W") return "NPB2軍";
   }
   const fb = String(fallbackText || "");
-  if (/\bMLB\b|メジャー|3A|マイナー|🇺🇸/i.test(fb)) return "MLB";
+  if (!fb) return "";
+  // 現役引退やアマチュア進路（高校・大学・社会人等）の選択肢にプロリーグバッジが誤付与されるのを防ぐ
+  if (/現役引退|退団エンド/.test(fb)) return "";
+  if (/独立L|独立リーグ|京畿道独立|米独立|フロンティア|アトランティック/.test(fb)) return "独立L";
+  if (/オイシックス|ハヤテ|2軍参入/.test(fb)) return "NPB2軍";
+  if (/大学|高校|高卒|大卒|社会人|城市隊|木棒組|ミッドメジャー校|JUCO|NCAA|サイバー大|Uリーグ|UBL/.test(fb)) return "";
+  if (/\bMLB\b|(?<!ミッド)メジャー|3A|マイナー|🇺🇸/i.test(fb)) return "MLB";
   if (/\bKBO\b|🇰🇷/i.test(fb)) return "KBO";
   if (/\bCPBL\b|🇹🇼/i.test(fb)) return "CPBL";
-  if (/独立L|独立リーグ/.test(fb)) return "独立L";
-  if (/オイシックス|ハヤテ|2軍参入/.test(fb)) return "NPB2軍";
   if (/\bNPB\b|セ・リーグ|パ・リーグ|支配下|育成枠|🇯🇵/.test(fb)) return "NPB";
   return "";
 }
@@ -784,7 +788,8 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
   const rawTeamKey = c.teamKey || offerObj.teamKey || offerObj.pickedKey || (rawVal && (rawVal.teamKey || rawVal.pickedKey)) || "";
   const rawTeamName = c.teamName || offerObj.teamName || (offerObj.league ? offerObj.name : "") || (rawVal && rawVal.teamName) || "";
   const explicitLgRaw = headTag || offerObj.targetMode || offerObj.leagueMode || offerObj.league || offerObj.leagueLabel || "";
-  const inferredLgHint = normalizeOfferLeagueCode(explicitLgRaw, null, rawLabel);
+  const leagueFallbackText = title || rawLabel;
+  const inferredLgHint = normalizeOfferLeagueCode(explicitLgRaw, null, leagueFallbackText);
   const teamLookup = lookupTeamMetaForOffer(rawTeamKey, rawTeamName, rawLabel, inferredLgHint);
   const resolvedTeamKey = rawTeamKey || (teamLookup ? teamLookup.teamKey : "");
   const resolvedTeamName = rawTeamName || (teamLookup ? teamLookup.name : "");
@@ -792,7 +797,7 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
   const leagueCode = normalizeOfferLeagueCode(
     explicitLgRaw || (teamLookup && teamLookup.league) || "",
     resolvedTeamInfo,
-    rawLabel
+    leagueFallbackText
   );
   const npbTeamEntry = (leagueCode === "NPB" && resolvedTeamKey && typeof teamsData !== "undefined" && teamsData[resolvedTeamKey])
     ? teamsData[resolvedTeamKey]
@@ -6658,16 +6663,22 @@ function updateUI() {
       ? getBatterPosGamesMap(curDisplay1, player.posKey, player.posName)
       : null;
     const curPills = curPosMap ? buildPosPillsHtml(curPosMap) : "";
+    const shareBtnHtml = `<button type="button" onclick="copyCurrentCareerStatsTable(this)" style="margin-left:auto; background:#0f172a; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;">📋 成績表をコピー</button>`;
     if (!carPills && !curPills) {
-      batPosSumEl.style.display = "none";
-      batPosSumEl.innerHTML = "";
+      if (Array.isArray(player.history) && player.history.length > 0) {
+        batPosSumEl.innerHTML = `<div class="pos-games-row" style="width:100%; align-items:center;">${shareBtnHtml}</div>`;
+        batPosSumEl.style.display = "flex";
+      } else {
+        batPosSumEl.style.display = "none";
+        batPosSumEl.innerHTML = "";
+      }
     } else {
       let sumHtml = "";
       if (carPills) {
-        sumHtml += `<div class="pos-games-row"><span class="pos-games-label">🛡️ 1軍通算 ポジション別出場:</span>${carPills}</div>`;
+        sumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">🛡️ 1軍通算 ポジション別出場:</span>${carPills}${shareBtnHtml}</div>`;
       }
       if (curPills) {
-        sumHtml += `<div class="pos-games-row"><span class="pos-games-label">📌 今季内訳:</span>${curPills}</div>`;
+        sumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">📌 今季内訳:</span>${curPills}${!carPills ? shareBtnHtml : ""}</div>`;
       }
       batPosSumEl.innerHTML = sumHtml;
       batPosSumEl.style.display = "flex";
@@ -7301,16 +7312,22 @@ function updatePitcherTables(tInfo) {
       ? getPitcherRoleGamesMap(c1, player.posName)
       : null;
     const curPillsP = curPitchMap ? buildPitchPillsHtml(curPitchMap) : "";
+    const shareBtnHtmlP = `<button type="button" onclick="copyCurrentCareerStatsTable(this)" style="margin-left:auto; background:#0f172a; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;">📋 成績表をコピー</button>`;
     if (!carPillsP && !curPillsP) {
-      pitRoleSumEl.style.display = "none";
-      pitRoleSumEl.innerHTML = "";
+      if (Array.isArray(player.history) && player.history.length > 0) {
+        pitRoleSumEl.innerHTML = `<div class="pos-games-row" style="width:100%; align-items:center;">${shareBtnHtmlP}</div>`;
+        pitRoleSumEl.style.display = "flex";
+      } else {
+        pitRoleSumEl.style.display = "none";
+        pitRoleSumEl.innerHTML = "";
+      }
     } else {
       let pSumHtml = "";
       if (carPillsP) {
-        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">⚾ 1軍通算 起用・順序別登板:</span>${carPillsP}</div>`;
+        pSumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">⚾ 1軍通算 起用・順序別登板:</span>${carPillsP}${shareBtnHtmlP}</div>`;
       }
       if (curPillsP) {
-        pSumHtml += `<div class="pos-games-row"><span class="pos-games-label">📌 今季内訳:</span>${curPillsP}</div>`;
+        pSumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">📌 今季内訳:</span>${curPillsP}${!carPillsP ? shareBtnHtmlP : ""}</div>`;
       }
       pitRoleSumEl.innerHTML = pSumHtml;
       pitRoleSumEl.style.display = "flex";
@@ -8821,6 +8838,7 @@ function processRetirement() {
     statsHtml += `<span style="display:inline-block; margin-top:5px; color:#b7791f; font-weight:bold;">生涯獲得年俸: ${formatMoney(tSalary)}円</span>`;
   }
   
+  ensureRetireTableShareButton();
   const retireSummaryEl = document.getElementById("retireStatsSummary");
   retireSummaryEl.innerHTML = statsHtml;
 
@@ -9611,6 +9629,328 @@ function copyResultText() {
     document.body.removeChild(ta);
     markCopied();
   }
+}
+
+function copyTextWithFallback(text, btnEl, copiedLabel = "✅ コピーしました！") {
+  const markCopied = () => {
+    if (!btnEl) return;
+    const orig = btnEl.dataset.origLabel || btnEl.innerText;
+    btnEl.dataset.origLabel = orig;
+    btnEl.innerText = copiedLabel;
+    setTimeout(() => { btnEl.innerText = orig; }, 2000);
+  };
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      markCopied();
+    } catch (e) {}
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(markCopied).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+}
+
+function resolveShareRowRole(h, isPitcher) {
+  if (!h || typeof h !== "object") return "-";
+  const explicit = h.role ?? h.r;
+  if (explicit && explicit !== "-") return String(explicit);
+  if (h.tot || h.isSeasonTotal) return "計";
+  const s1 = h.stats1 || h.s1 || {};
+  const s2 = h.stats2 || h.s2 || null;
+  const rawPos = String(h.pitcherRole || h.posKey || h.pos || h.posName || "").trim();
+  if (isPitcher) {
+    const g = Number(s1.g) || 0;
+    const gs = Number(s1.gs) || 0;
+    const sv = Number(s1.sv) || 0;
+    const hld = Number(s1.hld) || 0;
+    if (g > 0) {
+      if (gs > 0 && gs >= g * 0.5) return "SP";
+      if (sv >= 10 || (sv >= 5 && sv >= hld && gs === 0)) return "CP";
+      if (gs > 0) return "SP/RP";
+      return "RP";
+    }
+    if (/^(SP|RP|CP)$/.test(rawPos)) return rawPos;
+    if (s2 && ((Number(s2.g) || 0) > 0 || (Number(s2.ipOuts) || 0) > 0)) return "2軍";
+    return "-";
+  }
+  const lineup = String(h.lineupLabel || "").trim();
+  if (lineup) return lineup;
+  const posLbl = String(h.posName || h.pos || h.posKey || "").trim();
+  if (posLbl) return posLbl;
+  return "-";
+}
+
+function normalizeHistoryRowForShare(h, isPitcher = false) {
+  if (!h || typeof h !== "object") return {};
+  return {
+    year: h.year ?? h.y ?? "-",
+    age: h.age ?? h.a ?? "-",
+    teamName: h.teamName ?? h.tm ?? "-",
+    teamRank: h.teamRank ?? h.rk ?? "",
+    isIkusei: Boolean(h.isIkusei ?? h.ik),
+    salary: h.salary ?? h.sal ?? 0,
+    role: resolveShareRowRole(h, isPitcher),
+    posKey: h.posKey || "",
+    posName: h.posName || h.pos || "",
+    tot: Boolean(h.tot || h.isSeasonTotal),
+    ovr: h.ovr ?? "-",
+    war: h.war ?? null,
+    stats1: h.stats1 || h.s1 || {},
+    stats2: h.stats2 || h.s2 || null,
+    titles: Array.isArray(h.titles) ? h.titles : (Array.isArray(h.t) ? h.t : []),
+    _isCurrent: Boolean(h._isCurrent)
+  };
+}
+
+function resolveCareerPrimaryPositionForShare(allRows, p, isP) {
+  if (!Array.isArray(allRows) || allRows.length === 0) return "";
+  if (isP) {
+    const weights = { SP: 0, RP: 0, CP: 0 };
+    allRows.forEach(h => {
+      if (!h || h.tot) return;
+      const s1 = h.stats1 || {};
+      const g = Number(s1.g) || 0;
+      const gs = Number(s1.gs) || 0;
+      const sv = Number(s1.sv) || 0;
+      const hld = Number(s1.hld) || 0;
+      const ipOuts = Number(s1.ipOuts) || 0;
+      if (g <= 0 && ipOuts <= 0) return;
+      const w = ipOuts > 0 ? ipOuts : g * 3;
+      if (gs > 0 && gs >= g * 0.5) {
+        weights.SP += w;
+      } else if (sv >= 10 || (sv >= 5 && sv >= hld && gs === 0)) {
+        weights.CP += w;
+      } else if (gs > 0 && g > gs) {
+        const spRatio = gs / g;
+        weights.SP += w * spRatio;
+        weights.RP += w * (1 - spRatio);
+      } else {
+        weights.RP += w;
+      }
+    });
+    let bestRole = "";
+    let bestW = 0;
+    ["SP", "RP", "CP"].forEach(rk => {
+      if (weights[rk] > bestW) {
+        bestW = weights[rk];
+        bestRole = rk;
+      }
+    });
+    return bestRole;
+  }
+  const counts = {};
+  allRows.forEach(h => {
+    if (!h || h.tot) return;
+    const label = String(h.posKey || h.posName || "").trim();
+    if (!label) return;
+    const g = Number((h.stats1 || {}).g) || 0;
+    counts[label] = (counts[label] || 0) + (g > 0 ? g : 1);
+  });
+  let bestPos = "";
+  let bestG = 0;
+  Object.keys(counts).forEach(k => {
+    if (counts[k] > bestG) {
+      bestG = counts[k];
+      bestPos = k;
+    }
+  });
+  return bestPos;
+}
+
+function formatCareerStatsShareText(pObj, amObj = null) {
+  const p = pObj || (typeof player !== "undefined" ? player : null);
+  if (!p || !p.name) return "";
+  const isP = Boolean(p.isPitcher);
+  const am = amObj || (typeof amateur !== "undefined" ? amateur : {});
+  const curveName = (typeof curveData !== "undefined" && curveData[p.growthCurve]) ? curveData[p.growthCurve].name : (p.growthCurve || "-");
+  const ovrNow = (p.stats && typeof getPlayerOvr === "function") ? getPlayerOvr(p) : (p.ovr ?? "-");
+  const statKeys = typeof getStatKeys === "function" ? getStatKeys(isP) : [];
+  const statMap = isP
+    ? (typeof pitcherStatNamesJP !== "undefined" ? pitcherStatNamesJP : {})
+    : (typeof statNamesJP !== "undefined" ? statNamesJP : {});
+  const statLine = statKeys.length > 0 && p.stats
+    ? statKeys.map(k => `${statMap[k] || k}:${Math.round(p.stats[k] || 0)}`).join(" / ")
+    : "-";
+  const draftText = p.draftRank
+    ? `ドラフト${p.draftRank}位${p.isIkusei ? "(育成)" : ""}`
+    : (p.isIkusei ? "育成" : "-");
+  const bgText = p.backgroundHistory || (am && am.backgroundHistory) || "-";
+  const earnVal = p.totalSalary ?? p.totalEarnings ?? 0;
+  const totalEarn = typeof formatMoney === "function" ? formatMoney(earnVal) : `${earnVal}万`;
+  const fmtSal = (v) => typeof formatMoney === "function" ? formatMoney(v || 0) : `${v || 0}万`;
+  const fmtIp = (outs) => {
+    const o = Math.max(0, Math.round(outs || 0));
+    const full = Math.floor(o / 3);
+    const rem = o % 3;
+    return rem === 0 ? `${full}.0` : `${full}.${rem}`;
+  };
+
+  const hist = Array.isArray(p.history) ? p.history.map(h => normalizeHistoryRowForShare(h, isP)) : [];
+  const cur1 = p.current1 || null;
+  const hasCur1 = cur1 && ((cur1.g || 0) > 0 || (cur1.ipOuts || 0) > 0);
+  const allRows = hist.slice();
+  if (hasCur1 && !p.isRetired && (typeof currentPhase === "undefined" || currentPhase !== "retired")) {
+    allRows.push(normalizeHistoryRowForShare({
+      year: p.calendarYear || p.proYear,
+      age: p.age,
+      teamName: (typeof getTeamInfo === "function" && p.teamKey) ? getTeamInfo(p.teamKey).name : (p.teamKey || "-"),
+      teamRank: p.lastTeamRank || "-",
+      salary: p.salary || 0,
+      role: "今季進行中",
+      ovr: ovrNow,
+      stats1: cur1,
+      stats2: p.current2 || null,
+      titles: [],
+      _isCurrent: true
+    }, isP));
+  }
+
+  const subs = typeof getSubPositions === "function" ? getSubPositions(p) : (Array.isArray(p.subPositions) ? p.subPositions : []);
+  const curPos = isP ? (p.pitcherRole || p.pos || p.posKey || "-") : (p.pos || p.posKey || p.posName || "-");
+  const primaryPos = resolveCareerPrimaryPositionForShare(allRows, p, isP);
+  const isDifferentPrimary = Boolean(
+    primaryPos &&
+    curPos !== "-" &&
+    primaryPos !== curPos &&
+    primaryPos !== p.posName &&
+    primaryPos !== p.posKey
+  );
+  const posBase = isDifferentPrimary ? `${curPos} / 主:${primaryPos}` : curPos;
+  const posText = posBase + (subs.length > 0 ? `（サブ:${subs.join(",")}）` : "");
+
+  const lines = [];
+  lines.push(`【選手成績レポート】${p.name}（${p.nationality || "JPN"} / ${posText}）`);
+  lines.push(`タイプ: ${p.type || "-"} / 成長型: ${curveName}${p.isGenius ? " / ★天才型" : ""} / 経歴: ${bgText}（${draftText}）`);
+  lines.push(`年齢: ${p.age || "-"}歳（プロ${p.proYear || "-"}年目） / OVR: ${ovrNow} / 生涯獲得: ${totalEarn}`);
+  if (statLine !== "-") lines.push(`能力: ${statLine}`);
+  lines.push("");
+
+  lines.push("### 1軍年度別成績");
+  if (!isP) {
+    lines.push("| 年度 | 年齢 | 所属 | 年俸 | 役割 | OVR | 試合 | 打席 | 安打 | 本 | 打点 | 四球 | 盗塁 | 打率 | OPS | UZR | WAR | 特記 |");
+    lines.push("| :--- | ---: | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |");
+    allRows.forEach(h => {
+      const s = h.stats1 || {};
+      const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
+      const r = typeof calcRates === "function" ? calcRates(s) : { avg: ".000", ops: ".000" };
+      const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${h.isIkusei ? "育" : ""}`;
+      const war = h.war != null ? Number(h.war).toFixed(1) : (s.war != null ? Number(s.war).toFixed(1) : "-");
+      const uzr = s.uzr != null ? Number(s.uzr).toFixed(1) : "-";
+      const note = Array.isArray(h.titles) && h.titles.length > 0
+        ? h.titles.map(t => typeof t === "string" ? t : (t.n || t.name || "")).filter(Boolean).join(",")
+        : (h._isCurrent ? "進行中" : "-");
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${h.role || "-"} | ${h.ovr ?? "-"} | ${s.g || 0} | ${pa} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} | ${uzr} | ${war} | ${note} |`);
+    });
+  } else {
+    lines.push("| 年度 | 年齢 | 所属 | 年俸 | 役割 | OVR | 登板 | 先発 | 投球回 | 勝-敗 | HLD | SV | 防御率 | 奪三振 | 四球 | WHIP | WAR | 特記 |");
+    lines.push("| :--- | ---: | :--- | ---: | :--- | ---: | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |");
+    allRows.forEach(h => {
+      const s = h.stats1 || {};
+      const r = typeof calcPitcherRates === "function" ? calcPitcherRates(s) : { era: "-", whip: "-" };
+      const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${h.isIkusei ? "育" : ""}`;
+      const war = h.war != null ? Number(h.war).toFixed(1) : (s.war != null ? Number(s.war).toFixed(1) : "-");
+      const note = Array.isArray(h.titles) && h.titles.length > 0
+        ? h.titles.map(t => typeof t === "string" ? t : (t.n || t.name || "")).filter(Boolean).join(",")
+        : (h._isCurrent ? "進行中" : "-");
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${h.role || "-"} | ${h.ovr ?? "-"} | ${s.g || 0} | ${s.gs || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.hld || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} | ${war} | ${note} |`);
+    });
+  }
+
+  const farmRows = allRows.filter(h => h.stats2 && ((h.stats2.g || 0) > 0 || (h.stats2.ipOuts || 0) > 0));
+  if (farmRows.length > 0) {
+    lines.push("");
+    lines.push("### 2軍年度別成績（出場年のみ）");
+    if (!isP) {
+      lines.push("| 年度 | 年齢 | 試合 | 打数 | 安打 | 本 | 打点 | 四球 | 盗塁 | 打率 | OPS |");
+      lines.push("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+      farmRows.forEach(h => {
+        const s = h.stats2 || {};
+        const r = typeof calcRates === "function" ? calcRates(s) : { avg: ".000", ops: ".000" };
+        lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${s.g || 0} | ${s.ab || 0} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} |`);
+      });
+    } else {
+      lines.push("| 年度 | 年齢 | 登板 | 投球回 | 勝-敗 | SV | 防御率 | 奪三振 | 四球 | WHIP |");
+      lines.push("| :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: |");
+      farmRows.forEach(h => {
+        const s = h.stats2 || {};
+        const r = typeof calcPitcherRates === "function" ? calcPitcherRates(s) : { era: "-", whip: "-" };
+        lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${s.g || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} |`);
+      });
+    }
+  }
+
+  return lines.join("\n");
+}
+
+function copyCurrentCareerStatsTable(btnEl) {
+  const text = formatCareerStatsShareText(player, amateur);
+  if (!text) return;
+  copyTextWithFallback(text, btnEl, "✅ 成績表をコピーしました！");
+}
+
+function copyArchiveStatsTableByKey(entryKey, btnEl) {
+  const list = typeof loadArchive === "function" ? loadArchive() : [];
+  const item = list.find((x, idx) => (typeof getArchiveEntryKey === "function" ? getArchiveEntryKey(x, idx) : String(x.id || idx)) === String(entryKey));
+  if (!item) return;
+  const resolved = typeof resolveArchiveEntryDetails === "function" ? resolveArchiveEntryDetails(item) : null;
+  const pseudoPlayer = {
+    name: item.name,
+    nationality: item.nationality || "JPN",
+    pos: item.pos || item.posName || "-",
+    posKey: item.posKey || "",
+    isPitcher: Boolean(item.isPitcher),
+    type: item.type || "-",
+    growthCurve: item.growthCurve || "-",
+    isGenius: Boolean(item.isGenius),
+    backgroundHistory: (resolved && resolved.startPathLabel) || item.backgroundHistory || "-",
+    draftRank: item.draftRank || null,
+    isIkusei: Boolean(item.isIkusei),
+    isRetired: true,
+    age: item.retireAge || item.age || "-",
+    proYear: item.proYear || (resolved && resolved.seasonHistory ? resolved.seasonHistory.length : "-"),
+    totalSalary: item.totalSalary || item.totalEarnings || 0,
+    stats: item.peakStats || item.stats || null,
+    history: (resolved && Array.isArray(resolved.seasonHistory)) ? resolved.seasonHistory : (Array.isArray(item.seasonHistory) ? item.seasonHistory : [])
+  };
+  const text = formatCareerStatsShareText(pseudoPlayer, {});
+  if (!text) return;
+  copyTextWithFallback(text, btnEl, "✅ 成績表をコピーしました！");
+}
+
+function ensureCareerTableShareButton(tbodyId = "historyTableBody1", barId = "shareCareerTableBar") {
+  const tbody1 = document.getElementById(tbodyId);
+  if (!tbody1 || document.getElementById(barId)) return;
+  const tbl = tbody1.closest("table");
+  const host = (tbl && tbl.parentNode) ? tbl.parentNode : tbody1.parentNode;
+  if (!host || !host.parentNode) return;
+  const bar = document.createElement("div");
+  bar.id = barId;
+  bar.style.cssText = "display:flex; justify-content:flex-end; margin:4px 0 6px 0;";
+  bar.innerHTML = `<button type="button" onclick="copyCurrentCareerStatsTable(this)" style="background:#0f172a; color:#fff; border:none; border-radius:6px; padding:6px 12px; font-size:12px; font-weight:700; cursor:pointer;">📋 成績表をコピー（共有用）</button>`;
+  host.parentNode.insertBefore(bar, host);
+}
+
+function ensureRetireTableShareButton() {
+  const copyBtn = document.getElementById("copyResultBtn");
+  if (!copyBtn || document.getElementById("copyFullTableResultBtn")) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "copyFullTableResultBtn";
+  btn.className = "no-capture";
+  btn.textContent = "📋 年度別成績表をコピー";
+  btn.style.cssText = "background:#0f172a; color:#fff; border:none; border-radius:8px; padding:8px 14px; font-size:13px; font-weight:700; cursor:pointer; margin-left:6px;";
+  btn.onclick = function () { copyCurrentCareerStatsTable(this); };
+  copyBtn.insertAdjacentElement("afterend", btn);
 }
 
 /**
@@ -10609,6 +10949,18 @@ function resolveArchiveRowStageMeta(row) {
     }
   }
 
+  if (r.tot) {
+    return {
+      leagueKey: lgRaw || "TOTAL",
+      label: "計",
+      barColor: "#475569",
+      pillBg: "#e2e8f0",
+      pillColor: "#334155",
+      pillBorder: "#cbd5e1",
+      teamColor
+    };
+  }
+
   if (tm.includes("兵役") || tm.includes("尚武") || tm.includes("一般現役兵")) {
     return {
       leagueKey: "MILITARY",
@@ -10618,6 +10970,61 @@ function resolveArchiveRowStageMeta(row) {
       pillColor: "#475569",
       pillBorder: "#cbd5e1",
       teamColor
+    };
+  }
+  if (/大学|Uリーグ|UBL|サイバー大|中堅大|一般大|NCAA|JUCO/.test(tm)) {
+    return {
+      leagueKey: "COLLEGE",
+      label: "大学",
+      barColor: "#7c3aed",
+      pillBg: "#ede9fe",
+      pillColor: "#5b21b6",
+      pillBorder: "#c4b5fd",
+      teamColor: teamColor === "#475569" ? "#7c3aed" : teamColor
+    };
+  }
+  if (/高校|高卒/.test(tm)) {
+    return {
+      leagueKey: "HIGHSCHOOL",
+      label: "高校",
+      barColor: "#16a34a",
+      pillBg: "#dcfce7",
+      pillColor: "#166534",
+      pillBorder: "#86efac",
+      teamColor: teamColor === "#475569" ? "#16a34a" : teamColor
+    };
+  }
+  if (/社会人|成棒|城市隊|合作金庫|台湾電力/.test(tm)) {
+    return {
+      leagueKey: "CORPORATE",
+      label: "社会人",
+      barColor: "#0d9488",
+      pillBg: "#ccfbf1",
+      pillColor: "#115e59",
+      pillBorder: "#5eead4",
+      teamColor: teamColor === "#475569" ? "#0d9488" : teamColor
+    };
+  }
+  if (/無所属|浪人|リハビリ|自主トレ|練習生/.test(tm)) {
+    return {
+      leagueKey: "UNATTACHED",
+      label: "無所属",
+      barColor: "#64748b",
+      pillBg: "#f1f5f9",
+      pillColor: "#475569",
+      pillBorder: "#cbd5e1",
+      teamColor
+    };
+  }
+  if (/独立|BCリーグ|四国IL|九州アジア|フロンティア|アトランティック|パイオニア|アメリカン・アソシエーション|メキシカン/.test(tm) || lgRaw === "US_INDIE") {
+    return {
+      leagueKey: "JP_INDIE",
+      label: "独立L",
+      barColor: "#d97706",
+      pillBg: "#fef3c7",
+      pillColor: "#92400e",
+      pillBorder: "#fcd34d",
+      teamColor: teamColor === "#475569" ? "#d97706" : teamColor
     };
   }
 
@@ -11201,7 +11608,10 @@ function renderArchiveDetailPanelHtml(item, d) {
         const psCls = isSeriesChamp ? "is-champ-gold" : (isChamp ? "is-champ" : "is-farm");
         achParts.push(`<span class="archive-year-badge ${psCls}">${escapeEventModalHtml(psText)}</span>`);
       } else if (row.wc) {
-        achParts.push(`<span class="archive-year-badge is-champ-gold">🏆 優勝</span>`);
+        const wcLabel = (row.rk && row.rk >= 2)
+          ? (row.lg === "MLB" ? "💍 WS制覇" : (row.lg === "NPB" ? "🇯🇵 日本一" : "🏆 シリーズ制覇"))
+          : "🏆 優勝";
+        achParts.push(`<span class="archive-year-badge is-champ-gold">${wcLabel}</span>`);
       }
       if (!hasFirstTeam && row.s2 && (row.s2.g || 0) > 0) {
         const fInfo = !d.isPitcher
@@ -11418,6 +11828,7 @@ function renderArchiveDetailPanelHtml(item, d) {
     <div class="archive-detail-box">
       <div class="archive-detail-heading">
         <span>📊 年度別成績テーブル（1軍）</span>
+        ${resolved.hasYearlyStats ? `<button type="button" onclick="copyArchiveStatsTableByKey('${escapeEventModalHtml(String(d.entryKey || ""))}', this)" style="background:#0f172a; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:11px; font-weight:700; cursor:pointer; margin-left:auto;">📋 成績表をコピー</button>` : ""}
         <span style="font-size:10.5px; font-weight:700; color:#475569; display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px;">
           <span class="archive-year-badge is-title">👑 タイトル獲得年</span>
           <span class="archive-year-badge is-champ-gold">🏆 優勝・制覇年</span>

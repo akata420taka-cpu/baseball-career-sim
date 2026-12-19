@@ -1,4 +1,4 @@
-﻿function getPlayerOvr(p = player) {
+function getPlayerOvr(p = player) {
   if (!p || !p.stats) return 50;
   const keys = getStatKeys(Boolean(p.isPitcher));
   return Math.round(keys.reduce((acc, k) => acc + (p.stats[k] || 0), 0) / keys.length);
@@ -4292,9 +4292,16 @@ function rollHiddenPotentialOnDraft(p = player, opts = {}) {
   const hasStealReason = ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason);
 
   if (hasStealReason) {
-    // 訳あり大物は最低 GEM、高確率（60%）で SUPER_GEM を保証
-    const tier = (p.hiddenPotential === "SUPER_GEM" || Math.random() < 0.60) ? "SUPER_GEM" : "GEM";
+    // アマ編で既に抽選済み（ハズレNONE含む）ならその結果を維持し、未抽選時のみ35%/40%/25%で抽選
+    if (p._stealPotentialRolled) {
+      return p.hiddenPotential || "NONE";
+    }
+    const rSteal = Math.random();
+    const tier = (p.hiddenPotential === "SUPER_GEM" || rSteal < 0.35)
+      ? "SUPER_GEM"
+      : (p.hiddenPotential === "GEM" || rSteal < 0.75 ? "GEM" : "NONE");
     p.hiddenPotential = tier;
+    p._stealPotentialRolled = true;
     return tier;
   }
 
@@ -4333,17 +4340,37 @@ function rollHiddenPotentialOnDraft(p = player, opts = {}) {
 }
 
 /**
+ * 選手の出身経歴から「高卒(HS) / 大卒(COLLEGE) / 社卒・独立等(CORPORATE)」の成長区分を判定する。
+ */
+function getUnderdogBackgroundTier(p = player) {
+  const bg = (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory)
+    ? String(amateur.backgroundHistory)
+    : String((p && p.backgroundHistory) || "高卒");
+  if (/社会人|社卒|企業|クラブ|独立|ファーム|25歳以上|成棒|城市/.test(bg)) {
+    return "CORPORATE";
+  }
+  if (/大卒|大学|短大|JUCO|NCAA|サイバー大|Uリーグ|UBL/.test(bg)) {
+    return "COLLEGE";
+  }
+  return "HS";
+}
+
+/**
  * 隠れポテンシャルに応じてプロ入り時の能力ソフトキャップ（potentials）を緩和する。
+ * 高卒は潜在上限のみしっかり広げつつ成長速度補正は抑え、大卒・社卒ほど即効性を高める。
  */
 function applyHiddenPotentialCapRelief(p = player) {
   if (!p || !p.potentials) return;
   const hp = p.hiddenPotential || "NONE";
-  const hasSteal = ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason);
-  if (hp === "NONE" && !hasSteal) return;
+  if (hp === "NONE") return;
 
+  const bgTier = getUnderdogBackgroundTier(p);
   const isP = Boolean(p.isPitcher);
   const mainKeys = isP ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
   const allKeys = typeof getStatKeys === "function" ? getStatKeys(isP) : Object.keys(p.potentials);
+
+  const superRateAdd = bgTier === "HS" ? 0.18 : (bgTier === "COLLEGE" ? 0.28 : 0.36);
+  const superSpeedFloor = bgTier === "HS" ? 1.05 : (bgTier === "COLLEGE" ? 1.10 : 1.15);
 
   if (hp === "SUPER_GEM") {
     allKeys.forEach(k => {
@@ -4353,13 +4380,13 @@ function applyHiddenPotentialCapRelief(p = player) {
       const floor = isMain ? 76 : 62;
       p.potentials[k] = Math.min(100, Math.max(curPot + boost, floor));
       if (p.growthRates && typeof p.growthRates[k] === "number" && isMain) {
-        p.growthRates[k] = Number((p.growthRates[k] + 0.35).toFixed(2));
+        p.growthRates[k] = Number((p.growthRates[k] + superRateAdd).toFixed(2));
       }
     });
     if (typeof p.growthSpeedMult === "number") {
-      p.growthSpeedMult = Math.max(p.growthSpeedMult, 1.12);
+      p.growthSpeedMult = Math.max(p.growthSpeedMult, superSpeedFloor);
     }
-  } else if (hp === "GEM" || hasSteal) {
+  } else if (hp === "GEM") {
     allKeys.forEach(k => {
       const isMain = mainKeys.includes(k);
       const curPot = p.potentials[k] || 55;
@@ -4381,22 +4408,57 @@ function applyHiddenPotentialCapRelief(p = player) {
 
 /**
  * プロ入り後の正の成長量に掛ける裏補正倍率（隠れポテンシャル＋訳あり急回復ブースト）を返す。
+ * 高卒は1年目を抑制して2〜6年目にじっくり大化け、大卒・社卒は育成猶予が短い分1年目から強く効かせる。
  */
 function getProHiddenGrowthMultiplier(p = player) {
   if (!p || (p.proYear || 0) < 1) return 1.0;
   const proYr = p.proYear || 1;
+  const bgTier = getUnderdogBackgroundTier(p);
+  const hasActiveSteal = ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason)
+    && (p.hiddenPotential === "SUPER_GEM" || p.hiddenPotential === "GEM");
   let mult = 1.0;
-  if (p.hiddenPotential === "SUPER_GEM") {
-    mult *= proYr <= 6 ? 1.50 : 1.20;
-  } else if (p.hiddenPotential === "GEM") {
-    mult *= proYr <= 6 ? 1.25 : 1.10;
-  } else if (p.hiddenPotential === "PRO_WALL") {
+
+  if (p.hiddenPotential === "PRO_WALL") {
     mult *= proYr <= 3 ? 0.72 : (proYr <= 5 ? 0.88 : 1.00);
-  } else if (p.hiddenPotential === "EARLY_CEILING") {
-    mult *= proYr <= 3 ? 0.82 : 0.88;
+    return mult;
   }
-  if (proYr <= 3 && ["INJURY_DROP", "HIDDEN_SCHOOL", "LATE_BLOOM"].includes(p.stealReason)) {
-    mult *= (p.stealReason === "INJURY_DROP") ? 1.25 : 1.18;
+  if (p.hiddenPotential === "EARLY_CEILING") {
+    mult *= proYr <= 3 ? 0.82 : 0.88;
+    return mult;
+  }
+
+  if (bgTier === "HS") {
+    if (p.hiddenPotential === "SUPER_GEM") {
+      mult *= proYr === 1 ? 1.10 : (proYr <= 6 ? 1.24 : 1.12);
+    } else if (p.hiddenPotential === "GEM") {
+      mult *= proYr === 1 ? 1.05 : (proYr <= 6 ? 1.14 : 1.06);
+    }
+    if (hasActiveSteal) {
+      if (proYr === 1) {
+        mult *= (p.stealReason === "INJURY_DROP") ? 1.04 : 1.03;
+      } else if (proYr <= 4) {
+        mult *= (p.stealReason === "INJURY_DROP") ? 1.12 : 1.09;
+      }
+    }
+  } else if (bgTier === "COLLEGE") {
+    if (p.hiddenPotential === "SUPER_GEM") {
+      mult *= proYr <= 5 ? 1.38 : 1.16;
+    } else if (p.hiddenPotential === "GEM") {
+      mult *= proYr <= 5 ? 1.20 : 1.08;
+    }
+    if (proYr <= 3 && hasActiveSteal) {
+      mult *= (p.stealReason === "INJURY_DROP") ? 1.18 : 1.14;
+    }
+  } else {
+    // CORPORATE（社卒・独立等）：即戦力帯のため1〜4年目の這い上がりブーストを最重視
+    if (p.hiddenPotential === "SUPER_GEM") {
+      mult *= proYr <= 4 ? 1.48 : 1.18;
+    } else if (p.hiddenPotential === "GEM") {
+      mult *= proYr <= 4 ? 1.26 : 1.10;
+    }
+    if (proYr <= 3 && hasActiveSteal) {
+      mult *= (p.stealReason === "INJURY_DROP") ? 1.24 : 1.18;
+    }
   }
   return mult;
 }
@@ -4516,7 +4578,10 @@ async function maybeTriggerUnderdogAwakening(phaseType = "MID_SEASON", options =
   const p = typeof player !== "undefined" ? player : null;
   if (!p || p.isRetired || p._underdogAwakeningDone) return { triggered: false, logHtml: "" };
   const proYr = p.proYear || 1;
-  if (proYr < 2 || proYr > 6) return { triggered: false, logHtml: "" };
+  const bgTier = getUnderdogBackgroundTier(p);
+  const minAwakeYr = bgTier === "CORPORATE" ? 1 : 2;
+  const maxAwakeYr = bgTier === "HS" ? 6 : (bgTier === "COLLEGE" ? 5 : 4);
+  if (proYr < minAwakeYr || proYr > maxAwakeYr) return { triggered: false, logHtml: "" };
   if (!isUnderdogDraftOrigin(p)) return { triggered: false, logHtml: "" };
   if ((p.injuryGamesLeft || 0) >= 20) return { triggered: false, logHtml: "" };
 
@@ -4618,11 +4683,12 @@ async function maybeTriggerUnderdogAwakening(phaseType = "MID_SEASON", options =
     pickedSummary = "選球眼・対応力の覚醒";
   }
 
+  const bgAwakeScale = bgTier === "HS" ? 0.75 : (bgTier === "COLLEGE" ? 0.92 : 1.05);
   const statLogs = [];
   Object.keys(deltaMap).forEach(k => {
     if (!p.stats || typeof p.stats[k] !== "number") return;
     const before = p.stats[k];
-    const addVal = deltaMap[k];
+    const addVal = Math.max(2, Math.round(deltaMap[k] * bgAwakeScale));
     const after = Math.min(100, before + addVal);
     p.stats[k] = after;
     if (p.potentials && typeof p.potentials[k] === "number") {
