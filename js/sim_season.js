@@ -604,14 +604,18 @@ function checkInjury(participationWeight = 1.0, options = {}) {
     const pDefLoad = (typeof posData !== "undefined" && posData[player.posKey]?.defLoad) ? posData[player.posKey].defLoad : 1.0;
     injuryRate *= Math.max(0.85, 0.92 + (pDefLoad - 1.0) * 0.25);
   }
+  if (typeof player._workloadFatigueInjuryMult === "number" && player._workloadFatigueInjuryMult > 1 && !isSandboxNoInjuryEnabled()) {
+    injuryRate *= player._workloadFatigueInjuryMult;
+  }
   if (player.injuryHalvedNextSeason) {
     injuryRate *= 0.5;
   }
   if (player._npbSpringSCampInjuryGuard && player.leagueMode === "NPB") {
     injuryRate *= 0.80;
   }
-  if (player._conservativeTherapyRisk) {
-    injuryRate *= 1.65;
+  const isConsRisk = Boolean(player._conservativeTherapyRisk);
+  if (isConsRisk) {
+    injuryRate *= 1.85;
   }
   if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
     injuryRate *= 0.55;
@@ -619,8 +623,11 @@ function checkInjury(participationWeight = 1.0, options = {}) {
   
   if (Math.random() * 100 < injuryRate) {
     const roll = Math.random() * 100;
-    const midCut = Math.max(48, Math.min(76, 65 - (resInfo.heavyMod - 1.0) * 14));
-    const heavyCut = Math.max(82, Math.min(97, 92 - (resInfo.heavyMod - 1.0) * 8));
+    // 保存療法で粘っている間は、故障発生時に軽傷で済まず中等症・重傷へ悪化しやすい
+    const consMidShift = isConsRisk ? 14 : 0;
+    const consHeavyShift = isConsRisk ? 14 : 0;
+    const midCut = Math.max(34, Math.min(76, 65 - (resInfo.heavyMod - 1.0) * 14 - consMidShift));
+    const heavyCut = Math.max(68, Math.min(97, 92 - (resInfo.heavyMod - 1.0) * 8 - consHeavyShift));
     const seasonG = typeof getSeasonGames === "function" ? getSeasonGames() : 143;
     const isJpIndie = player.leagueMode === "JP_INDIE";
     const indScale = isJpIndie ? (68 / 143) : 1.0;
@@ -640,6 +647,7 @@ function checkInjury(participationWeight = 1.0, options = {}) {
     } else {
       severity = "SEVERE";
       const heavyRoll = Math.random();
+      let isMajorSurgery = false;
       if (heavyRoll < 0.50) {
         const rawDays = 55 + Math.floor(Math.random() * 35); // 55〜89試合
         days = isJpIndie ? Math.max(7, Math.round(rawDays * indScale)) : rawDays;
@@ -651,10 +659,12 @@ function checkInjury(participationWeight = 1.0, options = {}) {
           ? `重傷（広背筋損傷・肘関節遊離体など：全治${days}試合）`
           : `重傷（有鉤骨骨折・半月板損傷など：全治${days}試合）`;
       } else if (player.isPitcher) {
+        isMajorSurgery = true;
         const tailMax = isJpIndie ? Math.max(1, Math.round(25 * indScale)) : 25;
         days = Math.round(seasonG * 1.45) + Math.floor(Math.random() * tailMax); // 約1年半（NPB: 207〜231試合 / 独立: 99〜110試合）
         msg = `重傷・手術（トミー・ジョン手術等：全治約1年半 / ${days}試合）`;
       } else {
+        isMajorSurgery = true;
         const tailMax = isJpIndie ? Math.max(1, Math.round(25 * indScale)) : 25;
         days = Math.round(seasonG * 1.05) + Math.floor(Math.random() * tailMax); // 約1年（NPB: 150〜174試合 / 独立: 71〜82試合）
         msg = `重傷・手術（前十字靭帯断裂等：全治約1年 / ${days}試合）`;
@@ -664,31 +674,72 @@ function checkInjury(participationWeight = 1.0, options = {}) {
         player.hadMajorInjuryForComeback = true;
         player.majorInjuryProYear = player.proYear || 1;
       }
-      if (Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
-        queuePlaySeasonAlert("🏥 【重傷離脱】", `シーズン中に大きな故障が発生しました。\n${msg}`, "治療に専念する", { policyKey: "severe_injury", forceShow: true });
+      // 大怪我の後遺症（1年以上の大手術は少し重め＋超低確率で深刻な後遺症）と投手手術時のリハビリ復活フラグ
+      let hitSevereSequela = false;
+      if (isMajorSurgery) {
+        if (player.isPitcher) {
+          player.tjSurgeryCount = (player.tjSurgeryCount || 0) + 1;
+        }
+        let severeSeqProb = (player.isPitcher && (player.tjSurgeryCount || 0) >= 2) ? 0.18 : 0.035;
+        if ((player.age || 25) >= 33) severeSeqProb += 0.03;
+        if ((player.age || 25) >= 36) severeSeqProb += 0.05;
+        severeSeqProb = Math.min(0.30, severeSeqProb);
+        hitSevereSequela = Math.random() < severeSeqProb;
       }
-      if (typeof recordSeasonHighlight === "function") {
-        recordSeasonHighlight(`大ケガで戦線離脱（全治${days}試合）`, { priority: "S", type: "injury" });
-      }
-      // 大怪我の後遺症（軽微な能力低下）と投手手術時のリハビリ復活フラグ
       if (player.isPitcher) {
         const s = player.stats;
-        const staDrop = Math.random() < 0.70 ? 2 : 1;
-        const recDrop = 1;
+        const staDrop = isMajorSurgery ? (Math.random() < 0.70 ? 3 : 2) : (Math.random() < 0.70 ? 2 : 1);
+        const recDrop = isMajorSurgery ? 2 : 1;
         s.stamina = Math.max(20, (s.stamina || 40) - staDrop);
         s.recovery = Math.max(20, (s.recovery ?? 40) - recDrop);
-        msg += `【後遺症: スタミナ-${staDrop}・回復-${recDrop}】`;
-        const tjBonusThreshold = isJpIndie ? Math.round(90 * indScale) : 90;
-        if (days >= tjBonusThreshold) {
-          player.pendingTJRehabBonus = true;
+        if (hitSevereSequela) {
+          const velDrop = 3 + Math.floor(Math.random() * 3); // 3〜5
+          const brkDrop = 4 + Math.floor(Math.random() * 4); // 4〜7
+          const ctlDrop = 4 + Math.floor(Math.random() * 3); // 4〜6
+          const extraSta = 3;
+          s.velocity = Math.max(20, (s.velocity || 50) - velDrop);
+          s.breaking = Math.max(20, (s.breaking || 50) - brkDrop);
+          s.control = Math.max(20, (s.control || 50) - ctlDrop);
+          s.stamina = Math.max(20, (s.stamina || 40) - extraSta);
+          player.pendingTJRehabBonus = false;
+          msg += `【🚨深刻な後遺症: 球速-${velDrop}・変化-${brkDrop}・制球-${ctlDrop}・スタミナ-${staDrop + extraSta}・回復-${recDrop}】`;
+          if (typeof recordCareerHighlight === "function") {
+            recordCareerHighlight("🚨 大手術で深刻な後遺症が残り、選手生命の危機に直面。");
+          }
+        } else {
+          msg += `【後遺症: スタミナ-${staDrop}・回復-${recDrop}】`;
+          const tjBonusThreshold = isJpIndie ? Math.round(90 * indScale) : 90;
+          if (days >= tjBonusThreshold) {
+            player.pendingTJRehabBonus = true;
+          }
         }
       } else {
         const s = player.stats;
-        const spdDrop = Math.random() < 0.70 ? 2 : 1;
-        const defDrop = 1;
+        const spdDrop = isMajorSurgery ? (Math.random() < 0.70 ? 3 : 2) : (Math.random() < 0.70 ? 2 : 1);
+        const defDrop = isMajorSurgery ? 2 : 1;
         s.speed = Math.max(20, (s.speed || 40) - spdDrop);
         s.defense = Math.max(20, (s.defense || 40) - defDrop);
-        msg += `【後遺症: 走力-${spdDrop}・守備-${defDrop}】`;
+        if (hitSevereSequela) {
+          const extraSpd = 4 + Math.floor(Math.random() * 3); // 4〜6
+          const extraDef = 3 + Math.floor(Math.random() * 3); // 3〜5
+          const pwrDrop = 3 + Math.floor(Math.random() * 3);  // 3〜5
+          s.speed = Math.max(20, (s.speed || 40) - extraSpd);
+          s.defense = Math.max(20, (s.defense || 40) - extraDef);
+          s.power = Math.max(20, (s.power || 40) - pwrDrop);
+          msg += `【🚨深刻な後遺症: 走力-${spdDrop + extraSpd}・守備-${defDrop + extraDef}・パワー-${pwrDrop}】`;
+          if (typeof recordCareerHighlight === "function") {
+            recordCareerHighlight("🚨 大手術で深刻な後遺症が残り、選手生命の危機に直面。");
+          }
+        } else {
+          msg += `【後遺症: 走力-${spdDrop}・守備-${defDrop}】`;
+        }
+      }
+      if (Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
+        const alertTitle = hitSevereSequela ? "🚨 【選手生命の危機・深刻な後遺症】" : "🏥 【重傷離脱】";
+        queuePlaySeasonAlert(alertTitle, `シーズン中に大きな故障が発生しました。\n${msg}`, "治療に専念する", { policyKey: "severe_injury", forceShow: true });
+      }
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`大ケガで戦線離脱（全治${days}試合）`, { priority: "S", type: "injury" });
       }
     }
     player.injuryGamesLeft = days;
@@ -1387,7 +1438,7 @@ function checkGrowth(isFarmDay = false, options = {}) {
         ? (declineYears <= 1 ? 0.50 : 1.55)
         : 1.0;
 
-      const isIronCurve = player.growthCurve === "steady" || player.growthCurve === "super_late";
+      const isIronCurve = player.growthCurve === "super_late";
       let ageAccelMult = player.age >= 36 ? 1.0 + (player.age - 35) * 0.10 : 1.0;
       if (isIronCurve && ageAccelMult > 1.0) {
         ageAccelMult = 1.0 + (ageAccelMult - 1.0) * 0.72;
@@ -1819,10 +1870,15 @@ function determineAppearance() {
       ? ((player.age || 25) >= 37 ? 0.18 : 0.10)
       : ((player.age || 25) >= 37 ? 0.35 : 0.20);
     const vetDhRest = (player.age || 25) >= 35 && battingScore >= 115 && Math.random() < vetDhRestProb;
+    // 大ケガ・手術明けシーズンの強打野手はDH制リーグで保護起用（ヨルダン・アルバレス／近藤健介型）
+    const isPostInjuryDhProtect = (Boolean(player.hadMajorInjuryForComeback) || Boolean(player._offseasonSurgeryApplied))
+      && battingScore >= 115 && player.managerTrust >= 40;
+    const injuryDhProtect = isPostInjuryDhProtect && Math.random() < 0.30;
     let lowDefDhProb = 0;
     if (battingScore >= 120 && player.managerTrust >= 40) {
       if (isFirstBaseApp) {
-        if (s.defense < 40) lowDefDhProb = 0.25;
+        if (s.defense < 35) lowDefDhProb = 0.65;
+        else if (s.defense < 40) lowDefDhProb = 0.35;
       } else if (isCenterDefApp) {
         if (s.defense < 42) lowDefDhProb = 0.65;
         else if (s.defense < 46) lowDefDhProb = 0.38;
@@ -1831,7 +1887,7 @@ function determineAppearance() {
         else if (s.defense < 48) lowDefDhProb = 0.28;
       }
     }
-    if (hasDH && (player.posKey === "DH" || normPosApp === "DH" || vetDhRest || (lowDefDhProb > 0 && Math.random() < lowDefDhProb))) {
+    if (hasDH && (player.posKey === "DH" || normPosApp === "DH" || vetDhRest || injuryDhProtect || (lowDefDhProb > 0 && Math.random() < lowDefDhProb))) {
       return "START_DH";
     }
     return "START";
@@ -5732,12 +5788,22 @@ async function processMonthChunk(skipEvent = false) {
         : (player.leagueMode === "KBO"
           ? "KBO オールスター（ドリーム vs ナノム）"
           : (player.leagueMode === "CPBL" ? "CPBL 台湾明星賽（台北ドーム）" : "オールスター"));
+      player._allStarSummaryThisYear = {
+        titleTag: asTitleTag,
+        routeLabel: routeLabel,
+        count: player.allStarCount,
+        bonus: asBonus,
+        routeNote: routeNote
+      };
       if (isFanVote && isPlayersVote && typeof recordCareerHighlight === "function") {
         recordCareerHighlight(`✨ ${asTitleTag}で【ファン投票＆選手間投票ダブル選出】（通算${player.allStarCount}回目）の栄誉に輝く！`);
       }
       monthLog += `<span style="color: #d69e2e; font-weight: bold;">✨【${asTitleTag} ${routeLabel}（通算${player.allStarCount}回目）】${routeDesc}${asTitleTag}に出場！賞金${formatMoney(asBonus)}円（${routeNote}）</span><br>`;
-      if (skipEvent && typeof queuePlaySeasonAlert === "function") {
-        queuePlaySeasonAlert(`✨ 【${asTitleTag} ${routeLabel}】`, `${routeDesc}${asTitleTag}（通算${player.allStarCount}回目）に選出されました！\n（賞金 ${formatMoney(asBonus)}円 / ${routeNote}）`, "球宴を楽しむ！");
+      if (typeof pushGameToast === "function") {
+        pushGameToast(`✨ ${asTitleTag} ${routeLabel}`, `通算${player.allStarCount}回目の選出！（賞金 ${formatMoney(asBonus)}円 / ${routeNote}）`);
+      }
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`${asTitleTag} ${routeLabel}（通算${player.allStarCount}回目）`, { month: currentMonth, priority: "A", type: "record" });
       }
     }
   }
@@ -5826,15 +5892,16 @@ async function processMonthChunk(skipEvent = false) {
         }
         monthLog += `<span style="color: #0284c7; font-weight: bold;">${freshTitle} 通算${player.freshAllStarCount}回目の選出${freshAwardTag ? `＆${freshAwardTag}（賞金${freshMoney}万円・ファン+${freshFan}・信頼+${freshTrust}）` : `（ファン+${freshFan}・信頼+${freshTrust}）`}${ikuseiNote}</span><br>`;
 
-        const isFastFw = typeof isFastForwardActive === "function" && isFastForwardActive();
-        if (isFastFw) {
-          if (typeof pushGameToast === "function") pushGameToast(freshTitle, freshMsg);
-        } else if (freshAwardTag) {
-          if (!skipEvent) {
-            await showAlertModal(freshTitle, freshMsg, "若手の祭典で輝く！");
-          } else if (typeof queuePlaySeasonAlert === "function") {
-            queuePlaySeasonAlert(freshTitle, freshMsg, "若手の祭典で輝く！");
-          }
+        player._freshAllStarSummaryThisYear = {
+          awardTag: freshAwardTag,
+          count: player.freshAllStarCount,
+          money: freshMoney,
+          fan: freshFan,
+          trust: freshTrust,
+          isIkusei: Boolean(player.isIkusei)
+        };
+        if (typeof pushGameToast === "function") {
+          pushGameToast(freshTitle, freshMsg);
         }
         if (typeof recordSeasonHighlight === "function") {
           recordSeasonHighlight(freshAwardTag ? `フレッシュオールスターで${freshAwardTag}` : "フレッシュオールスターに出場", { month: currentMonth, priority: "A", type: "record" });
@@ -6189,8 +6256,12 @@ async function processMonthChunk(skipEvent = false) {
           : (isContenderNeed
             ? `優勝争いに向けた緊急補強として、${oldTeamName}から【${newTeamName}】へのシーズン途中トレードが電撃成立しました！`
             : `出場機会と新天地での活躍を求め、${oldTeamName}から【${newTeamName}】への期限前トレードが決定しました！`);
-        if (isCashTradeMid && typeof recordCareerHighlight === "function") {
-          recordCareerHighlight(`💵 金銭トレードにより${oldTeamName}から${newTeamName}へシーズン途中移籍。`);
+        if (typeof recordCareerHighlight === "function") {
+          recordCareerHighlight(
+            isCashTradeMid
+              ? `💵 金銭トレードにより${oldTeamName}から${newTeamName}へシーズン途中移籍。`
+              : `🔄 トレードにより${oldTeamName}から${newTeamName}へシーズン途中移籍。`
+          );
         }
         await handleSeasonNotificationByPolicy(
           "career_milestone_major",

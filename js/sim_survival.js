@@ -280,13 +280,16 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     return { retired: true, log: `<span style="color:#744210; font-weight:bold;">🎤 ${player.leagueMode}自由契約を経て移籍先が決まらず現役引退となりました。</span><br>` };
   }
 
-  // 功労者・引退勧告は「球界格が Aランク以上（球界の功労者）」または「Aランク以下でも同一球団在籍15年以上（球団功労者）」が対象
-  const isLeagueLegend = rankInfo.tier === "SS"
-    || rankInfo.tier === "S"
-    || (rankInfo.tier === "A" && (regularLv >= 1 || (player.proYear || 1) >= 6 || (player.totalTitles || 0) >= 1));
-  const isFranchiseVeteran = teamTenureYears >= 15;
+  // 功労者・引退勧告は「球界格SS/S（球界の顔・絶対的主力）」、または「Aランク＋現球団への明確な長期/主力貢献（6年以上在籍、または4年以上かつ現球団通算WAR 5.0以上）」、または「同一球団在籍12年以上の生え抜き功労者」に限定
+  const curTeamWarSum = (player.history || [])
+    .filter(h => h && h.teamName === teamDisp && (h.leagueMode || "NPB") === "NPB")
+    .reduce((acc, h) => acc + (typeof h.war === "number" && !isNaN(h.war) ? h.war : 0), 0);
+  const isLeagueLegend = rankInfo.tier === "SS" || rankInfo.tier === "S";
+  const isTeamTierALegend = rankInfo.tier === "A"
+    && (teamTenureYears >= 6 || (teamTenureYears >= 4 && curTeamWarSum >= 5.0));
+  const isFranchiseVeteran = teamTenureYears >= 12;
   const isLegendNoticeEligible = reason === "SENRYOKUGAI" && player.leagueMode === "NPB" && !player.isIkusei
-    && (isLeagueLegend || isFranchiseVeteran);
+    && (isLeagueLegend || isTeamTierALegend || isFranchiseVeteran);
 
   if (isLegendNoticeEligible) {
     const legendIntro = (isLeagueLegend && teamTenureYears >= 10)

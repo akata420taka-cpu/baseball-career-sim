@@ -1234,6 +1234,9 @@ function recordPlayerTeamMove(isTradeOrActiveDraft = false, isOffseason = false)
   const seasonYear = (player.calendarYear || 2027) + (isOffseason ? 1 : 0);
   player.lastTeamMovedYear = seasonYear;
   player.mlbSameTeamYears = 0;
+  if (!player.isIkusei) {
+    player.previousUniformNumber = null;
+  }
   if (player.lastRecordedLeagueMode && player.lastRecordedLeagueMode !== player.leagueMode) {
     player.leagueFirstYear = true;
   }
@@ -2485,11 +2488,13 @@ function evaluateRetirementLegacy(p = player) {
   const totalSV = Math.max(c1.sv || 0, lgStats.NPB.sv + lgStats.MLB.sv + lgStats.KBO.sv + lgStats.CPBL.sv);
   const totalHLD = Math.max(c1.hld || 0, lgStats.NPB.hld + lgStats.MLB.hld + lgStats.KBO.hld + lgStats.CPBL.hld);
 
-  // ① MLB米国野球殿堂（BBWAA投票シミュレーション）
+  // ① MLB米国野球殿堂（BBWAA投票シミュレーション・ポジション補正＆リリーフ現実基準）
   const mlbSeasons = byLeague.MLB.seasons;
   const mlbJaws = byLeague.MLB.jaws;
   const mlbWar = byLeague.MLB.careerWAR;
   const mlbS = lgStats.MLB;
+  const mlbPosKey = (!p?.isPitcher) ? (p?.posKey || "") : "";
+  const mlbPosJawsAdj = mlbPosKey === "C" ? -5.0 : ((mlbPosKey === "1B" || mlbPosKey === "DH") ? 4.0 : 0);
   let mlbHof = { eligible: mlbSeasons >= 10, inducted: false, firstBallot: false, votePct: 0, ballotYear: null, statusText: "資格対象外（MLB実働10年未満）", note: "" };
 
   if (mlbSeasons >= 10) {
@@ -2499,26 +2504,35 @@ function evaluateRetirementLegacy(p = player) {
     if (mlbS.w >= 250) milestoneBonus += 7.0;
     if (mlbS.so >= 3000) milestoneBonus += 6.0;
     if (mlbS.mvpCy >= 2) milestoneBonus += 6.0;
-    if (reliever && mlbS.sv >= 450) milestoneBonus += 18.0;
-    else if (reliever && mlbS.sv >= 350) milestoneBonus += 10.0;
+    if (reliever && mlbS.sv >= 550) milestoneBonus += 16.0;
+    else if (reliever && mlbS.sv >= 400) milestoneBonus += 8.0;
 
     const effMlbJaws = mlbJaws + milestoneBonus * 0.85;
     const hasAutoMilestone = mlbS.h >= 3000 || mlbS.hr >= 500 || mlbS.w >= 300 || mlbS.so >= 3000;
+    const firstBallotJawsReq = 62.0 + mlbPosJawsAdj;
+    const laterBallotJawsReq = 52.0 + mlbPosJawsAdj;
+    const laterBallotWarReq = 62.0 + mlbPosJawsAdj;
+    // リリーフ：1年目当選はリベラ級（550S+ or JAWS 38+）、複数年当選はワグナー級（400S+&WAR24+ or JAWS 28+）
     const isFirstBallot = reliever
-      ? (mlbJaws >= 30.0 || mlbS.sv >= 450)
-      : (effMlbJaws >= 62.0 || mlbWar >= 72.0 || (hasAutoMilestone && mlbWar >= 62.0));
+      ? (mlbJaws >= 38.0 || mlbS.sv >= 550)
+      : (effMlbJaws >= firstBallotJawsReq || mlbWar >= (72.0 + mlbPosJawsAdj) || (hasAutoMilestone && mlbWar >= (60.0 + mlbPosJawsAdj)));
     const isLaterBallot = !isFirstBallot && (reliever
-      ? (mlbJaws >= 24.0 || mlbS.sv >= 350)
-      : (effMlbJaws >= 52.0 || mlbWar >= 60.0 || (hasAutoMilestone && mlbWar >= 45.0)));
+      ? (mlbJaws >= 28.0 || (mlbS.sv >= 400 && mlbWar >= 24.0))
+      : (effMlbJaws >= laterBallotJawsReq || mlbWar >= laterBallotWarReq || (hasAutoMilestone && mlbWar >= 48.0)));
 
     if (isFirstBallot) {
       let pct = 85.0;
       if (reliever) {
-        pct = Math.min(99.5, 85.0 + Math.max(0, mlbJaws - 30.0) * 0.9 + (mlbS.sv >= 450 ? 4.0 : 0) + milestoneBonus * 0.2);
-      } else if (mlbJaws >= 80.0 || mlbWar >= 95.0) {
+        if ((mlbJaws >= 50.0 || mlbS.sv >= 600) && Math.random() < 0.25) {
+          pct = 100.0;
+        } else {
+          pct = Math.min(99.7, 85.0 + Math.max(0, mlbJaws - 38.0) * 0.9 + (mlbS.sv >= 550 ? 5.0 : 0) + milestoneBonus * 0.2);
+        }
+      } else if ((mlbJaws >= 80.0 || mlbWar >= 95.0) && Math.random() < 0.25) {
+        // 満票100.0%は史上リベラ1人のみの超レア演出（通常上限はイチロー・ジーター級の99.7%）
         pct = 100.0;
       } else {
-        pct = Math.min(99.5, 85.0 + Math.max(0, mlbJaws - 62.0) * 0.75 + milestoneBonus * 0.25);
+        pct = Math.min(99.7, 85.0 + Math.max(0, mlbJaws - firstBallotJawsReq) * 0.75 + milestoneBonus * 0.25);
       }
       pct = Math.round(pct * 10) / 10;
       mlbHof = {
@@ -2532,8 +2546,8 @@ function evaluateRetirementLegacy(p = player) {
       };
     } else if (isLaterBallot) {
       const normScore = reliever
-        ? Math.min(1, Math.max(0, (mlbJaws - 24.0) / 6.0 + (mlbS.sv >= 350 ? 0.25 : 0)))
-        : Math.min(1, Math.max(0, (mlbJaws - 52.0) / 10.0 + milestoneBonus * 0.02));
+        ? Math.min(1, Math.max(0, (mlbJaws - 28.0) / 10.0 + (mlbS.sv >= 420 ? 0.20 : 0)))
+        : Math.min(1, Math.max(0, (mlbJaws - laterBallotJawsReq) / 10.0 + milestoneBonus * 0.02));
       const pct = Math.round((75.0 + normScore * 9.9) * 10) / 10;
       const ballotYear = Math.max(2, Math.min(10, Math.round(10 - normScore * 8)));
       mlbHof = {
@@ -2545,11 +2559,11 @@ function evaluateRetirementLegacy(p = player) {
         statusText: `🏛️ 米国野球殿堂入り（資格${ballotYear}年目・得票率${pct.toFixed(1)}%）`,
         note: `BBWAA投票${ballotYear}年目で75%の壁を突破し、殿堂入りが決定しました。`
       };
-    } else if (reliever ? (mlbJaws >= 16.0 || mlbS.sv >= 250) : (mlbJaws >= 35.0)) {
-      const ratio = reliever
-        ? Math.min(1, Math.max(0, (mlbJaws - 16.0) / 8.0))
-        : Math.min(1, Math.max(0, (mlbJaws - 35.0) / 17.0));
-      const pct = Math.round((10.0 + ratio * 64.0) * 10) / 10;
+    } else if (reliever ? (mlbJaws >= 18.0 || mlbS.sv >= 300) : (mlbJaws >= (35.0 + mlbPosJawsAdj * 0.5))) {
+      const baseCand = reliever ? 18.0 : (35.0 + mlbPosJawsAdj * 0.5);
+      const spanCand = reliever ? 10.0 : 17.0;
+      const ratio = Math.min(1, Math.max(0, (mlbJaws - baseCand) / spanCand + (reliever && mlbS.sv >= 350 ? 0.20 : 0)));
+      const pct = Math.round((10.0 + Math.min(0.98, ratio) * 64.0) * 10) / 10;
       mlbHof = {
         eligible: true,
         inducted: false,
@@ -2572,58 +2586,96 @@ function evaluateRetirementLegacy(p = player) {
     }
   }
 
-  // ② NPB野球殿堂＆名球会（名球会はNPB在籍歴あり＋日米通算［NPB＋MLB］のみ集計）
+  // ② NPB野球殿堂＆名球会（名球会はNPB在籍歴あり＋日米通算［NPB＋MLB］のみ集計・特例枠あり）
   const npbSeasons = byLeague.NPB.seasons;
   const hasNpbHistory = npbSeasons > 0 || Boolean(p && p.hasPlayedNPB);
   const npbMlbH = lgStats.NPB.h + lgStats.MLB.h;
   const npbMlbW = lgStats.NPB.w + lgStats.MLB.w;
   const npbMlbSV = lgStats.NPB.sv + lgStats.MLB.sv;
   const npbMlbHLD = lgStats.NPB.hld + lgStats.MLB.hld;
-  const meikyukai = hasNpbHistory && (npbMlbH >= 2000 || npbMlbW >= 200 || npbMlbSV >= 250);
+  const meikyukaiStd = hasNpbHistory && (npbMlbH >= 2000 || npbMlbW >= 200 || npbMlbSV >= 250);
+  // 名球会特例枠（2019年新設：上原浩治100勝100S100H型、藤川球児200S+150H型、通算350H超＋タイトル型）
+  const meikyukaiSpecial = hasNpbHistory && !meikyukaiStd && (
+    (npbMlbW >= 100 && npbMlbSV >= 100 && npbMlbHLD >= 100) ||
+    (npbMlbSV >= 200 && npbMlbHLD >= 150) ||
+    (npbMlbHLD >= 350 && (lgStats.NPB.titles + lgStats.MLB.titles) >= 2)
+  );
+  const meikyukai = meikyukaiStd || meikyukaiSpecial;
   const npbWar = byLeague.NPB.careerWAR;
   const npbJaws = byLeague.NPB.jaws;
   const totalUsJpWar = Math.round((npbWar + mlbWar) * 10) / 10;
   let npbInducted = false;
+  let npbVotePct = 0;
   let npbNote = "";
   if (npbSeasons >= 5) {
     if (reliever) {
-      npbInducted = npbWar >= 20.0 || npbMlbSV >= 250 || npbMlbHLD >= 300;
+      // リリーフのNPB殿堂入りは史上4人（津田・佐々木・高津・岩瀬）の超狭き門
+      const relAuto = npbMlbSV >= 350 || (npbMlbSV >= 250 && npbWar >= 25.0 && (lgStats.NPB.mvpCy >= 1 || lgStats.NPB.titles >= 3));
+      if (relAuto) {
+        npbInducted = true;
+        npbVotePct = Math.round(Math.min(93.5, 78.0 + Math.max(0, npbMlbSV - 300) * 0.12 + lgStats.NPB.mvpCy * 3.5) * 10) / 10;
+      } else if (npbMlbSV >= 250 || (npbMlbHLD >= 400 && lgStats.NPB.titles >= 2) || npbWar >= 22.0) {
+        const relVoteRaw = 48.0
+          + Math.max(0, npbMlbSV - 200) * 0.14
+          + Math.max(0, npbMlbHLD - 250) * 0.08
+          + Math.max(0, npbWar - 18.0) * 1.4
+          + lgStats.NPB.mvpCy * 8.0
+          + lgStats.NPB.titles * 2.2
+          + (Math.random() * 10.0 - 5.0);
+        npbVotePct = Math.round(Math.max(15.0, Math.min(84.5, relVoteRaw)) * 10) / 10;
+        npbInducted = npbVotePct >= 75.0;
+      }
     } else {
       const npbMlbHR = lgStats.NPB.hr + lgStats.MLB.hr;
-      if (
-        npbWar >= 50.0 ||
-        npbJaws >= 42.0 ||
-        totalUsJpWar >= 60.0 ||
-        npbMlbW >= 200 ||
-        ((npbMlbH >= 2000 || npbMlbHR >= 300) && (npbWar >= 35.0 || lgStats.NPB.titles >= 3))
-      ) {
+      const definiteNpb = npbWar >= 58.0 || npbJaws >= 48.0 || totalUsJpWar >= 68.0 || npbMlbW >= 200;
+      if (definiteNpb) {
         npbInducted = true;
-      } else if (npbWar >= 38.0) {
-        npbInducted = (lgStats.NPB.mvpCy >= 1 && lgStats.NPB.titles >= 3) || lgStats.NPB.titles >= 5;
+        npbVotePct = Math.round(Math.min(96.5, 78.0 + Math.max(0, npbWar - 58.0) * 0.55 + Math.max(0, totalUsJpWar - 68.0) * 0.35 + lgStats.NPB.mvpCy * 3.0) * 10) / 10;
+      } else if (npbWar >= 36.0 || npbMlbH >= 2000 || npbMlbHR >= 300 || totalUsJpWar >= 48.0) {
+        // 2000安打・300本塁打帯でも落選が続出する現実のプレーヤー表彰（75%ライン）を再現
+        const voteRaw = 32.0
+          + Math.max(0, npbWar - 32.0) * 1.35
+          + Math.max(0, npbJaws - 30.0) * 0.65
+          + (npbMlbH >= 2000 ? 8.5 : 0)
+          + (npbMlbHR >= 300 ? 6.5 : 0)
+          + lgStats.NPB.mvpCy * 6.5
+          + Math.min(12.0, lgStats.NPB.titles * 1.8)
+          + (Math.random() * 10.0 - 5.0);
+        npbVotePct = Math.round(Math.max(12.0, Math.min(86.0, voteRaw)) * 10) / 10;
+        npbInducted = npbVotePct >= 75.0;
       }
     }
-    npbNote = npbInducted ? "🏛️ NPB野球殿堂入り" : (npbWar >= 30.0 ? "NPB殿堂有力候補" : "");
+    if (npbInducted) {
+      npbNote = `🏛️ NPB野球殿堂入り（得票率${npbVotePct.toFixed(1)}%）`;
+    } else if (npbVotePct >= 40.0 || npbWar >= 34.0) {
+      npbNote = npbVotePct > 0 ? `📋 NPB殿堂有力候補（最高得票率${npbVotePct.toFixed(1)}%・選外）` : "NPB殿堂有力候補";
+    }
   }
-  const npbHof = { eligible: npbSeasons >= 5, inducted: npbInducted, meikyukai, statusText: npbNote };
+  const npbHof = { eligible: npbSeasons >= 5, inducted: npbInducted, meikyukai, meikyukaiSpecial, votePct: npbVotePct, statusText: npbNote };
 
   // ③ KBO / CPBL レジェンド・殿堂認定
   const kboInducted = byLeague.KBO.seasons >= 8 && (reliever
-    ? (byLeague.KBO.careerWAR >= 16.0 || lgStats.KBO.sv >= 250)
-    : (byLeague.KBO.careerWAR >= 40.0 || byLeague.KBO.jaws >= 34.0));
+    ? (byLeague.KBO.careerWAR >= 20.0 || lgStats.KBO.sv >= 280)
+    : (byLeague.KBO.careerWAR >= 45.0 || byLeague.KBO.jaws >= 38.0));
   const cpblInducted = byLeague.CPBL.seasons >= 8 && (reliever
-    ? (byLeague.CPBL.careerWAR >= 16.0 || lgStats.CPBL.sv >= 150)
-    : (byLeague.CPBL.careerWAR >= 40.0 || byLeague.CPBL.jaws >= 34.0));
+    ? (byLeague.CPBL.careerWAR >= 18.0 || lgStats.CPBL.sv >= 180)
+    : (byLeague.CPBL.careerWAR >= 42.0 || byLeague.CPBL.jaws >= 36.0));
 
   const kboHof = { eligible: byLeague.KBO.seasons >= 8, inducted: kboInducted, statusText: kboInducted ? "🇰🇷 KBOレジェンド殿堂認定" : "" };
   const cpblHof = { eligible: byLeague.CPBL.seasons >= 8, inducted: cpblInducted, statusText: cpblInducted ? "🇹🇼 CPBLレジェンド殿堂認定" : "" };
 
-  // ④ 球団別・永久欠番判定
+  // ④ 球団別・永久欠番判定（NPBは球団史に残る超象徴のみ、MLBも殿堂・長期在籍級へ厳格化）
   const anyHallOfFame = mlbHof.inducted || npbHof.inducted || kboHof.inducted || cpblHof.inducted;
   const retiredNumbers = [];
   const uniformNum = (p && p.uniformNumber > 0 && p.uniformNumber < 100) ? p.uniformNumber : null;
   Object.values(total.byTeamWAR).forEach(t => {
-    const cond1 = t.years >= 7 && (reliever ? (t.war >= 16.0 && t.saves >= 200) : (t.war >= 35.0));
-    const cond2 = anyHallOfFame && t.years >= 5 && (reliever ? (t.war >= 12.0) : (t.war >= 25.0));
+    const isNpbTeam = t.leagueMode === "NPB";
+    const cond1 = isNpbTeam
+      ? (t.years >= 12 && (reliever ? (t.war >= 22.0 && t.saves >= 250) : (t.war >= 55.0)))
+      : (t.years >= 10 && (reliever ? (t.war >= 20.0 && t.saves >= 250) : (t.war >= 50.0)));
+    const cond2 = isNpbTeam
+      ? (anyHallOfFame && t.years >= 8 && (reliever ? (t.war >= 18.0 && t.saves >= 200) : (t.war >= 40.0)))
+      : (anyHallOfFame && t.years >= 7 && (reliever ? (t.war >= 18.0) : (t.war >= 35.0)));
     if (cond1 || cond2) {
       retiredNumbers.push({
         teamKey: t.teamKey,
@@ -3341,7 +3393,7 @@ function getKboSalaryCap(p = player) {
   if (p.kboSlotType === "FOREIGN") {
     return years === 1 ? 15000 : Math.min(30000, 20000 + (years - 2) * 5000);
   }
-  return 3000 + (years - 1) * 1500;
+  return 3000 + (years - 1) * 1440;
 }
 
 /**
@@ -4181,12 +4233,11 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
 function calcCareerSalaryScore(totalSalaryMan) {
   const s = Math.max(0, Number(totalSalaryMan) || 0);
   let pt = 0;
-  // 段階減衰（伝説級=100万pt基準、MLB高額年俸の極端なインフレを防止・上限280,000pt）
-  pt += Math.min(s, 100000) * 0.45; // 0〜10億: 最大45,000pt
-  if (s > 100000) pt += Math.min(s - 100000, 400000) * 0.18; // 10〜50億: +72,000pt (累計117,000pt)
-  if (s > 500000) pt += Math.min(s - 500000, 1500000) * 0.05; // 50〜200億: +75,000pt (累計192,000pt)
-  if (s > 2000000) pt += (s - 2000000) * 0.01; // 200億超: 緩やかに加算
-  return Math.min(280000, pt);
+  pt += Math.min(s, 100000) * 0.35;
+  if (s > 100000) pt += Math.min(s - 100000, 400000) * 0.14;
+  if (s > 500000) pt += Math.min(s - 500000, 1500000) * 0.04;
+  if (s > 2000000) pt += (s - 2000000) * 0.012;
+  return Math.min(230000, pt);
 }
 
 function getCareerScoreLeagueMultiplier(leagueMode, isPitcher = false) {
@@ -4216,19 +4267,19 @@ function calculateCareerScore() {
       const s1 = h.stats1 || {};
       let rawStat = 0;
       if (player.isPitcher) {
-        rawStat += (s1.w || 0) * 1180;
-        rawStat += (s1.sv || 0) * 1800;
-        rawStat += (s1.hld || 0) * 1500;
-        rawStat += (s1.so || 0) * 80;
-        rawStat += Math.floor((s1.ipOuts || 0) / 3) * 65;
-        rawStat += (s1.g || 0) * 120;
+        rawStat += (s1.w || 0) * 1140;
+        rawStat += (s1.sv || 0) * 1740;
+        rawStat += (s1.hld || 0) * 1440;
+        rawStat += (s1.so || 0) * 77;
+        rawStat += Math.floor((s1.ipOuts || 0) / 3) * 63;
+        rawStat += (s1.g || 0) * 114;
         rawStat += (s1.noHitters || 0) * 35000;
         rawStat += (s1.perfectGames || 0) * 70000;
       } else {
-        rawStat += (s1.h || 0) * 95;
-        rawStat += (s1.hr || 0) * 375;
-        rawStat += (s1.rbi || 0) * 80;
-        rawStat += (s1.sb || 0) * 95;
+        rawStat += (s1.h || 0) * 92;
+        rawStat += (s1.hr || 0) * 360;
+        rawStat += (s1.rbi || 0) * 77;
+        rawStat += (s1.sb || 0) * 92;
         rawStat += (s1.g || 0) * 28;
       }
       score += rawStat * mult;
@@ -4239,7 +4290,7 @@ function calculateCareerScore() {
         w = (calc && typeof calc.war === "number" && Number.isFinite(calc.war)) ? calc.war : 0;
       }
       if (w > 0) {
-        score += w * 6800 * mult;
+        score += w * 6500 * mult;
       }
 
       if (Array.isArray(h.titles)) {
@@ -4252,40 +4303,34 @@ function calculateCareerScore() {
       }
     });
     const extraTitles = Math.max(0, (player.totalTitles || 0) - rawTitlesInHist);
-    score += (weightedTitlesCount + extraTitles) * 13000;
+    score += (weightedTitlesCount + extraTitles) * 3500;
   } else {
     const mult = getCareerScoreLeagueMultiplier(player.leagueMode || "NPB", Boolean(player.isPitcher));
     const c1 = player.career1 || {};
     let rawStat = 0;
     if (player.isPitcher) {
-      rawStat += (c1.w || 0) * 1180;
-      rawStat += (c1.sv || 0) * 1800;
-      rawStat += (c1.hld || 0) * 1500;
-      rawStat += (c1.so || 0) * 80;
-      rawStat += Math.floor((c1.ipOuts || 0) / 3) * 65;
-      rawStat += (c1.g || 0) * 120;
+      rawStat += (c1.w || 0) * 1140;
+      rawStat += (c1.sv || 0) * 1740;
+      rawStat += (c1.hld || 0) * 1440;
+      rawStat += (c1.so || 0) * 77;
+      rawStat += Math.floor((c1.ipOuts || 0) / 3) * 63;
+      rawStat += (c1.g || 0) * 114;
       rawStat += (c1.noHitters || 0) * 35000;
       rawStat += (c1.perfectGames || 0) * 70000;
     } else {
-      rawStat += (c1.h || 0) * 95;
-      rawStat += (c1.hr || 0) * 375;
-      rawStat += (c1.rbi || 0) * 80;
-      rawStat += (c1.sb || 0) * 95;
+      rawStat += (c1.h || 0) * 92;
+      rawStat += (c1.hr || 0) * 360;
+      rawStat += (c1.rbi || 0) * 77;
+      rawStat += (c1.sb || 0) * 92;
       rawStat += (c1.g || 0) * 28;
     }
     score += rawStat * mult;
-    score += (player.totalTitles || 0) * 13000 * mult;
+    score += (player.totalTitles || 0) * 3500 * mult;
   }
 
-  score += (player.milestones ? player.milestones.length * 4000 : 0);
-  score += (player.leagueChampions || 0) * 8000;
-  score += (player.japanChampions || 0) * 13000;
-  score += (player.kboChampions || 0) * 10500;
-  score += (player.cpblChampions || 0) * 8500;
-  score += (player.wsChampions || 0) * 22000;
-  score += (player.seriesMvpCount || 0) * 10000;
-  score += (player.wbcChampions || 0) * 13000;
-  score += (player.wbcMvpCount || 0) * 16000;
+  score += (player.milestones ? player.milestones.length * 3500 : 0);
+  score += (player.japanChampions || 0) * 3500;
+  score += (player.wbcChampions || 0) * 3500;
   score += (player.proToCorpBonus || 0);
   return Math.floor(score);
 }

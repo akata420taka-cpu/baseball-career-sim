@@ -675,9 +675,15 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
     baseTarget += Math.round((evalScore - 1.0) * 3800);
   }
   if (hasMajorAward || (titlesCount >= 2 && w0 >= 3.5)) {
-    baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 7500 : 9000);
+    const majorFloor = prevSalary <= 1600
+      ? 6800
+      : Math.min(8500, Math.max(6800, Math.round((prevSalary * 3.4) / 100) * 100));
+    baseTarget = Math.max(baseTarget, majorFloor);
   } else if (titlesCount >= 1 && w0 >= 2.8) {
-    baseTarget = Math.max(baseTarget, prevSalary <= 1600 ? 6000 : 6500);
+    const titleFloor = prevSalary <= 1600
+      ? 5500
+      : Math.min(7200, Math.max(5800, Math.round((prevSalary * 3.0) / 100) * 100));
+    baseTarget = Math.max(baseTarget, titleFloor);
   }
 
   // minRaiseは前年度年俸がbaseTargetに近いほど緩やかに減衰させ、微増帯の過剰跳ね上げを防ぐ
@@ -685,11 +691,16 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
   const minRaise = 50 + Math.round(Math.pow(t, 1.15) * 1450 * (0.35 + 0.65 * gapRatio));
   let capCeiling = Math.max(Math.round(lerp(1500, 6200, t)), Math.round(baseTarget * 1.22));
   if (prevSalary <= 1600) {
-    const firstBreakMax = hasMajorAward ? 9000 : (titlesCount >= 1 ? 7500 : 5800);
+    const firstBreakMax = hasMajorAward ? 8000 : (titlesCount >= 1 ? 6500 : 5000);
     baseTarget = Math.min(baseTarget, firstBreakMax);
     capCeiling = Math.min(capCeiling, firstBreakMax);
   } else if (prevSalary < 3500) {
-    const secondBreakMax = hasMajorAward ? 13000 : (titlesCount >= 1 ? 11000 : 8800);
+    const secondBreakMax = hasMajorAward
+      ? Math.min(10500, Math.round((prevSalary * 4.2) / 100) * 100)
+      : (titlesCount >= 1
+        ? Math.min(9000, Math.round((prevSalary * 3.8) / 100) * 100)
+        : Math.min(7200, Math.round((prevSalary * 2.8) / 100) * 100));
+    baseTarget = Math.min(baseTarget, secondBreakMax);
     capCeiling = Math.min(capCeiling, secondBreakMax);
   }
 
@@ -1305,9 +1316,21 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
     && (vetRankTierR === "SS" || vetRankTierR === "S")
     && (isSolidGoodSeason || isOutstandingSeason || isVetMainstayActiveR)
     && finalSalary >= 20000;
-  if (allowMultiYear && finalSalary >= prevSalary && (age <= 37 || isLegend38MultiOk) && !(isAnyForeignRenewal && age >= 35)) {
+  const isRelieverMulti = Boolean(playerObj.isPitcher && (playerObj.pitcherRole || "SP") !== "SP");
+  const hasMajorInjuryRiskMulti = Boolean(playerObj.hadMajorInjuryForComeback || playerObj._offseasonSurgeryApplied || playerObj.hasSevereInjurySequela);
+  if (allowMultiYear && finalSalary >= prevSalary && (age <= 37 || isLegend38MultiOk) && !(isAnyForeignRenewal && age >= 35) && !playerObj.hasSevereInjurySequela) {
     let offerYears = age <= 30 ? 3 : 2;
-    if (finalSalary >= 20000 && age <= 33 && (titlesCount >= 1 || hasMajorAward)) {
+    const isFranchiseFaceUltra = !isAnyForeignRenewal && !isRelieverMulti && !hasMajorInjuryRiskMulti
+      && age >= 27 && age <= 31
+      && vetRankTierR === "SS"
+      && (playerObj.totalTitles || 0) >= 3
+      && (titlesCount >= 1 || hasMajorAward || w0 >= 4.0)
+      && finalSalary >= 35000
+      && (playerObj.fanSupport || 50) >= 85;
+    if (isFranchiseFaceUltra && Math.random() < 0.45) {
+      // 球団の顔・超一流（SS格・通算3冠以上・年俸3.5億以上・支持85以上）限定の6〜7年超長期契約（柳田・山田・則本型）
+      offerYears = (age <= 30 && finalSalary >= 40000 && (playerObj.totalTitles || 0) >= 5 && Math.random() < 0.45) ? 7 : 6;
+    } else if (finalSalary >= 20000 && age <= 33 && (titlesCount >= 1 || hasMajorAward)) {
       offerYears = (age <= 30 && finalSalary >= 30000) ? 5 : 4;
     } else if (!isAnyForeignRenewal && age >= 31 && age <= 35 && finalSalary >= 15000
       && (isSolidGoodSeason || isOutstandingSeason || titlesCount >= 1 || ["SS", "S", "A"].includes(vetRankTierR))) {
@@ -1324,9 +1347,20 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
         && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000));
       if (!isLegend3YrOk) offerYears = 2;
     }
-    const multiPremiumMult = age >= 35
-      ? (offerYears >= 3 ? 1.30 : 1.22)
-      : (offerYears >= 5 ? 1.65 : (offerYears === 4 ? 1.45 : (offerYears === 3 ? 1.35 : 1.25)));
+    if (isRelieverMulti) {
+      // NPBリリーフ複数年上限：通常最大3年、タイトル級・S/SS格の守護神のみ最大4年（又吉・増田・益田型）
+      const relMaxMultiYrs = ((titlesCount >= 1 || hasMajorAward) && (vetRankTierR === "SS" || vetRankTierR === "S") && age <= 33) ? 4 : 3;
+      offerYears = Math.min(offerYears, relMaxMultiYrs);
+    }
+    if (hasMajorInjuryRiskMulti) {
+      // 大手術・長期離脱明けは最大2年の短期契約に制限
+      offerYears = Math.min(offerYears, 2);
+    }
+    const multiPremiumMult = hasMajorInjuryRiskMulti
+      ? 1.12
+      : (age >= 35
+        ? (offerYears >= 3 ? 1.30 : 1.22)
+        : (offerYears >= 5 ? 1.65 : (offerYears === 4 ? 1.45 : (offerYears === 3 ? 1.35 : 1.25))));
     const marketBuyoutTarget = (age <= 34 && marketValue > finalSalary)
       ? Math.round((marketValue * (offerYears >= 5 ? 1.25 : (offerYears === 4 ? 1.18 : 1.10))) / 100) * 100
       : 0;
@@ -2335,26 +2369,46 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       
       const multiYearProb = player.fanSupport >= 75 ? 0.45 : 0.30;
       const multiYearThresh = isMLB ? 60000 : 25000;
-      if (evaluation >= multiYearThresh && player.age >= 25 && player.age <= 38 && Math.random() < multiYearProb) {
+      const hasMajorInjuryRiskNeg = Boolean(player.hadMajorInjuryForComeback || player._offseasonSurgeryApplied || player.hasSevereInjurySequela);
+      if (evaluation >= multiYearThresh && player.age >= 25 && player.age <= 38 && !player.hasSevereInjurySequela && Math.random() < multiYearProb) {
         const perfLevel = titles.length > 0 ? 3 : (evaluation >= multiYearThresh * 1.5 ? 2 : 1);
         const maxOfferYears = isMLB
           ? (evaluation >= 450000 && player.age <= 28 ? 10 : (evaluation >= 300000 && player.age <= 30 ? 8 : 6))
           : 5;
-        const years = calcOfferContractYears({
+        let years = calcOfferContractYears({
           age: player.age,
           avgAbility,
           perfLevel,
           minYears: 2,
           maxYears: maxOfferYears
         });
+        if (hasMajorInjuryRiskNeg) years = Math.min(years, 2);
         const singleAnnual = Math.round(newSalary / 10) * 10;
-        const multiBonusMult = years >= 6 ? 1.65 : (years >= 4 ? 1.50 : (years >= 3 ? 1.35 : 1.25));
-        const offeredAnnual = Math.round((singleAnnual * multiBonusMult) / 100) * 100;
+        const totalCareerTitlesNeg = (player.totalTitles || 0) + (player.mlbTitlesCount || 0) + (player.mlbMvpCount || 0);
+        const isDarvishVetLong = isMLB && !hasMajorInjuryRiskNeg
+          && player.age >= 34 && player.age <= 36
+          && avgAbility >= 66 && evaluation >= 120000
+          && (vetPedNeg.isMlbLegendTier || totalCareerTitlesNeg >= 3)
+          && Math.random() < 0.25;
+        let multiBonusMult = 1.0;
+        let mlbStyleNote = "";
+        if (isDarvishVetLong) {
+          // ダルビッシュ有型（34〜36歳レジェンド限定の長期・AAV平準化契約：贅沢税抑制の代わりに総額保証）
+          years = player.age <= 35 ? 6 : 5;
+          multiBonusMult = 0.68;
+          mlbStyleNote = "\n（※ベテラン長期・AAV平準化型：年俸を抑える代わりに引退期までの総額を保証）";
+        } else if (isMLB) {
+          // MLB複数年延長は短期ほど高AAV・長期ほどAAV平準化（ブレグマン/タッカー/ビシェット型）
+          multiBonusMult = years >= 6 ? 0.96 : (years >= 4 ? 1.02 : (years === 3 ? 1.08 : 1.12));
+        } else {
+          multiBonusMult = years >= 6 ? 1.65 : (years >= 4 ? 1.50 : (years >= 3 ? 1.35 : 1.25));
+        }
+        const offeredAnnual = Math.max(isMLB ? 12000 : 1000, Math.round((singleAnnual * multiBonusMult) / 100) * 100);
         const restrictNote = isMLB ? "FA移籍・NPB復帰" : "FA・ポスティング移籍";
         const faStatusText = formatFAStatusForMultiYearOffer();
         const acceptMulti = await showConfirmModal(
           "🎉 複数年契約オファー",
-          `【${years}年・年俸${formatMoney(offeredAnnual)}円（総額${formatMoney(offeredAnnual * years)}円）】\n（単年契約の場合：年俸${formatMoney(singleAnnual)}円）\n\n${faStatusText}\n※契約期間中は${restrictNote}不可`,
+          `【${years}年・年俸${formatMoney(offeredAnnual)}円（総額${formatMoney(offeredAnnual * years)}円）】\n（単年契約の場合：年俸${formatMoney(singleAnnual)}円）${mlbStyleNote}\n\n${faStatusText}\n※契約期間中は${restrictNote}不可`,
           `📝 ${years}年契約を結ぶ`,
           "🔥 単年契約にする",
           { policyKey: "contract_multi_year", forceShow: true }
@@ -2469,15 +2523,40 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
 
   let multiOffer = null;
   const age = player.age || 28;
+  const pRankStay = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(player) : { tier: "B" };
+  const hasMajorInjuryRiskStay = Boolean(player.hadMajorInjuryForComeback || player._offseasonSurgeryApplied || player.hasSevereInjurySequela);
   const allowStayMultiAge = age <= 37 || (age === 38 && (hasRecentTitles || avgAbility >= 64) && singleSal >= 20000);
-  if (allowStayMultiAge && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
+  if (allowStayMultiAge && !player.hasSevereInjurySequela && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
     const perfLevel = hasRecentTitles ? 3 : (avgAbility >= 62 ? 2 : 1);
-    const maxCapYrs = faRankInfo.faRank === "A" ? 5 : (faRankInfo.faRank === "B" ? 4 : 3);
-    const mYrs = renewal.multiYearOffer
+    let maxCapYrs = faRankInfo.faRank === "A" ? 5 : (faRankInfo.faRank === "B" ? 4 : 3);
+    const isStayFranchiseUltra = !isRelieverOnly && !hasMajorInjuryRiskStay
+      && age >= 27 && age <= 31
+      && pRankStay.tier === "SS"
+      && (player.totalTitles || 0) >= 3
+      && hasRecentTitles
+      && singleSal >= 35000
+      && (player.fanSupport || 50) >= 85;
+    if (isStayFranchiseUltra) {
+      maxCapYrs = (age <= 30 && singleSal >= 40000 && (player.totalTitles || 0) >= 5) ? 7 : 6;
+    }
+    if (isRelieverOnly) {
+      const relMaxStayYrs = (hasRecentTitles && ["SS", "S"].includes(pRankStay.tier) && age <= 33) ? 4 : 3;
+      maxCapYrs = Math.min(maxCapYrs, relMaxStayYrs);
+    }
+    if (hasMajorInjuryRiskStay) {
+      maxCapYrs = Math.min(maxCapYrs, 2);
+    }
+    let mYrs = renewal.multiYearOffer
       ? Math.max(renewal.multiYearOffer.years, Math.min(maxCapYrs, calcOfferContractYears({ age, avgAbility, perfLevel, minYears: 2, maxYears: maxCapYrs })))
       : calcOfferContractYears({ age, avgAbility, perfLevel, minYears: 2, maxYears: maxCapYrs });
+    if (isStayFranchiseUltra && mYrs < 6 && Math.random() < 0.45) {
+      mYrs = (maxCapYrs >= 7 && Math.random() < 0.45) ? 7 : 6;
+    }
+    mYrs = Math.min(maxCapYrs, mYrs);
     const rankBonus = faRankInfo.faRank === "A" ? 0.10 : (faRankInfo.faRank === "B" ? 0.05 : 0);
-    const multiMult = (mYrs >= 5 ? 1.65 : (mYrs === 4 ? 1.40 : (mYrs === 3 ? 1.30 : 1.20))) + rankBonus;
+    const multiMult = hasMajorInjuryRiskStay
+      ? (1.12 + rankBonus * 0.5)
+      : ((mYrs >= 5 ? 1.65 : (mYrs === 4 ? 1.40 : (mYrs === 3 ? 1.30 : 1.20))) + rankBonus);
     const faStayMultiCap = Math.round((faStayCap * 1.45) / 100) * 100;
     const stayMarketBuyout = (age <= 34 && (renewal.marketValue || 0) > singleSal)
       ? Math.round(((renewal.marketValue || 0) * (mYrs >= 5 ? 1.25 : 1.15)) / 100) * 100

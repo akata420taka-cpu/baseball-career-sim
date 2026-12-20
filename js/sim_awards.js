@@ -28,9 +28,9 @@ function evaluateSawamuraAward7Criteria(c1, era, winPct, pitWAR = 0) {
     if (count >= 6) {
       winProb = 1.00; // 6〜7項目達成は確定級
     } else if (count === 5) {
-      winProb = (!isNaN(era) && era <= 2.50) ? 0.90 : 0.75; // 5項目以上で有力候補・高確率受賞
-    } else if (count === 4 && (pitWAR >= 5.0 || (!isNaN(era) && era <= 2.00 && winPct >= 0.650))) {
-      winProb = 0.72; // 4項目達成＋投手WAR 5.0以上（または勝率・防御率両トップ級）
+      winProb = (!isNaN(era) && era <= 2.50) ? 0.88 : 0.55; // 5項目達成でも防御率2.50超はやや厳格化
+    } else if (count === 4 && (pitWAR >= 5.5 || (!isNaN(era) && era <= 2.00 && winPct >= 0.650))) {
+      winProb = 0.45; // 4項目達成は圧倒的WAR/防御率時のみ（該当者なしの緊張感を維持）
     }
   }
 
@@ -61,22 +61,36 @@ function evaluateSeasonMvpAward(titles, seasonWAR, isPitcher) {
   const majorTitleCount = (titles || []).filter(t => t && !t.name.startsWith("月間MVP") && !t.name.startsWith("GG") && !t.name.startsWith("金手套") && !t.name.startsWith("新人王") && !t.name.startsWith("B9") && !t.name.startsWith("SS")).length;
 
   let mvpProb = 0;
+  const c1Ref = (player && player.current1) || {};
   if (isMLB) {
     const mlbRankPen = isPlayoffTeam ? 0 : -0.16;
-    const mvpScore = seasonWAR * 10.0 + majorTitleCount * 2.5 + (isTeamChamp ? 3.5 : (isPlayoffTeam ? 1.5 : 0));
-    if (seasonWAR >= 8.8 && (majorTitleCount >= 1 || seasonWAR >= 9.5)) {
-      // Bクラス（PS逃し）でもWAR 8.8+級の歴史的成績なら受賞可能
-      mvpProb = Math.max(0.15, Math.min(0.92, 0.62 + Math.max(0, mvpScore - 88) * 0.02 + mlbRankPen));
-    } else if (mvpScore >= 82 && seasonWAR >= 7.4) {
-      mvpProb = Math.max(0.08, Math.min(0.84, 0.24 + (mvpScore - 82) * 0.038 + mlbRankPen));
+    const hasCyYoung = (titles || []).some(t => t && t.name === "サイ・ヤング賞");
+    if (isPitcher) {
+      // 現代MLBの純投手MVPは2014年カーショウ以来不在の超レア枠（サイ・ヤング賞＋歴史的WARが前提）
+      if (hasCyYoung && (seasonWAR >= 8.8 || (seasonWAR >= 8.2 && majorTitleCount >= 3))) {
+        mvpProb = Math.max(0.10, Math.min(0.68, 0.24 + Math.max(0, seasonWAR - 8.2) * 0.22 + (isTeamChamp ? 0.08 : 0) + mlbRankPen));
+      }
+    } else {
+      const mvpScore = seasonWAR * 10.0 + majorTitleCount * 2.5 + (isTeamChamp ? 3.5 : (isPlayoffTeam ? 1.5 : 0));
+      if (seasonWAR >= 8.8 && (majorTitleCount >= 1 || seasonWAR >= 9.5)) {
+        // Bクラス（PS逃し）でもWAR 8.8+級の歴史的成績なら受賞可能（DH専任も含む）
+        mvpProb = Math.max(0.15, Math.min(0.92, 0.62 + Math.max(0, mvpScore - 88) * 0.02 + mlbRankPen));
+      } else if (mvpScore >= 82 && seasonWAR >= 7.4) {
+        mvpProb = Math.max(0.08, Math.min(0.84, 0.24 + (mvpScore - 82) * 0.038 + mlbRankPen));
+      }
     }
   } else {
     const warNorm = lg === "CPBL" ? (seasonWAR * (143 / 120)) : seasonWAR;
     const pitAceAdj = (isPitcher && (lg === "KBO" || lg === "CPBL")) ? (majorTitleCount >= 1 ? 6.0 : 3.0) : 0;
     const mvpScore = warNorm * 8.5 + (isTeamChamp ? 12.0 : (teamRank === 2 ? 4.0 : 0)) + majorTitleCount * 3.5 + pitAceAdj;
-    const isBClassHero = teamRank >= 4 && seasonWAR >= 7.2 && (majorTitleCount >= 1 || seasonWAR >= 8.0);
+    // BクラスからのMVPは2リーグ制後わずか4例（落合・バレンティン・岩隈ら）の超歴史的例外に限定
+    const hasHistoricBClassFeat = majorTitleCount >= 2
+      || seasonWAR >= 9.2
+      || (isPitcher && (c1Ref.w || 0) >= 20)
+      || (!isPitcher && (c1Ref.hr || 0) >= 45);
+    const isBClassHero = teamRank >= 4 && seasonWAR >= 8.2 && hasHistoricBClassFeat;
     if (isBClassHero) {
-      mvpProb = Math.min(0.90, 0.65 + Math.max(0, seasonWAR - 7.2) * 0.15);
+      mvpProb = Math.min(0.75, 0.40 + Math.max(0, seasonWAR - 8.2) * 0.14);
     } else if (isTeamChamp && mvpScore >= 54) {
       mvpProb = Math.min(0.96, 0.45 + (mvpScore - 54) * 0.03);
     } else if (teamRank <= 3 && mvpScore >= 62) {
@@ -171,12 +185,13 @@ function evaluateTitles() {
       }
     }
 
-    // 新人王（4大リーグ厳密資格チェック＋WAR基準）
+    // 新人王（4大リーグ厳密資格チェック＋最低出場量＋WAR基準）
     const isRelieverRookieOk = (c1.sv || 0) >= 25 || (c1.hld || 0) >= 25;
+    const rookieVolOkP = (c1.ipOuts || 0) >= (isCPBL ? 210 : 240) || (c1.g || 0) >= (isCPBL ? 30 : 35) || isRelieverRookieOk;
     if (!isMLB && !isAsianOver) {
       const prevIP = player.career1.ipOuts || 0;
       const isEligibleForRookie = !player.hasWonRookie && (player.proYear <= 5) && (prevIP <= 90) && !hasOtherProLeagueMainExperience(player, "NPB");
-      if (isEligibleForRookie && (seasonPitWAR >= 2.2 || (seasonPitWAR >= 1.5 && isRelieverRookieOk))) {
+      if (isEligibleForRookie && rookieVolOkP && (seasonPitWAR >= 2.2 || (seasonPitWAR >= 1.5 && isRelieverRookieOk))) {
         if (Math.random() < (seasonPitWAR >= 3.0 ? 0.92 : 0.75)) {
           titles.push({ name: "新人王", class: "t-awd" });
           player.hasWonRookie = true;
@@ -185,7 +200,7 @@ function evaluateTitles() {
     } else if (isKBO) {
       const prevIP = player.career1.ipOuts || 0;
       const isEligibleKboRookie = !player.hasWonKboRookie && (player.proYear <= 5) && (prevIP <= 90) && !hasOtherProLeagueMainExperience(player, "KBO");
-      if (isEligibleKboRookie && (seasonPitWAR >= 2.2 || (seasonPitWAR >= 1.5 && isRelieverRookieOk))) {
+      if (isEligibleKboRookie && rookieVolOkP && (seasonPitWAR >= 2.2 || (seasonPitWAR >= 1.5 && isRelieverRookieOk))) {
         if (Math.random() < (seasonPitWAR >= 3.0 ? 0.92 : 0.75)) {
           titles.push({ name: "新人王(KBO)", class: "t-awd" });
           player.hasWonKboRookie = true;
@@ -194,7 +209,7 @@ function evaluateTitles() {
     } else if (isCPBL) {
       const prevIP = player.career1.ipOuts || 0;
       const isEligibleCpblRookie = !player.hasWonCpblRookie && ((player.proYear || 1) <= 2) && (prevIP < 120) && !hasOtherProLeagueMainExperience(player, "CPBL");
-      if (isEligibleCpblRookie && (seasonPitWAR >= 2.2 || (seasonPitWAR >= 1.5 && isRelieverRookieOk))) {
+      if (isEligibleCpblRookie && rookieVolOkP && (seasonPitWAR >= 2.2 || (seasonPitWAR >= 1.5 && isRelieverRookieOk))) {
         if (Math.random() < (seasonPitWAR >= 3.0 ? 0.92 : 0.75)) {
           titles.push({ name: "新人王(CPBL)", class: "t-awd" });
           player.hasWonCpblRookie = true;
@@ -204,8 +219,9 @@ function evaluateTitles() {
       // MLB新人王（NPB/KBO/CPBLからの移籍組もMLBでの前年までの通算投球回50回[150アウト]未満・登録45日未満なら対象）
       const priorMlb = getPriorMlbVolume(player);
       const isMlbRookieEligible = !player.hasWonMlbRookie && priorMlb.ipOuts < 150 && priorMlb.prevServiceDays < 45;
-      if (isMlbRookieEligible && (seasonPitWAR >= 3.2 || (seasonPitWAR >= 2.0 && ((c1.sv || 0) >= 22 || (c1.hld || 0) >= 24)))) {
-        if (Math.random() < (seasonPitWAR >= 4.0 ? 0.92 : 0.78)) {
+      const mlbRookieVolOkP = (c1.ipOuts || 0) >= 270 || (c1.g || 0) >= 40 || (c1.sv || 0) >= 22 || (c1.hld || 0) >= 24;
+      if (isMlbRookieEligible && mlbRookieVolOkP && (seasonPitWAR >= 3.2 || (seasonPitWAR >= 2.0 && ((c1.sv || 0) >= 22 || (c1.hld || 0) >= 24)))) {
+        if (Math.random() < (seasonPitWAR >= 4.0 ? 0.90 : 0.68)) {
           titles.push({ name: "新人王(MLB)", class: "t-awd" });
           player.hasWonMlbRookie = true;
           player.mlbTitlesCount = (player.mlbTitlesCount || 0) + 1;
@@ -216,27 +232,29 @@ function evaluateTitles() {
     // 投手MVP（現代WAR基準）
     evaluateSeasonMvpAward(titles, seasonPitWAR, true);
 
-    // ゴールデングラブ賞（守備能力が高い先発投手）
-    if ((isRegIP || c1.g >= 45) && (player.stats.defense ?? 40) >= 68 && Math.random() < 0.35) {
+    // ゴールデングラブ賞（先発投手中心：規定投球回または先発率70%以上）
+    const isStarterForGG = isRegIP || ((c1.gs || 0) >= 15 && (c1.g || 0) > 0 && ((c1.gs || 0) / c1.g) >= 0.70);
+    if (isStarterForGG && (player.stats.defense ?? 40) >= 68 && Math.random() < 0.35) {
       titles.push({ name: isKBO ? "GG(KBO)" : (isCPBL ? "金手套(CPBL)" : (isMLB ? "GG(MLB)" : "GG")), class: "t-awd" });
     }
 
-    // 投手ベストナイン（KBOはGGに統合、CPBLは最佳十人）
+    // 投手ベストナイン（KBOはGGに統合、CPBLは最佳十人／現実はほぼ先発独占・リリーフは超歴史的例外のみ）
     const pTitleCount = titles.filter(t => !t.name.startsWith("GG") && !t.name.startsWith("金手套") && !t.name.startsWith("新人王")).length;
     const hasMajorPitchAward = titles.some(t => t.name === "沢村賞" || t.name === "サイ・ヤング賞");
+    const pTeamRank = player.lastTeamRank || 3;
+    const pRankB9Adj = !isMLB ? (pTeamRank === 1 ? 0.08 : (pTeamRank === 2 ? 0.03 : 0)) : 0;
     const isStarterB9 = isRegIP && !isNaN(era) && (hasMajorPitchAward || pTitleCount >= 1 || (era <= (isAsianOver ? 2.75 : 2.35) && c1.w >= (isCPBL ? 10 : 12)));
-    const isRelieverB9 = !isRegIP && pTitleCount >= 1 && c1.g >= (isCPBL ? 48 : 58) && !isNaN(era) && era <= (isAsianOver ? 1.75 : 1.35) && ((c1.sv || 0) >= (isCPBL ? 30 : 38) || (c1.hld || 0) >= (isCPBL ? 28 : 38));
+    const isRelieverB9 = !isRegIP && pTitleCount >= 1 && c1.g >= (isCPBL ? 50 : 58) && !isNaN(era) && era <= (isAsianOver ? 1.40 : 1.10) && (c1.sv || 0) >= (isCPBL ? 35 : 45);
     if (isStarterB9 || isRelieverB9) {
-      let pB9Base = isRelieverB9 && !isStarterB9 ? 0.35 : 0.62;
+      let pB9Base = isRelieverB9 && !isStarterB9 ? 0.20 : 0.60;
       if (isRelieverB9 && !isStarterB9) {
-        if (era <= 1.00 && pTitleCount >= 1) pB9Base = 0.55;
-        if (pTitleCount >= 2) pB9Base = 0.68;
+        if (era <= 0.80 || pTitleCount >= 2) pB9Base = 0.35;
       } else {
         if (hasMajorPitchAward || pTitleCount >= 2) pB9Base = 0.85;
-        else if (pTitleCount >= 1 || (!isNaN(era) && era <= 2.10 && c1.w >= 14)) pB9Base = 0.76;
+        else if (pTitleCount >= 1 || (!isNaN(era) && era <= 2.10 && c1.w >= 14)) pB9Base = 0.74;
       }
       const pFanAdj = ((player.fanSupport || 50) - 50) * 0.002;
-      const pB9Prob = Math.max(0.25, Math.min(0.95, pB9Base + pFanAdj));
+      const pB9Prob = Math.max(0.15, Math.min(0.95, pB9Base + pFanAdj + pRankB9Adj));
       if (Math.random() < pB9Prob) {
         const b9Label = isMLB ? "B9(MLB)" : (isKBO ? "GG(KBO)" : (isCPBL ? "最佳十人(CPBL)" : "B9"));
         if (!titles.some(t => t.name === b9Label)) {
@@ -258,6 +276,9 @@ function evaluateTitles() {
         player.fanSupport = Math.min(100, player.fanSupport + 12);
         player.managerTrust = Math.min(100, player.managerTrust + 10);
         recordCareerHighlight(`🏆 大怪我からの完全復活を果たし「カムバック賞${suffix}」を受賞！`);
+      } else if ((player.proYear || 1) > (player.majorInjuryProYear || 0) && ((c1.ip || 0) >= 80 || (c1.g || 0) >= 30)) {
+        // すでに1軍で本格復帰シーズンを消化済みのため、次年度への持ち越しを防ぐ
+        player.hadMajorInjuryForComeback = false;
       }
     }
 
@@ -337,41 +358,57 @@ function evaluateTitles() {
   }
 
   const isMainlyDH = player.current1.dhG >= Math.round(getSeasonGames() * 0.42);
+  const bTeamRank = player.lastTeamRank || 3;
   const fanAdj = ((player.fanSupport || 50) - 50) * 0.002; // 支持率0〜100で -10%〜+10% の弱い補正
-  const runB9Bonus = Math.min(0.065, (player.current1.sb || 0) * 0.0018);
-  const defB9Bonus = isMainlyDH ? 0 : Math.max(0, Math.min(0.055, (player.current1.uzr || 0) * 0.0055));
+  const bRankB9Adj = !isMLB ? (bTeamRank === 1 ? 0.08 : (bTeamRank === 2 ? 0.03 : 0)) : 0;
+  // MLBシルバースラッガー(SS)は純打撃賞のため守備ボーナスを除外し、NPB/KBO/CPBLは走塁・守備・優勝貢献も評価
+  const runB9Bonus = isMLB
+    ? Math.min(0.030, (player.current1.sb || 0) * 0.0009)
+    : Math.min(0.075, (player.current1.sb || 0) * 0.0020);
+  const defB9Bonus = (isMainlyDH || isMLB)
+    ? 0
+    : Math.max(0, Math.min(player.posKey === "C" ? 0.075 : 0.060, (player.current1.uzr || 0) * (player.posKey === "C" ? 0.0075 : 0.0055)));
 
   const lgOpsBase = (typeof WAR_LEAGUE_CONSTANTS !== "undefined" && WAR_LEAGUE_CONSTANTS[player.leagueMode]?.lgOPS)
     ? WAR_LEAGUE_CONSTANTS[player.leagueMode].lgOPS
-    : 0.665;
-  const b9EnvShift = (lgOpsBase - 0.665) * 0.75 + (env - 1) * 0.40;
-  const basePosThresh = { "C": 0.690, "SS": 0.720, "2B": 0.760, "3B": 0.790, "1B": 0.810, "OF": 0.790, "DH": 0.820 };
+    : 0.675;
+  const b9EnvShift = isMLB
+    ? (env - 1) * 0.40
+    : (lgOpsBase - 0.665) * 0.75 + (env - 1) * 0.40;
+  // 現代NPB投高打低（2025〜2026年実例：捕手・遊撃・外野3枠）およびMLB SS純打撃ラインに準拠
+  const basePosThresh = isMLB
+    ? { "C": 0.770, "SS": 0.800, "2B": 0.790, "3B": 0.835, "1B": 0.855, "OF": 0.840, "DH": 0.875 }
+    : { "C": 0.630, "SS": 0.695, "2B": 0.735, "3B": 0.785, "1B": 0.805, "OF": 0.755, "DH": 0.820 };
 
-  const mlbSsShift = isMLB ? 0.040 : 0;
-  const ssBaseProb = isMLB ? 0.46 : 0.62;
-  const ssMaxProb = isMLB ? 0.86 : 0.95;
+  const ssBaseProb = isMLB ? 0.46 : 0.58;
+  const ssMaxProb = isMLB ? 0.86 : 0.94;
   if (isMainlyDH) {
-    const dhThresh = basePosThresh.DH + b9EnvShift + mlbSsShift;
+    const dhThresh = basePosThresh.DH + b9EnvShift;
     const dhScore = myOPS + runB9Bonus * 0.6;
-    const dhProb = Math.max(0.30, Math.min(ssMaxProb, ssBaseProb + Math.min(0.26, Math.max(0, dhScore - dhThresh) * 1.3) + fanAdj));
+    const dhProb = Math.max(0.28, Math.min(ssMaxProb, ssBaseProb + Math.min(0.26, Math.max(0, dhScore - dhThresh) * 1.3) + fanAdj + bRankB9Adj));
     if (isRegPA && dhScore >= dhThresh && Math.random() < dhProb) {
       titles.push({ name: isMLB ? "SS(DH)" : (isKBO ? "GG(DH/KBO)" : (isCPBL ? "最佳十人(DH)" : "B9(DH)")), class: "t-awd" });
     }
   } else {
     const isCatcherPos = player.posKey === "C";
-    const eligibleB9GG = isRegPA || (isCatcherPos && pa >= Math.round(regPA * 0.74));
-    const thresh = (basePosThresh[player.posKey] ?? basePosThresh.OF) + b9EnvShift + mlbSsShift;
+    const thresh = (basePosThresh[player.posKey] ?? basePosThresh.OF) + b9EnvShift;
+    // NPB/KBO/CPBLのB9は規定打席制限なし（捕手70%以上、その他も75%以上かつ走塁・守備・高OPSなら受賞可）
+    const eligibleB9 = isRegPA
+      || (isCatcherPos && pa >= Math.round(regPA * (isMLB ? 0.74 : 0.70)))
+      || (!isMLB && pa >= Math.round(regPA * 0.75) && ((player.current1.sb || 0) >= 25 || (player.current1.uzr || 0) >= 5.0 || myOPS >= thresh + 0.050));
+    const eligibleGG = isRegPA || (isCatcherPos && pa >= Math.round(regPA * 0.70)) || (!isMLB && (player.current1.g || 0) >= Math.round(getSeasonGames() * 0.50));
     const b9Score = myOPS + runB9Bonus + defB9Bonus;
-    const b9Prob = Math.max(0.30, Math.min(ssMaxProb, ssBaseProb + Math.min(0.26, Math.max(0, b9Score - thresh) * 1.3) + fanAdj));
-    if (eligibleB9GG && b9Score >= thresh && Math.random() < b9Prob) {
+    const catcherChampAdj = (!isMLB && isCatcherPos && bTeamRank === 1 && (player.current1.uzr || 0) >= 2.0) ? 0.05 : 0;
+    const b9Prob = Math.max(0.28, Math.min(ssMaxProb, ssBaseProb + Math.min(0.26, Math.max(0, b9Score - thresh) * 1.3) + fanAdj + bRankB9Adj + catcherChampAdj));
+    if (eligibleB9 && b9Score >= thresh && Math.random() < b9Prob) {
       titles.push({ name: isMLB ? "SS" : (isKBO ? "GG(KBO)" : (isCPBL ? "最佳十人(CPBL)" : "B9")), class: "t-awd" });
     }
     const ggUzrMin = ({ SS: 6.5, "2B": 6.0, "3B": 6.0, OF: 5.0, C: 4.5, "1B": 3.5 }[player.posKey] ?? 5.5) + (isMLB ? 2.5 : 0);
     const ggErrMax = { SS: 14, "2B": 12, "3B": 13, OF: 8, C: 10, "1B": 8 }[player.posKey] ?? 12;
     const ggProb = isMLB
       ? Math.max(0.35, Math.min(0.82, 0.45 + Math.max(0, (player.current1.uzr || 0) - ggUzrMin) * 0.045))
-      : 1.0;
-    if (!isKBO && eligibleB9GG && player.current1.uzr >= ggUzrMin && player.current1.e <= ggErrMax && Math.random() < ggProb) {
+      : Math.max(0.55, Math.min(0.92, 0.58 + Math.max(0, (player.current1.uzr || 0) - ggUzrMin) * 0.045 + Math.max(0, (ggErrMax - (player.current1.e || 0)) * 0.01) + fanAdj + (bTeamRank === 1 ? 0.05 : 0)));
+    if (!isKBO && eligibleGG && player.current1.uzr >= ggUzrMin && player.current1.e <= ggErrMax && Math.random() < ggProb) {
       titles.push({ name: isMLB ? "GG(MLB)" : (isCPBL ? "金手套(CPBL)" : "GG"), class: "t-awd" });
     }
   }
@@ -405,7 +442,7 @@ function evaluateTitles() {
     const previous1軍PA = player.career1.ab + player.career1.bb + player.career1.hbp + player.career1.sf;
     const isEligibleForRookie = !player.hasWonRookie && (player.proYear <= 5) && (previous1軍PA <= 60) && !hasOtherProLeagueMainExperience(player, "NPB");
 
-    if (isEligibleForRookie && seasonBatWAR >= 2.2) {
+    if (isEligibleForRookie && pa >= 220 && seasonBatWAR >= 2.2) {
       if (Math.random() < (seasonBatWAR >= 3.0 ? 0.92 : 0.78)) {
         titles.push({ name: "新人王", class: "t-awd" });
         player.hasWonRookie = true;
@@ -414,7 +451,7 @@ function evaluateTitles() {
   } else if (isKBO) {
     const previous1軍PA = player.career1.ab + player.career1.bb + player.career1.hbp + player.career1.sf;
     const isEligibleKboRookie = !player.hasWonKboRookie && (player.proYear <= 5) && (previous1軍PA <= 60) && !hasOtherProLeagueMainExperience(player, "KBO");
-    if (isEligibleKboRookie && seasonBatWAR >= 2.2) {
+    if (isEligibleKboRookie && pa >= 220 && seasonBatWAR >= 2.2) {
       if (Math.random() < (seasonBatWAR >= 3.0 ? 0.92 : 0.78)) {
         titles.push({ name: "新人王(KBO)", class: "t-awd" });
         player.hasWonKboRookie = true;
@@ -423,7 +460,7 @@ function evaluateTitles() {
   } else if (isCPBL) {
     const previous1軍PA = player.career1.ab + player.career1.bb + player.career1.hbp + player.career1.sf;
     const isEligibleCpblRookie = !player.hasWonCpblRookie && ((player.proYear || 1) <= 2) && (previous1軍PA < 124) && !hasOtherProLeagueMainExperience(player, "CPBL");
-    if (isEligibleCpblRookie && seasonBatWAR >= 2.2) {
+    if (isEligibleCpblRookie && pa >= 185 && seasonBatWAR >= 2.2) {
       if (Math.random() < (seasonBatWAR >= 3.0 ? 0.92 : 0.78)) {
         titles.push({ name: "新人王(CPBL)", class: "t-awd" });
         player.hasWonCpblRookie = true;
@@ -433,8 +470,8 @@ function evaluateTitles() {
     // MLB新人王（NPB/KBO/CPBLからの移籍組もMLBでの前年までの通算打数130打数未満・登録45日未満なら対象）
     const priorMlb = getPriorMlbVolume(player);
     const isMlbRookieEligible = !player.hasWonMlbRookie && priorMlb.ab < 130 && priorMlb.prevServiceDays < 45;
-    if (isMlbRookieEligible && seasonBatWAR >= 3.2) {
-      if (Math.random() < (seasonBatWAR >= 4.0 ? 0.92 : 0.78)) {
+    if (isMlbRookieEligible && pa >= 260 && seasonBatWAR >= 3.2) {
+      if (Math.random() < (seasonBatWAR >= 4.0 ? 0.90 : 0.68)) {
         titles.push({ name: "新人王(MLB)", class: "t-awd" });
         player.hasWonMlbRookie = true;
         player.mlbTitlesCount = (player.mlbTitlesCount || 0) + 1;
@@ -450,12 +487,16 @@ function evaluateTitles() {
   }
   if (player.hadMajorInjuryForComeback && (player.injuryGamesLeft || 0) === 0 && (player.seasonInjuryGames || 0) < 25 && !(!isMLB && player.justReturnedFromDirectMLB)) {
     const comebackOk = isRegPA && (myOPS >= 0.860 || (myAVG >= 0.305 && player.current1.hr >= 20) || player.current1.hr >= 28);
+    const comebackSeasonPA = (player.current1.ab || 0) + (player.current1.bb || 0) + (player.current1.hbp || 0) + (player.current1.sf || 0);
     if (comebackOk) {
       player.hadMajorInjuryForComeback = false;
       titles.push({ name: `カムバック賞${suffix}`, class: "t-awd" });
       player.fanSupport = Math.min(100, player.fanSupport + 12);
       player.managerTrust = Math.min(100, player.managerTrust + 10);
       recordCareerHighlight(`🏆 大怪我からの完全復活を果たし「カムバック賞${suffix}」を受賞！`);
+    } else if ((player.proYear || 1) > (player.majorInjuryProYear || 0) && ((player.current1.g || 0) >= 80 || comebackSeasonPA >= 250)) {
+      // すでに1軍で本格復帰シーズンを消化済みのため、次年度への持ち越しを防ぐ
+      player.hadMajorInjuryForComeback = false;
     }
   }
 
@@ -841,7 +882,10 @@ async function playPostseasonSeriesStage(cfg, psYearStats, psAwards) {
   if (myWins > 0) gameResults.push(`アドバンテージ:⚪+${myWins}勝`);
   if (oppWins > 0) gameResults.push(`相手アドバンテージ:⚫+${oppWins}勝`);
 
-  const canPlayPS = (player.current1.g || 0) >= 1
+  const curTeamStint1G = player.stintBase1
+    ? Math.max(0, (player.current1.g || 0) - (player.stintBase1.g || 0))
+    : (player.current1.g || 0);
+  const canPlayPS = curTeamStint1G >= 1
     && !(player.leagueMode === "NPB" && player.isIkusei)
     && !(player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS")
     && !player._mlbPsExcludedThisYear
@@ -1027,10 +1071,13 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
     }
   }
 
+  const curTeamStintContribG = player.stintBase1
+    ? Math.max(0, (player.current1.g || 0) - (player.stintBase1.g || 0))
+    : (player.current1.g || 0);
   const isFirstTeamContrib = !(player.leagueMode === "NPB" && player.isIkusei)
     && !(player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS")
     && !player._mlbPsExcludedThisYear
-    && ((player.current1.g || 0) >= 1);
+    && (curTeamStintContribG >= 1);
 
   if (isMLB) {
     if (rank === 1) {

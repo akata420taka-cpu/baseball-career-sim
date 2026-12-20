@@ -1930,7 +1930,7 @@ function resolveArchiveEntryDetails(entry) {
  * 歴代選手アーカイブを読み込む（スコア降順・上限超過データも安全に保持）。
  * @returns {Array<object>}
  */
-const CAREER_SCORE_FORMULA_VERSION = 3;
+const CAREER_SCORE_FORMULA_VERSION = 5;
 
 function calcArchiveSalaryScoreV2(totalSalaryMan) {
   if (typeof calcCareerSalaryScore === "function") {
@@ -1938,11 +1938,11 @@ function calcArchiveSalaryScoreV2(totalSalaryMan) {
   }
   const s = Math.max(0, Number(totalSalaryMan) || 0);
   let pt = 0;
-  pt += Math.min(s, 100000) * 0.45;
-  if (s > 100000) pt += Math.min(s - 100000, 400000) * 0.18;
-  if (s > 500000) pt += Math.min(s - 500000, 1500000) * 0.05;
-  if (s > 2000000) pt += (s - 2000000) * 0.01;
-  return Math.min(280000, pt);
+  pt += Math.min(s, 100000) * 0.35;
+  if (s > 100000) pt += Math.min(s - 100000, 400000) * 0.14;
+  if (s > 500000) pt += Math.min(s - 500000, 1500000) * 0.04;
+  if (s > 2000000) pt += (s - 2000000) * 0.012;
+  return Math.min(230000, pt);
 }
 
 function getArchiveLeagueMultV2(leagueMode, isPitcher = false) {
@@ -1995,26 +1995,26 @@ function recalculateArchiveEntryScoreV2(item) {
       const s1 = row.s1 || {};
       let rawStat = 0;
       if (isP) {
-        rawStat += safeNum(s1.w) * 1180;
-        rawStat += safeNum(s1.sv) * 1800;
-        rawStat += safeNum(s1.hld) * 1500;
-        rawStat += safeNum(s1.so) * 80;
-        rawStat += Math.floor(safeNum(s1.ipOuts) / 3) * 65;
-        rawStat += safeNum(s1.g) * 120;
+        rawStat += safeNum(s1.w) * 1140;
+        rawStat += safeNum(s1.sv) * 1740;
+        rawStat += safeNum(s1.hld) * 1440;
+        rawStat += safeNum(s1.so) * 77;
+        rawStat += Math.floor(safeNum(s1.ipOuts) / 3) * 63;
+        rawStat += safeNum(s1.g) * 114;
         rawStat += safeNum(s1.noHitters) * 35000;
         rawStat += safeNum(s1.perfectGames) * 70000;
       } else {
-        rawStat += safeNum(s1.h) * 95;
-        rawStat += safeNum(s1.hr) * 375;
-        rawStat += safeNum(s1.rbi) * 80;
-        rawStat += safeNum(s1.sb) * 95;
+        rawStat += safeNum(s1.h) * 92;
+        rawStat += safeNum(s1.hr) * 360;
+        rawStat += safeNum(s1.rbi) * 77;
+        rawStat += safeNum(s1.sb) * 92;
         rawStat += safeNum(s1.g) * 28;
       }
       score += rawStat * mult;
 
       const w = Number(row.war);
       if (Number.isFinite(w) && w > 0) {
-        score += w * 6800 * mult;
+        score += w * 6500 * mult;
       }
 
       if (Array.isArray(row.t)) {
@@ -2041,8 +2041,8 @@ function recalculateArchiveEntryScoreV2(item) {
     });
 
     const extraTitles = Math.max(0, safeNum(item.titlesCount ?? item.totalTitles) - rawTitlesInHist);
-    score += (weightedTitles + extraTitles) * 13000;
-    score += leagueChampsFromHist * 8000 + champBonusFromHist;
+    score += (weightedTitles + extraTitles) * 3500;
+    // 優勝実績ボーナスなし（v4）
   } else {
     const c1 = item.career1 && typeof item.career1 === "object" ? item.career1 : null;
     if (isP) {
@@ -2061,12 +2061,12 @@ function recalculateArchiveEntryScoreV2(item) {
       const g = safeNum(item.games ?? (c1 ? c1.g : 0));
       score += h * 110 + hr * 420 + rbi * 90 + sb * 105 + g * 32;
     }
-    score += safeNum(item.titlesCount ?? item.totalTitles) * 13000;
+    score += safeNum(item.titlesCount ?? item.totalTitles) * 3500;
     score += safeNum(item.championshipsCount) * 10000;
   }
 
   const milestones = safeNum(item.milestonesCount) + safeNum(item.rareMilestonesCount);
-  score += milestones * 4000;
+  score += milestones * 3500;
   return Math.max(0, Math.floor(score));
 }
 

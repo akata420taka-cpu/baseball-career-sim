@@ -1059,7 +1059,7 @@ function evaluateAmateurDraftPerformance(bgLabel = "高卒") {
     if (colRecs.length === 0) return { perfAdj: 0, forceSnubBoost: 0, isSpecialist, summary: "" };
     const teamLbl = colRecs[colRecs.length - 1].teamLabel || "";
     const isNationalLeague = teamLbl.includes("名門");
-    const isDiv2League = teamLbl.includes("2部") || teamLbl.includes("二級") || teamLbl.includes("新興");
+    const isDiv2League = (teamLbl.includes("2部") || teamLbl.includes("二級") || teamLbl.includes("新興")) && !teamLbl.includes("1部") && !teamLbl.includes("一級");
     // 地方1部は打率+.022/防御率-0.25、地方2部は打率+.060/防御率-0.65のハードルを要求
     const avgOffset = isNationalLeague ? 0 : (isDiv2League ? 0.060 : 0.022);
     const eraOffset = isNationalLeague ? 0 : (isDiv2League ? -0.65 : -0.25);
@@ -2762,7 +2762,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
       : (collegeTier === "MEIMON"
         ? { teamLabel: "名門大学(東都1部級)", reqShift: 5, scoutMult: 1.25 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 }
         : (collegeTier === "SHINKO"
-          ? { teamLabel: "新興大学(地方2部)", reqShift: -4, scoutMult: 0.42 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 1 }
+          ? { teamLabel: "新興大学(地方2部)", reqShift: -4, scoutMult: 0.68 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 3 }
           : { teamLabel: "中堅大学(地方1部)", reqShift: 0, scoutMult: 1.00 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 })));
   amateur.collegeTeamLabel = collegeProfile.teamLabel;
 
@@ -2837,11 +2837,17 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     const yearReqShift = collegeProfile.reqShift + gradeWall + tokutaiRelief + divShift;
 
     const yearPerf = Math.max(0.15, Math.min(1.15, perfRoll * (0.68 + cy * 0.09) + (Math.random() * 0.16 - 0.08)));
+    const activeTeamLabel = relegatedTo2ndDiv
+      ? collegeProfile.teamLabel.replace("1部", "2部")
+      : (collegeTier === "SHINKO" && promotedTo1stDiv
+        ? (collegeCountry === "TW" ? "UBL公開一級・昇格大" : "新興大学(地方1部昇格)")
+        : collegeProfile.teamLabel);
+    amateur.collegeTeamLabel = activeTeamLabel;
     const recRes = generateAmateurOrIndieSeasonRecord({
       category: "大学野球",
       yearLabel: `大学${cy}年`,
       age: curColAge,
-      teamLabel: relegatedTo2ndDiv ? collegeProfile.teamLabel.replace("1部", "2部") : collegeProfile.teamLabel,
+      teamLabel: activeTeamLabel,
       perfRoll: yearPerf,
       gamesBase: 26,
       isIndie: false,
@@ -2892,7 +2898,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     } else {
       roleStepScale = cy >= 2 ? -0.45 : 0.0; // ベンチ外・僅少
     }
-    accumulatedRolePt += Math.round(baseYearStepPt * roleStepScale);
+    const promoStepMult = (collegeTier === "SHINKO" && promotedTo1stDiv) ? 1.35 : 1.0;
+    accumulatedRolePt += Math.round(baseYearStepPt * roleStepScale * promoStepMult);
 
     let yearEventNote = "";
     // 中堅大（CHUKEN）および台湾UBL公開二級（SHINKO）限定：2・3年秋の1部・2部入替戦（昇格勝利／2部降格）
@@ -2971,17 +2978,28 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
       if (cy >= 3 && uRatio < 0.40) totalUsageBonusPt -= 3;
     } else if (collegeTier === "SHINKO") {
       if (recRes.record.titles.length > 0) totalUsageBonusPt += collegeProfile.titleNeedBonus;
-      if (!promotedTo1stDiv) totalUsageBonusPt -= 2;
-      else if (uRatio < 0.70) totalUsageBonusPt -= 2;
+      if (uRatio >= 0.85 && yearPerf >= 0.82) {
+        const shinkoDomPt = 2 + Math.floor(Math.random() * 2); // +2〜+3pt
+        totalUsageBonusPt += shinkoDomPt;
+        const domLabel = promotedTo1stDiv
+          ? "昇格組の主軸として注目"
+          : (collegeCountry === "TW" ? "公開二級の隠し玉として注目" : "地方2部の隠し玉として注目");
+        yearEventNote += `\n✨【${domLabel}】圧倒的な活躍がスカウトの目に留まり評価+${shinkoDomPt}pt！`;
+      }
+      if (cy >= 3 && !promotedTo1stDiv && (uRatio < 0.70 || yearPerf < 0.55)) {
+        totalUsageBonusPt -= 1;
+      } else if (promotedTo1stDiv && uRatio < 0.70) {
+        totalUsageBonusPt -= 1;
+      }
     }
     amateur.scoutPoint = Math.max(10, carryPt + accumulatedRolePt + totalUsageBonusPt);
 
     const growthNote = upLogs.length > 0 ? ` <span style="color:#2f855a; font-size:11px;">[成長: ${upLogs.join(" / ")}]</span>` : "";
     const titleNote = recRes.record.titles.length > 0 ? ` 🏆[${recRes.record.titles.join("・")}]` : "";
-    logAmateur(`🎓 【${collegeProfile.teamLabel}(${entryFrameLabel}) / 大学${cy}年（${curColAge}歳）】 ${recRes.summaryText}${titleNote}（スカウト評価: ${amateur.scoutPoint}pt）${growthNote}`);
+    logAmateur(`🎓 【${activeTeamLabel}(${entryFrameLabel}) / 大学${cy}年（${curColAge}歳）】 ${recRes.summaryText}${titleNote}（スカウト評価: ${amateur.scoutPoint}pt）${growthNote}`);
 
     const phaseTitleEl = document.getElementById("amatPhaseTitle");
-    if (phaseTitleEl) phaseTitleEl.innerText = `${collegeProfile.teamLabel} 大学${cy}年（${curColAge}歳）シーズン終了`;
+    if (phaseTitleEl) phaseTitleEl.innerText = `${activeTeamLabel} 大学${cy}年（${curColAge}歳）シーズン終了`;
     amateur.currentYearInStage = cy;
     amateur.collegePromotedTo1stDiv = promotedTo1stDiv;
     amateur.collegeRelegatedTo2ndDiv = relegatedTo2ndDiv;
@@ -2991,7 +3009,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
 
     await showAlertModal(
       `🎓 大学${cy}年（${curColAge}歳）成績`,
-      `【所属】${collegeProfile.teamLabel}（${entryFrameLabel}）\n【成績】${recRes.summaryText}${recRes.record.titles.length > 0 ? `\n【実績】🏆 ${recRes.record.titles.join(" / ")}` : ""}${yearEventNote}${upLogs.length > 0 ? `\n【成長】${upLogs.join(" / ")}` : ""}\n【スカウト評価】${amateur.scoutPoint}pt`,
+      `【所属】${activeTeamLabel}（${entryFrameLabel}）\n【成績】${recRes.summaryText}${recRes.record.titles.length > 0 ? `\n【実績】🏆 ${recRes.record.titles.join(" / ")}` : ""}${yearEventNote}${upLogs.length > 0 ? `\n【成長】${upLogs.join(" / ")}` : ""}\n【スカウト評価】${amateur.scoutPoint}pt`,
       cy < maxCollegeYears ? `大学${cy + 1}年生へ` : "進路選択へ"
     );
 
@@ -3053,13 +3071,14 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     }
   }
 
+  const finalCollegeTeamLabel = amateur.collegeTeamLabel || collegeProfile.teamLabel;
   const colRepCheckTitle = collegeCountry === "TW" ? "台湾大学代表" : (collegeCountry === "KR" ? "韓国大学代表" : "大学日本代表");
   if (amateur.collegeTitles.includes(colRepCheckTitle)) {
-    collegeMsg = `🎓 【${collegeProfile.teamLabel}（${entryFrameLabel}）】で大きく飛躍し、「${colRepCheckTitle}」として全国に名を轟かせました！`;
+    collegeMsg = `🎓 【${finalCollegeTeamLabel}（${entryFrameLabel}）】で大きく飛躍し、「${colRepCheckTitle}」として全国に名を轟かせました！`;
   } else if (upperYearsRegularCount >= 1) {
-    collegeMsg = `🎓 【${collegeProfile.teamLabel}（${entryFrameLabel}）】でレギュラーとして堅実な活躍を見せました。`;
+    collegeMsg = `🎓 【${finalCollegeTeamLabel}（${entryFrameLabel}）】でレギュラーとして堅実な活躍を見せました。`;
   } else {
-    collegeMsg = `🎓 【${collegeProfile.teamLabel}（${entryFrameLabel}）】の選手層の前にレギュラー定着ならず、苦しい${maxCollegeYears}年間となりました…。`;
+    collegeMsg = `🎓 【${finalCollegeTeamLabel}（${entryFrameLabel}）】の選手層の前にレギュラー定着ならず、苦しい${maxCollegeYears}年間となりました…。`;
   }
 
   amateur.isFourYearCollegeGrad = (maxCollegeYears === 4);

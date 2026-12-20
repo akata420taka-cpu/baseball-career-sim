@@ -1,7 +1,36 @@
-const APP_VERSION = "Ver 3.31";
+const APP_VERSION = "Ver 3.33";
 
 // 新しい順（配列先頭）に追加してください
 const APP_CHANGELOG = [
+  {
+    version: "Ver 3.33",
+    date: "2026-12-20",
+    title: "表彰基準・大学スカウト評価の調整 ＆ 年俸/FA・トレード・功労者引退勧告の修正",
+    items: [
+      "ベストナイン・ゴールデングラブ賞の選出基準を現実準拠へ見直し、関連UI表示を整理",
+      "大学野球（無名大学を含む各大学ランク）のスカウト評価上昇バランスを調整",
+      "プロ初期の単年ブレイク・タイトル獲得時の年俸ジャンプ上限を適正化（低年俸帯からの急騰を抑制）",
+      "33歳以上の国内FA移籍における年俸高騰を抑える年齢・WAR連動の上限キャップを導入",
+      "NPB功労者・引退勧告の条件を厳格化（S/SSランク以外は在籍年数・球団貢献WARを要求し、短期在籍のFA移籍選手への誤発動を防止）",
+      "シーズン中・オフの通常トレードがキャリア年表へ記録されない不具合と、移籍先で1軍未出場の選手がポストシーズンに出場してしまう不具合を修正",
+      "支配下での球団移籍時に旧背番号（previousUniformNumber）が引き継がれてしまう不具合を修正"
+    ]
+  },
+  {
+    version: "Ver 3.32",
+    date: "2026-12-20",
+    title: "成長カーブ・フォーム改造・手術＆後遺症・コンバート/DH起用・蓄積疲労の刷新",
+    items: [
+      "成長カーブ6種のバランスを再調整（安定長期・早熟・普通・超晩成のピーク期間・初期伸び・衰え倍率を見直し、36歳以降の鉄人減衰緩和を超晩成専用に変更）",
+      "フォーム改造イベントを全面刷新（サバイバル／殻破り／ベテラン延命の3シーン化、4腕角度対応の投手6種・野手3種、失敗時の適応ペナルティ廃止、クールダウン・ベテラン別枠を導入）",
+      "背番号昇格・剥奪ルールを見直し（NPB昇格確率の引き下げ、背番号剥奪イベントの廃止、同球団での重複発動・FA移籍先球団・MLBでの発動を除外）",
+      "先発投手・捕手・二遊間（遊撃・二塁）の蓄積疲労システムを追加（連続フル稼働や高投球回による故障リスク微増・緩やかな能力影響と、回復力・超晩成による軽減を実装）",
+      "大怪我・手術システムを現実準拠へ強化（オフ手術の離脱期間適正化、長期手術の後遺症強化・重度後遺症と任意ドクターストップ引退選択、保存療法のリスク強化、カムバック賞の持ち越し修正）",
+      "投手（先発⇔中継ぎ）および野手のコンバート打診を特殊イベントへ統合・刷新（若手C/SS→OFやベテラン負担軽減ルートを追加、DHへの固定コンバート廃止、2年クールダウン導入）",
+      "DH起用ロジックを現実化（一塁手の低守備DH起用を2段階化し、大怪我・手術明けの主力打者向けDH保護起用を追加）",
+      "シーズン終了後レポートの各詳細セクションをPC/スマホ共通で初期折りたたみ表示に統一し、オールスター／フレッシュオールスター選出をトースト通知＋シーズン終了後レポート表示へ整理"
+    ]
+  },
   {
     version: "Ver 3.31",
     date: "2026-12-19",
@@ -1088,15 +1117,14 @@ const pitcherTypeData = {
 };
 
 const posInitModData = {
-  C:  { power: -4, eye: 3, speed: -9, defense: 4, arm: 8 },
-  "1B": { contact: 3, power: 7, eye: 2, speed: -5, defense: -5, arm: -2 },
-  "2B": { contact: 3, power: -6, speed: 4, defense: 5, arm: -4 },
-  "3B": { power: 5, speed: -5, defense: -4, arm: 6 },
-  SS: { contact: -2, power: -8, speed: 4, defense: 6, arm: 2 },
-  OF: { power: 3, speed: 3, defense: -5, arm: 1 },
-  SP: { velocity: -2, control: -2, stamina: 10, breaking: -2, recovery: -2 },
-  RP: { velocity: 6, stamina: -12, breaking: 4, recovery: 4 },
-  CP: { velocity: 8, control: 2, stamina: -14, breaking: 4, recovery: 2 }
+  C:    { contact: -3, eye: 2, speed: -5, defense: 3, arm: 3 },
+  "1B": { contact: 2, power: 4, eye: 2, speed: -3, defense: -3, arm: -2 },
+  "2B": { contact: 2, power: -4, speed: 3, defense: 2, arm: -3 },
+  "3B": { contact: -2, power: 4, speed: -3, defense: -2, arm: 3 },
+  SS:   { contact: -3, power: -3, speed: 1, defense: 3, arm: 2 },
+  OF:   { power: 1, eye: -3, speed: 2, defense: -3, arm: 3 },
+  SP:   { velocity: -3, control: -1, stamina: 7, breaking: -4, recovery: 1 },
+  RP:   { velocity: 4, control: -2, stamina: -10, breaking: 2, recovery: 6 }
 };
 
 /**
@@ -1202,11 +1230,11 @@ const injuryResilienceData = {
 
 const curveData = {
   super_early: { name: "早熟・閃光型",   peakStart: 23, peakEnd: 25, declineStart: 27, targetRetire: 33, earlyMult: 1.45, burstMult: 1.65, declineMult: 1.35 },
-  early:       { name: "早熟・持続型",   peakStart: 24, peakEnd: 28, declineStart: 30, targetRetire: 36, earlyMult: 1.10, burstMult: 1.35, declineMult: 1.00 },
-  normal:      { name: "普通・王道型",   peakStart: 26, peakEnd: 29, declineStart: 31, targetRetire: 37, earlyMult: 0.70, burstMult: 1.25, declineMult: 1.00 },
-  steady:      { name: "安定・長期型",   peakStart: 25, peakEnd: 31, declineStart: 33, targetRetire: 40, earlyMult: 0.85, burstMult: 1.05, declineMult: 0.70 },
+  early:       { name: "早熟・持続型",   peakStart: 24, peakEnd: 28, declineStart: 30, targetRetire: 36, earlyMult: 1.10, burstMult: 1.28, declineMult: 1.08 },
+  normal:      { name: "普通・王道型",   peakStart: 26, peakEnd: 30, declineStart: 31, targetRetire: 37, earlyMult: 0.80, burstMult: 1.25, declineMult: 1.00 },
+  steady:      { name: "安定・長期型",   peakStart: 26, peakEnd: 30, declineStart: 32, targetRetire: 39, earlyMult: 0.68, burstMult: 1.05, declineMult: 0.82 },
   late:        { name: "大器晩成型",     peakStart: 30, peakEnd: 33, declineStart: 35, targetRetire: 40, earlyMult: 0.55, burstMult: 1.55, declineMult: 1.05 },
-  super_late:  { name: "超晩成・鉄人型", peakStart: 32, peakEnd: 35, declineStart: 37, targetRetire: 42, earlyMult: 0.65, burstMult: 1.25, declineMult: 0.72 }
+  super_late:  { name: "超晩成・鉄人型", peakStart: 32, peakEnd: 35, declineStart: 37, targetRetire: 42, earlyMult: 0.52, burstMult: 1.25, declineMult: 0.72 }
 };
 
 const managerStyleData = {
