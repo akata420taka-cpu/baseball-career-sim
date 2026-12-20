@@ -8523,12 +8523,14 @@ function buildActiveCareerProgressCardHtml(p = player) {
     saves: 0
   };
   const isNpbRetUi = (curTeamEntry.leagueMode || curLg) === "NPB";
-  const retTargetYears = isNpbRetUi ? 12 : 10;
-  const retTargetWar = isNpbRetUi ? (reliever ? 22.0 : 55.0) : (reliever ? 20.0 : 50.0);
-  const retHofYears = isNpbRetUi ? 8 : 7;
-  const retHofWar = isNpbRetUi ? (reliever ? 18.0 : 40.0) : (reliever ? 18.0 : 35.0);
-  const retDone = (curTeamEntry.years >= retTargetYears && (reliever ? (curTeamEntry.war >= retTargetWar && curTeamEntry.saves >= 250) : curTeamEntry.war >= retTargetWar))
-    || (hofDone && curTeamEntry.years >= retHofYears && (reliever ? (curTeamEntry.war >= retHofWar && (!isNpbRetUi || curTeamEntry.saves >= 200)) : curTeamEntry.war >= retHofWar));
+  const retTargetYears = isNpbRetUi ? 15 : 10;
+  const retTargetWar = isNpbRetUi ? (reliever ? 28.0 : 72.0) : (reliever ? 20.0 : 50.0);
+  const retTargetSaves = isNpbRetUi ? 350 : 250;
+  const retHofYears = isNpbRetUi ? 12 : 8;
+  const retHofWar = isNpbRetUi ? (reliever ? 24.0 : 60.0) : (reliever ? 18.0 : 38.0);
+  const retHofSaves = 300;
+  const retDone = (curTeamEntry.years >= retTargetYears && (reliever ? (curTeamEntry.war >= retTargetWar && curTeamEntry.saves >= retTargetSaves) : curTeamEntry.war >= retTargetWar))
+    || (hofDone && curTeamEntry.years >= retHofYears && (reliever ? (curTeamEntry.war >= retHofWar && (!isNpbRetUi || curTeamEntry.saves >= retHofSaves)) : curTeamEntry.war >= retHofWar));
   const retPct = Math.min(100, Math.round(Math.min(1, curTeamEntry.years / retTargetYears) * 40 + Math.min(1, Math.max(0, curTeamEntry.war) / retTargetWar) * 60));
 
   // 4. 通算マイルストーン進捗（次の節目）
@@ -8575,7 +8577,7 @@ function buildActiveCareerProgressCardHtml(p = player) {
       <div class="career-meter-box" style="grid-column: 1 / -1;">
         <div class="career-meter-title"><span>🎗️ 永久欠番目安（${escapeEventModalHtml(curTeamEntry.teamName)}）</span><span class="career-meter-val">${curTeamEntry.years}年 / WAR ${curTeamEntry.war.toFixed(1)}</span></div>
         <div class="career-meter-bar"><div class="career-meter-fill${retDone ? " is-done" : ""}" style="width:${retPct}%;"></div></div>
-        <div class="career-meter-sub">基準: 同一球団${retTargetYears}年以上＆WAR ${reliever ? `${retTargetWar.toFixed(1)}・250S` : retTargetWar.toFixed(1)}（殿堂入り時は${retHofYears}年以上＆WAR ${reliever ? `${retHofWar.toFixed(1)}${isNpbRetUi ? "・200S" : ""}` : retHofWar.toFixed(1)}）${retDone ? " — ✅ 基準到達！" : ""}</div>
+        <div class="career-meter-sub">基準: 同一球団${retTargetYears}年以上＆WAR ${reliever ? `${retTargetWar.toFixed(1)}・${retTargetSaves}S` : retTargetWar.toFixed(1)}（殿堂入り時は${retHofYears}年以上＆WAR ${reliever ? `${retHofWar.toFixed(1)}${isNpbRetUi ? `・${retHofSaves}S` : ""}` : retHofWar.toFixed(1)}）${retDone ? " — ✅ 基準到達！" : ""}</div>
       </div>
     </div>
     <div class="career-milestone-chips">${msChips.map(ch => `<span class="career-ms-chip${ch.done ? " is-done" : ""}">${ch.text}</span>`).join("")}</div>
@@ -8687,6 +8689,9 @@ function selectLegacyTopHighlights(entries, maxCount = 5) {
 }
 
 function processRetirement() {
+  if (typeof player !== "undefined" && player) {
+    player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, player.salary || 0);
+  }
   document.getElementById("actionButtons").style.display = "none";
   const retScreen = document.getElementById("retirementScreen");
   retScreen.style.display = "block";

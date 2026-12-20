@@ -856,8 +856,12 @@ function ensureIkuseiState(p = player) {
 function calcProposedIkuseiDemotionSalary(p = player, route = "SLUMP_DEMOTE") {
   const curSal = p.salary || 800;
   if (route === "REHAB_RESIGN" || route === "REHAB") {
-    // 自由契約経由のため減額制限外だが、戦力構想外ではないため前年比70〜85%程度を維持する
-    const keepRate = curSal >= 10000 ? 0.70 : (curSal >= 3000 ? 0.75 : 0.85);
+    // 自由契約経由だが戦力構想内のリハビリ育成（曽谷龍平・才木浩人・西口直人型）：主力実績組・若手は85〜95%（ほぼ現状維持〜微減）
+    const regLv = typeof getEstablishedFirstTeamRegularLevel === "function" ? getEstablishedFirstTeamRegularLevel(p) : 0;
+    let keepRate;
+    if (curSal >= 10000) keepRate = regLv >= 1 ? 0.78 : 0.72;
+    else if (curSal >= 3000) keepRate = regLv >= 1 ? 0.88 : 0.80;
+    else keepRate = regLv >= 1 ? 0.95 : 0.90;
     const raw = Math.round((curSal * keepRate) / 50) * 50;
     return Math.max(450, raw);
   }
@@ -2671,11 +2675,11 @@ function evaluateRetirementLegacy(p = player) {
   Object.values(total.byTeamWAR).forEach(t => {
     const isNpbTeam = t.leagueMode === "NPB";
     const cond1 = isNpbTeam
-      ? (t.years >= 12 && (reliever ? (t.war >= 22.0 && t.saves >= 250) : (t.war >= 55.0)))
+      ? (t.years >= 15 && (reliever ? (t.war >= 28.0 && t.saves >= 350) : (t.war >= 72.0)))
       : (t.years >= 10 && (reliever ? (t.war >= 20.0 && t.saves >= 250) : (t.war >= 50.0)));
     const cond2 = isNpbTeam
-      ? (anyHallOfFame && t.years >= 8 && (reliever ? (t.war >= 18.0 && t.saves >= 200) : (t.war >= 40.0)))
-      : (anyHallOfFame && t.years >= 7 && (reliever ? (t.war >= 18.0) : (t.war >= 35.0)));
+      ? (anyHallOfFame && t.years >= 12 && (reliever ? (t.war >= 24.0 && t.saves >= 300) : (t.war >= 60.0)))
+      : (anyHallOfFame && t.years >= 8 && (reliever ? (t.war >= 18.0) : (t.war >= 38.0)));
     if (cond1 || cond2) {
       retiredNumbers.push({
         teamKey: t.teamKey,
@@ -3393,7 +3397,7 @@ function getKboSalaryCap(p = player) {
   if (p.kboSlotType === "FOREIGN") {
     return years === 1 ? 15000 : Math.min(30000, 20000 + (years - 2) * 5000);
   }
-  return 3000 + (years - 1) * 1440;
+  return 3000 + (years - 1) * 1500;
 }
 
 /**

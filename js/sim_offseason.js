@@ -69,8 +69,14 @@ function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
     let releaseProb = 0;
     let tierLabel = "";
     if (isRehab) {
-      // REHAB：同球団育成再契約 90〜95%、オフ支配下復帰 0〜5%（実戦完全復帰時のみ）、見送り 0〜5%
-      promoProb = isRecoveredRehab ? 0.04 : 0;
+      // REHAB：完治済み＋2軍好成績/高OVRはオフ支配下復帰率を現実水準(28〜38%)へ引き上げ、治療継続中は育成再契約中心(95%)
+      if (isRecoveredRehab) {
+        if (ovr >= 58 && farmPerfBand === "GOOD") promoProb = 0.38;
+        else if (farmPerfBand === "GOOD" || ovr >= 54) promoProb = 0.28;
+        else promoProb = 0.06;
+      } else {
+        promoProb = 0;
+      }
       releaseProb = isRecoveredRehab ? 0.03 : 0.05;
       tierLabel = "REHAB";
     } else if (ikYears >= 4 && farmPerfBand !== "GOOD") {
@@ -79,9 +85,14 @@ function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
       releaseProb = 0.72;
       tierLabel = "STAGNANT_4PLUS";
     } else if (farmPerfBand === "GOOD") {
-      // 3年目（・元支配下1〜3年目）好成績/一芸あり：同球団育成再契約 85〜90%、オフ支配下昇格 5〜10%、見送り 0〜5%
-      promoProb = ikYears >= 4 ? 0.05 : 0.08;
-      releaseProb = ikYears >= 4 ? 0.35 : 0.04;
+      // 元支配下育成移行組の早期好成績はオフ支配下復帰率を引き上げ(22%)、育成3年目組は現実水準(8%)を維持
+      if (isFormerShihaikaIkusei && ikYears <= 2 && ovr >= 52) {
+        promoProb = 0.22;
+        releaseProb = 0.03;
+      } else {
+        promoProb = ikYears >= 4 ? 0.05 : 0.08;
+        releaseProb = ikYears >= 4 ? 0.35 : 0.04;
+      }
       tierLabel = "GOOD";
     } else if (farmPerfBand === "AVERAGE") {
       // 3年目・2軍平凡：同球団育成再契約 60〜70%、見送り 30〜40%
@@ -358,7 +369,7 @@ async function handleNpbIkuseiOct31AutoFreeAgent(ikRes, prevTeamName) {
 
   let poachOffer = null;
   // 同球団から育成再契約打診が出ている「構想内」の選手に対してのみ、他球団支配下引き抜き（最大1球団・育成横取りなし）を抽選
-  if (!isSameTeamPromoteOffer && ikRes.teamDecision === "IKUSEI_RESIGN") {
+  if (!isSameTeamPromoteOffer && ikRes.teamDecision === "IKUSEI_RESIGN" && (player.injuryGamesLeft || 0) === 0) {
     let exceedsPromoLevel = false;
     let meetsPromoLine = false;
     if (!player.isPitcher) {
@@ -568,8 +579,9 @@ function checkIkuseiResignOfferOnRelease(p = player) {
   const demotionCount = p.ikuseiDemotionCount || 0;
   const regularLevel = typeof getEstablishedFirstTeamRegularLevel === "function" ? getEstablishedFirstTeamRegularLevel(p) : 0;
   const hadMajorInjury = (p.injuryGamesLeft || 0) >= 35;
-  if (hadMajorInjury && ovr >= 50 && ((p.age || 25) <= 34 || regularLevel >= 1)) {
-    const rehabOnReleaseOk = demotionCount === 0 || Math.random() < 0.25;
+  const minOvrRehab = (p.age || 25) <= 25 ? 43 : 50;
+  if (hadMajorInjury && ovr >= minOvrRehab && ((p.age || 25) <= 34 || regularLevel >= 1)) {
+    const rehabOnReleaseOk = demotionCount === 0 || Math.random() < 0.65;
     if (rehabOnReleaseOk) {
       const proposedSal = calcProposedIkuseiDemotionSalary(p, "REHAB_RESIGN");
       return {
@@ -581,7 +593,7 @@ function checkIkuseiResignOfferOnRelease(p = player) {
   }
   const age = p.age || 25;
   const hadInjAftereffectEarly = (p.seasonInjuryGames || 0) >= 25 || (p.injuryGamesLeft || 0) >= 15;
-  if (age >= 30 && !hadInjAftereffectEarly) return { offered: false, route: null, label: "" };
+  if (age >= 30 && !hadInjAftereffectEarly && !(age <= 32 && regularLevel >= 1 && ovr >= 50)) return { offered: false, route: null, label: "" };
   if (age >= 33 && regularLevel === 0) return { offered: false, route: null, label: "" };
   const bgText = (amateur && amateur.backgroundHistory) || "高卒";
   const isHighSchool = bgText === "高卒";
@@ -1654,8 +1666,8 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
     if ((isArbPeriodPlayer || (srvYears >= 3 && srvYears < 6 && (player.salary || 0) >= 35000)) && player.contractYearsLeft === 0 && lastSeasonStats) {
       const mKeysNT = getStatKeys(player.isPitcher);
       const avgStatNT = mKeysNT.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / mKeysNT.length;
-      // 調停は前年から最大20%までしか減額できないため、予想調停最低額（前年80%）と成績が見合うかを厳しく見る
-      const minExpectedArbSal = Math.max(35000, Math.round((player.salary || 12000) * 0.80));
+      // 調停は前年から最大20%までしか減額できないため、予想調停最低額（前年80%、現実のArb1最低帯$1.2M=1.8億）と成績・故障が見合うかを厳しく見る
+      const minExpectedArbSal = Math.max(18000, Math.round((player.salary || 12000) * 0.80));
       let poorCostPerf = false;
       if (player.isPitcher) {
         const eraNT = parseFloat(calcPitcherRates(lastSeasonStats).era);
@@ -1674,14 +1686,17 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       const projArbNT = arbCheckNT ? arbCheckNT.newSalary : minExpectedArbSal;
       const ntTmProf = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(player.teamKey, player) : { marketTier: "MID", phase: "BALANCED" };
       const costRatioCapNT = ntTmProf.marketTier === "SMALL" ? 1.12 : (ntTmProf.marketTier === "BIG" ? 1.75 : 1.45);
-      const isCostBrokenNT = projArbNT > Math.max(0, projWarNT * 125000) * costRatioCapNT && projArbNT >= (ntTmProf.marketTier === "SMALL" ? 30000 : 40000);
+      const isLongInjuryArbNT = (player.pendingRehabGames || 0) >= 80 && avgStatNT < 66 && projArbNT >= 20000;
+      const isCostBrokenNT = projArbNT > Math.max(0, projWarNT * 125000) * costRatioCapNT && projArbNT >= (ntTmProf.marketTier === "SMALL" ? 24000 : 35000);
       const isSmallMarketHighArb = ntTmProf.marketTier === "SMALL" && projArbNT >= 55000 && w0NT < 2.2;
-      const isNegativeWarNT = w0NT < 0.0 && avgStatNT <= 57;
-      if (isCostBrokenNT || isSmallMarketHighArb || isNegativeWarNT || ((poorCostPerf || avgStatNT <= 57) && (minExpectedArbSal >= 35000 || avgStatNT <= 57))) {
-        let ntProb = 0.28 + (avgStatNT < 54 ? 0.16 : 0) + (minExpectedArbSal >= 80000 ? 0.18 : 0.08);
+      const isNegativeWarNT = w0NT < 0.0 && (avgStatNT <= 60 || projArbNT >= 20000);
+      const isCheapPositiveProtectedNT = projArbNT < 25000 && w0NT >= 0.5 && !isLongInjuryArbNT;
+      if (!isCheapPositiveProtectedNT && (isLongInjuryArbNT || isCostBrokenNT || isSmallMarketHighArb || isNegativeWarNT || ((poorCostPerf || avgStatNT <= 57) && (minExpectedArbSal >= 35000 || avgStatNT <= 57)))) {
+        let ntProb = 0.28 + (avgStatNT < 54 ? 0.16 : 0) + (minExpectedArbSal >= 80000 ? 0.18 : (minExpectedArbSal >= 35000 ? 0.08 : 0.02));
+        if (isLongInjuryArbNT) ntProb += 0.25;
         if (ntTmProf.marketTier === "SMALL") ntProb += (projArbNT >= 45000 ? 0.24 : 0.14);
         else if (ntTmProf.marketTier === "BIG") ntProb -= 0.14;
-        ntProb = Math.max(0.10, Math.min(0.85, ntProb));
+        ntProb = Math.max(0.10, Math.min(0.88, ntProb));
         if (Math.random() < ntProb) {
           player.mlbUnder25Rule = false;
           player.contractYearsLeft = 0;
@@ -2001,15 +2016,27 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       const twoYrAvgQo = (w0Qo + w1Qo) / 2;
       const projWarQo = getProjectedNextWAR(player, "MLB", lastSeasonStats, lastTitles || []);
       if (!alreadyGotQo && !wasTradedMid && lastSeasonStats) {
-        if (w0Qo >= 3.5 || twoYrAvgQo >= 3.0) {
+        const isRpQo = Boolean(player.isPitcher) && (player.pitcherRole || "SP") !== "SP";
+        const qoTmProf = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(player.teamKey, player) : { marketTier: "MID" };
+        const qoMarketAdj = qoTmProf.marketTier === "BIG" ? 0.14 : (qoTmProf.marketTier === "SMALL" ? -0.18 : 0);
+        if ((player.age || 28) >= 36 && projWarQo * 125000 < 350000 && !(isRpQo && w0Qo >= 2.4)) {
+          qoEligible = false;
+          qoOfferProb = 0;
+        } else if (isRpQo) {
+          // 2026年実例（Bednar fWAR 1.9 / Morejon fWAR 2.8）に合わせ、リリーフ専用WAR基準を適用
+          if (w0Qo >= 2.4 || twoYrAvgQo >= 2.1) {
+            qoEligible = true;
+            qoOfferProb = Math.max(0.55, Math.min(0.98, 0.86 + Math.random() * 0.10 + qoMarketAdj * 0.5));
+          } else if ((w0Qo >= 1.7 || twoYrAvgQo >= 1.6) && (player.age || 28) <= 34) {
+            qoEligible = true;
+            qoOfferProb = Math.max(0.18, Math.min(0.88, 0.48 + Math.random() * 0.26 + qoMarketAdj));
+          }
+        } else if (w0Qo >= 3.5 || twoYrAvgQo >= 3.0) {
           qoEligible = true;
           qoOfferProb = 0.95 + Math.random() * 0.05;
         } else if (w0Qo >= 2.0 && (player.age || 28) <= 34) {
           qoEligible = true;
-          qoOfferProb = 0.45 + Math.random() * 0.30;
-        } else if ((player.age || 28) >= 36 && projWarQo * 125000 < 350000) {
-          qoEligible = false;
-          qoOfferProb = 0;
+          qoOfferProb = Math.max(0.18, Math.min(0.90, 0.45 + Math.random() * 0.30 + qoMarketAdj));
         }
       }
 
@@ -3927,8 +3954,10 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       const isTopClassFA = isSuperstarFA || (!hasMajorInjuryRiskFa && (pRankInfo.tier === "S" || (hasRecentTitles && perfInterest >= 0.9 && avgStat >= 63)));
       let maxOffers = hasMajorInjuryRiskFa ? 2 : (isSuperstarFA ? 4 : (isTopClassFA ? 3 : 2));
       if (faRankInfo.faRank === "C") {
-        faInterest += 0.35;
-        if (!isTopClassFA) maxOffers = 3;
+        // 補償不要のCランクは争奪戦になりやすい（山崎福也6球団・石川柊太5球団型）
+        const isHotCRank = !hasMajorInjuryRiskFa && perfInterest >= 0.7 && (player.age || 28) <= 32;
+        faInterest += isHotCRank ? 0.75 : 0.40;
+        maxOffers = Math.max(maxOffers, isHotCRank ? 5 : 4);
       } else if (faRankInfo.faRank === "A") {
         // 35歳以上補償免除や2回目FA半額に該当しない場合はAランク回避ペナルティを強める
         const isCompExemptA = Boolean(faRankInfo.isAge35Exempt);
@@ -4018,7 +4047,12 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
           const isNeedMatch = player.isPitcher ? (tProf.pitchWeight <= 1.02) : (tProf.batWeight <= 1.02);
           const isRelieverFa = Boolean(player.isPitcher && (player.pitcherRole || "SP") !== "SP");
           const perfLevel = hasRecentTitles ? 3 : (avgStat >= 62 ? 2 : 1);
-          let rankMaxCap = faRankInfo.faRank === "A" ? 5 : (faRankInfo.faRank === "B" ? 4 : 3);
+          // Bランク主力は5年（西川龍馬・甲斐拓也型）、Cランク主力は4年（山崎福也・宗佑磨・石田健大・嶺井型）まで許容
+          let rankMaxCap = faRankInfo.faRank === "A"
+            ? 5
+            : (faRankInfo.faRank === "B"
+              ? ((player.age || 28) <= 31 && perfLevel >= 2 ? 5 : 4)
+              : ((player.age || 28) <= 31 && perfLevel >= 2 ? 4 : 3));
           const isMegaUltraFa = !isRelieverFa && !hasMajorInjuryRiskFa
             && faRankInfo.faRank === "A" && isSuperstarFA
             && pRankInfo.tier === "SS"
@@ -4074,49 +4108,76 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
             ? getSeasonTotalWAR(player, player.calendarYear || null, "NPB", lastSeasonStats || player.current1)
             : 1.5;
           const baseMarketRaw = evaluateSingleSeasonMarketValue(player, lastSeasonStats || player.current1, lastTitles) * finance.budgetFactor;
-          const baseMarket = isRelieverOnly ? baseMarketRaw * 0.65 : baseMarketRaw;
-          const rankPremium = faRankInfo.faRank === "A" ? 1.10 : (faRankInfo.faRank === "B" ? 1.0 : 0.92);
-          const ageFaPrem = faAge <= 30 ? 1.42 : (faAge <= 32 ? 1.30 : (faAge <= 34 ? 1.16 : (faAge <= 36 ? 1.03 : (faAge <= 38 ? 0.92 : 0.82))));
+          const baseMarket = isRelieverOnly ? baseMarketRaw * 0.52 : baseMarketRaw;
+          // 現実のNPB FAではCランク（人的・金銭補償不要）が争奪戦になりやすく高倍率（山崎福也6000万→2.5億、宗佑磨6200万→2億、石井一成4000万→1.33億）
+          // 一方、すでに年俸2.2〜3.0億の30歳前後Aランク主力（大山4億+、山川3〜4.5億、甲斐3億+、西3億）は世代トップ級（29歳以下・WAR5+の近藤/浅村/丸/森下級）より抑えめ
+          const isCRankFa = faRankInfo.faRank === "C";
+          const isGenerationalFaStar = !isRelieverOnly && faAge <= 29 && (faWar >= 5.0 || (avgStat >= 74 && hasRecentTitles && faWar >= 4.2));
+          const rankPremium = faRankInfo.faRank === "A" ? (isGenerationalFaStar ? 1.12 : 1.00) : (faRankInfo.faRank === "B" ? 1.00 : 1.08);
+          const ageFaPrem = faAge <= 29 ? 1.48 : (faAge <= 31 ? 1.26 : (faAge <= 33 ? 1.18 : (faAge <= 35 ? 1.08 : (faAge <= 38 ? 0.95 : 0.85))));
           const faPremium = ageFaPrem * rankPremium;
-          const cappedStyleMult = Math.min(1.18, styleSalMult);
-          const marketJump = Math.round((baseMarket * faPremium * cappedStyleMult * needSalMult * (0.90 + Math.random() * 0.20)) / 100) * 100;
+          const cappedStyleMult = Math.min(1.20, styleSalMult);
+          const marketJump = Math.round((baseMarket * faPremium * cappedStyleMult * needSalMult * (0.92 + Math.random() * 0.20)) / 100) * 100;
           const curSalFa = Math.max(1000, player.salary || 1000);
           const faBaseSal = Math.max(curSalFa, faRenewalBase?.newSalary || curSalFa);
-          const clubBidPower = Math.max(0.92, Math.min(1.22, (finance.budgetFactor || 1.0) * (0.94 + (tProf.faAggression || 1.0) * 0.08)));
-          const salBased = faBaseSal * Math.min(isRelieverOnly ? 1.32 : 1.48, mult * clubBidPower);
+          const clubBidPower = Math.max(0.94, Math.min(1.24, (finance.budgetFactor || 1.0) * (0.95 + (tProf.faAggression || 1.0) * 0.08)));
+          const salBasedCap = isRelieverOnly
+            ? 1.24
+            : (isCRankFa ? 1.85 : (isGenerationalFaStar ? 1.62 : (curSalFa >= 22000 && faAge >= 30 ? 1.28 : 1.48)));
+          const salBased = faBaseSal * Math.min(salBasedCap, mult * clubBidPower);
           const isRelStarFa = isRelieverOnly && (hasRecentTitles || ["SS", "S"].includes(pRankInfo.tier));
-          const faCeiling = isRelieverOnly ? (isRelStarFa ? 40000 : 35000) : 70000;
-          let rawFaSal = Math.max(1500, Math.round(((salBased * 0.55 + marketJump * 0.45)) / 100) * 100);
-          let maxFaJumpMult = faAge >= 38 ? 1.25 : (faAge >= 35 ? 1.40 : (faAge >= 33 ? 1.50 : (curSalFa < 5000 ? 2.50 : 2.15)));
-          if (faWar < 0.5 && !hasRecentTitles) maxFaJumpMult = Math.min(maxFaJumpMult, 1.15);
-          else if (faWar < 1.0 && !hasRecentTitles && faAge >= 33) maxFaJumpMult = Math.min(maxFaJumpMult, 1.25);
-          else if (faWar < 1.2 && faAge >= 33) maxFaJumpMult = Math.min(maxFaJumpMult, 1.35);
-          else if (faWar < 3.0 && !hasRecentTitles && faAge >= 33) maxFaJumpMult = Math.min(maxFaJumpMult, 1.42);
-          const jumpAnchorSal = (faWar >= 1.2 || hasRecentTitles) ? faBaseSal : curSalFa;
+          // リリーフFA上限は現実例（増井3億・岩崎2億・又吉1.5億）に合わせ抑制、野手・先発は近藤7億級まで許容
+          const faCeiling = isRelieverOnly ? (isRelStarFa ? 32000 : 26000) : (isGenerationalFaStar ? 76000 : 58000);
+          const marketWeight = isCRankFa ? 0.62 : 0.45;
+          let rawFaSal = Math.max(1500, Math.round(((salBased * (1 - marketWeight) + marketJump * marketWeight)) / 100) * 100);
+          let maxFaJumpMult = faAge >= 38
+            ? 1.28
+            : (faAge >= 35
+              ? 1.50
+              : (faAge >= 33
+                ? (isCRankFa ? 2.10 : 1.65)
+                : (isCRankFa
+                  ? (curSalFa < 5000 ? 3.70 : 3.40)
+                  : (isGenerationalFaStar
+                    ? 2.45
+                    : (curSalFa >= 22000 && faAge >= 30 ? 1.58 : (curSalFa < 5000 ? 2.75 : 2.25))))));
+          if (faWar < 0.5 && !hasRecentTitles) maxFaJumpMult = Math.min(maxFaJumpMult, 1.18);
+          else if (faWar < 1.0 && !hasRecentTitles && faAge >= 33) maxFaJumpMult = Math.min(maxFaJumpMult, 1.32);
+          else if (faWar < 1.2 && faAge >= 33) maxFaJumpMult = Math.min(maxFaJumpMult, 1.45);
+          else if (faWar < 3.0 && !hasRecentTitles && faAge >= 33) maxFaJumpMult = Math.min(maxFaJumpMult, 1.58);
+          const jumpAnchorSal = (curSalFa >= 22000 && faAge >= 30 && !isGenerationalFaStar)
+            ? curSalFa
+            : ((faWar >= 1.2 || hasRecentTitles) ? faBaseSal : curSalFa);
           rawFaSal = Math.min(rawFaSal, Math.round((jumpAnchorSal * maxFaJumpMult) / 100) * 100);
-          // 複数年FAオファー時は現球団の引き留め複数年と同様に複数年補正・上限緩和を適用（短期高額は単年AAVで上回るように調整）
+          // 複数年FAオファー時は過膨張を防ぎつつ控えめな上乗せ（短期高額は単年AAVで上回るように調整）
           let effectiveFaCeiling = faCeiling;
           if (offerStyle === "SHORT_HIGH" && !hasMajorInjuryRiskFa) {
-            effectiveFaCeiling = Math.round((faCeiling * 1.40) / 100) * 100;
-            rawFaSal = Math.round((rawFaSal * (years === 1 ? 1.32 : 1.28)) / 100) * 100;
+            effectiveFaCeiling = Math.round((faCeiling * 1.25) / 100) * 100;
+            rawFaSal = Math.round((rawFaSal * (years === 1 ? 1.22 : 1.18)) / 100) * 100;
           } else if (years >= 2) {
-            const faMultiRankBonus = faRankInfo.faRank === "A" ? 0.08 : (faRankInfo.faRank === "B" ? 0.04 : 0);
+            const faMultiRankBonus = faRankInfo.faRank === "A" ? (isGenerationalFaStar ? 0.08 : 0.02) : (faRankInfo.faRank === "B" ? 0.03 : 0.04);
             const faMultiMult = hasMajorInjuryRiskFa
-              ? 1.06
-              : ((years >= 5 ? 1.38 : (years === 4 ? 1.25 : (years === 3 ? 1.18 : 1.10))) + faMultiRankBonus);
-            const faMultiCapRatio = years >= 4 ? 1.45 : (years === 3 ? 1.30 : 1.20);
+              ? 1.04
+              : ((years >= 5 ? 1.18 : (years === 4 ? 1.13 : (years === 3 ? 1.09 : 1.05))) + faMultiRankBonus);
+            const faMultiCapRatio = years >= 4 ? 1.25 : (years === 3 ? 1.18 : 1.12);
             effectiveFaCeiling = Math.round((faCeiling * faMultiCapRatio) / 100) * 100;
             rawFaSal = Math.round((rawFaSal * faMultiMult) / 100) * 100;
           }
-          // 複数年倍率適用後の33歳以上FAハードキャップ（33歳・年俸4300万→1億2800万のような3倍暴騰を防止）
+          // 複数年倍率適用後の30歳以上高年俸主力 & 33歳以上FAハードキャップ
           if (faAge >= 33) {
-            const postMultiCapMult = faAge >= 35 ? 1.65 : (faWar >= 2.0 ? 2.15 : 1.85);
+            const postMultiCapMult = faAge >= 35 ? 1.80 : (faWar >= 2.0 ? 2.25 : 2.00);
             const postMultiHardCap = Math.round((curSalFa * postMultiCapMult) / 100) * 100;
             rawFaSal = Math.min(rawFaSal, postMultiHardCap);
+          } else if (curSalFa >= 22000 && faAge >= 30 && !isGenerationalFaStar) {
+            // 30〜32歳・前年2.2億以上の通常Aランク主力（大山2.8億→4.0億+ / 山川2.7億→3〜4.5億）の暴騰を抑制
+            const postMultiHardCap = Math.round((curSalFa * 1.72) / 100) * 100;
+            rawFaSal = Math.min(rawFaSal, postMultiHardCap);
           }
-          const faSoftCap = years >= 2
-            ? Math.round((55000 * (years >= 4 ? 1.35 : 1.20)) / 100) * 100
-            : 55000;
+          const faSoftCap = isRelieverOnly
+            ? (isRelStarFa ? 25000 : 20000)
+            : (isGenerationalFaStar
+              ? (years >= 2 ? Math.round((58000 * (years >= 4 ? 1.22 : 1.12)) / 100) * 100 : 58000)
+              : (years >= 2 ? Math.round((44000 * (years >= 4 ? 1.18 : 1.10)) / 100) * 100 : 44000));
           if (rawFaSal > faSoftCap) {
             rawFaSal = Math.round((faSoftCap + (rawFaSal - faSoftCap) * 0.45) / 100) * 100;
           }
@@ -4871,8 +4932,12 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
     const isSpAd = Boolean(player.isPitcher) && (player.pitcherRole || "SP") === "SP";
     const activeDraftGCap = isSpAd ? 14 : 60;
     const activeDraftLowG = isSpAd ? 8 : 30;
+    // 2022〜2026年実例（最年少22〜23歳、中心24〜31歳）に合わせ、高卒2〜3年目の育成途上若手（21歳以下）は対象外
+    const ageAd = player.age || 24;
+    const dRankAd = Number(player.initialDraftRank || player.draftRank);
+    const isHighDraftPickAd = !isNaN(dRankAd) && dRankAd >= 1 && dRankAd <= 3;
     const activeDraftEligible = !isForeignNpbAd
-      && !player.tradedToNpbBeforeJulyThisYear
+      && ageAd >= 22
       && (player.proYear || 1) >= 2
       && (player.contractYearsLeft || 0) <= 1
       && !player.hasDomesticFA && !player.hasUsedDomesticFA
@@ -4890,15 +4955,19 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
         const eraAd = parseFloat(calcPitcherRates(player.current2 || {}).era);
         goodFarmAd = (player.current2?.ipOuts || 0) >= 30 && !isNaN(eraAd) && eraAd <= 3.20;
       }
+      const isPrimeStalledAd = ageAd >= 24 && ageAd <= 30 && g1Ad < activeDraftLowG && salAd < 5000;
+      const isMidCareerSlumpAd = ageAd >= 27 && ageAd <= 32 && salAd >= 2000 && salAd < 5000 && g1Ad < (isSpAd ? 10 : 35);
       let activeDraftProb = 0;
       if (g1Ad < activeDraftLowG && goodFarmAd && ovrValAd >= 54 && salAd < 5000) {
         activeDraftProb = 0.08 + Math.random() * 0.06;
+      } else if (isPrimeStalledAd && (isHighDraftPickAd || isMidCareerSlumpAd)) {
+        activeDraftProb = 0.055 + Math.random() * 0.045;
       } else if (g1Ad < activeDraftLowG) {
         activeDraftProb = 0.02 + Math.random() * 0.03;
       } else {
         activeDraftProb = 0.01 + Math.random() * 0.015;
       }
-      if (salAd >= 5000) activeDraftProb *= 0.15;
+      if (salAd >= 5000) activeDraftProb *= 0.18;
       activeDraftProb *= getTradeOrActiveDraftRateMultiplier(true);
       if (Math.random() < activeDraftProb) {
         const availableTeams = Object.keys(teamsData).filter(t => t !== player.teamKey);
@@ -5372,7 +5441,7 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
       roleOfferReason = spToCpInjuryOrStamina
         ? "「スタミナ・コンディション面の負担を抑えつつ、一級品の球威と奪三振力を9回で最大限に活かすため、来季から【抑え投手（守護神）】を任せてみたい！」"
         : "「先発では結果が出し切れなかったが、短いイニングならリリーフ適性が際立つ。来季から【抑え投手（守護神）】として再起を懸けてみないか？」";
-    } else if (role === "SP" && !roleCooldownActive && (isPostMajorSurgerySp || isFatiguedOrAgingSp)) {
+    } else if (role === "SP" && !roleCooldownActive && (isPostMajorSurgerySp || (isFatiguedOrAgingSp && !((player.age || 25) < 35 && lastIpOuts >= 330 && !isNaN(lastEra) && lastEra <= 3.40)))) {
       // 大手術明け・蓄積疲労・晩年スタミナ/回復低下による中継ぎ延命ルート
       roleChangeProb = isPostMajorSurgerySp ? 28 : 22;
       targetRole = "RP";
@@ -5395,7 +5464,7 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
       roleChangeProb = 45;
       targetRole = "RP";
     } else if (isPitcherSlumping && !roleCooldownActive && role === "SP") {
-      roleChangeProb = 24;
+      roleChangeProb = 16;
       targetRole = "RP";
       roleOfferReason = "「先発として伸び悩んでいる今、短いイニングで全力投球できる【中継ぎ投手】へ転向して活路を開いてみないか？」";
     } else if (isPitcherSlumping && !roleCooldownActive && role === "RP" && player.stats.stamina >= 48) {
@@ -5468,34 +5537,24 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
       convertProb = 20; targetPos = "1B";
     } else if (player.age >= 26 && player.posKey === "OF" && player.stats.speed < 40 && !isGoodFielder) {
       convertProb = 20; targetPos = "1B";
-    } else if (player.posKey !== "DH" && !isGoodCatcher && player.age >= 32 && (player.stats.power >= 62 || player.stats.contact >= 65) && hasDHLeague) {
-      convertProb = 22; targetPos = "DH";
     } else if (isBatterStagnant && !isGoodCatcher) {
       isSlumpConv = true;
       convertProb = 26;
       if (player.posKey === "C" || player.posKey === "SS" || player.posKey === "2B") {
         targetPos = Math.random() < 0.55 ? "OF" : "3B";
       } else if (player.posKey === "3B") {
-        if (isGoodFielder) {
-          targetPos = Math.random() < 0.60 ? "OF" : "2B";
-        } else {
-          targetPos = (hasDHLeague && Math.random() < 0.4) ? "DH" : "1B";
-        }
+        targetPos = isGoodFielder ? (Math.random() < 0.60 ? "OF" : "2B") : "1B";
       } else if (player.posKey === "OF") {
-        if (isGoodFielder) {
-          targetPos = (hasDHLeague && (player.stats.power >= 58 || player.age >= 32)) ? "DH" : "";
-        } else {
-          targetPos = (hasDHLeague && Math.random() < 0.4) ? "DH" : "1B";
-        }
+        targetPos = isGoodFielder ? "" : "1B";
       } else if (player.posKey === "1B") {
-        targetPos = (player.stats.speed >= 45 || !hasDHLeague) ? "OF" : "DH";
+        targetPos = player.stats.speed >= 45 ? "OF" : "";
       } else if (!isGoodFielder) {
         targetPos = "1B";
       }
     }
 
-    // 守備がいい捕手にはコンバートを提案しない。また守備力60以上の野手には一塁コンバートを提案しない
-    if (isGoodCatcher || (targetPos === "1B" && isGoodFielder)) {
+    // 指名打者（DH）への固定コンバートは廃止。守備がいい捕手への提案・守備力60以上への一塁コンバートも除外
+    if (targetPos === "DH" || isGoodCatcher || (targetPos === "1B" && isGoodFielder)) {
       targetPos = "";
     }
 
@@ -8540,6 +8599,7 @@ async function wrapUpSeason(isVoluntaryRetire = false) {
     player.history[player.history.length - 1].teamRank = null;
   }
   player.totalSalary += effectiveSalaryPlayed;
+  player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, effectiveSalaryPlayed || 0, player.salary || 0);
   player.funds = getFunds() + effectiveSalaryPlayed;
 
   let transferRes = { log: "", transferred: false, movedTeam: false, mlbStayYears: 0 };
@@ -9682,8 +9742,16 @@ function getSecondCareerChoices(p) {
   const age = p.age || 25;
 
   const secChoices = [];
+  if (p.hasFutureCoachPromise) {
+    secChoices.push({
+      label: `👑 【指導者手形・${curLg}・${curTeam}】約束の1軍コーチ・将来の監督候補就任オファー`,
+      value: `${curTeam} コーチ`
+    });
+  }
   if (tier === "SS" || tier === "S" || tier === "A") {
-    secChoices.push({ label: `⚾ 【${curLg}・${curTeam}】1・2軍コーチ・監督候補就任オファー`, value: `${curTeam} コーチ` });
+    if (!p.hasFutureCoachPromise) {
+      secChoices.push({ label: `⚾ 【${curLg}・${curTeam}】1・2軍コーチ・監督候補就任オファー`, value: `${curTeam} コーチ` });
+    }
     secChoices.push({ label: `💼 【${curLg}・${curTeam}】球団フロント・編成・スカウト就任オファー`, value: `${curTeam} フロント・スカウト` });
     if (homeLg !== curLg) {
       secChoices.push({ label: `🌏 【母国・${homeLg}】指導者・コーチ就任オファー`, value: `${homeLg} コーチ` });

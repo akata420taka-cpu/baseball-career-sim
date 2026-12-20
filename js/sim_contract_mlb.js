@@ -300,7 +300,21 @@ function getMlbAttentionProfile(p) {
  * NPB→MLB 挑戦時の選手クラス・不成立率・契約形態割合を判定する（2026年基準）
  * 大型契約（ELITE・フルCORE）には約3年以上の継続したNPB1軍活躍期間も要求する。
  */
-function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = []) {
+function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = [], routeLabel = "") {
+  const applyOverseasFaBoost = (res) => {
+    if (routeLabel !== "海外FA" || !res || res.trackTier === "RESTRICTED_MINOR") return res;
+    // 海外FAは譲渡金不要なためポスティングより交渉不成立率が低く、中堅ローテ層でもメジャー契約率が高い
+    const failMult = res.tier === "ROTATION" ? 0.60 : (res.tier === "CORE" ? 0.70 : 0.80);
+    const majAdd = res.tier === "ROTATION" ? 0.16 : (res.tier === "CORE" ? 0.05 : 0.02);
+    const newMajor = Math.min(0.96, +(res.majorProbGivenOffer + majAdd).toFixed(2));
+    const newSplit = Math.min(+(1 - newMajor).toFixed(2), res.splitProbGivenOffer);
+    return {
+      ...res,
+      failProb: Math.max(0.02, +(res.failProb * failMult).toFixed(2)),
+      majorProbGivenOffer: newMajor,
+      splitProbGivenOffer: newSplit
+    };
+  };
   const keys = getStatKeys(Boolean(p && p.isPitcher));
   const ovr = keys.reduce((acc, k) => acc + (p?.stats?.[k] || 0), 0) / Math.max(1, keys.length);
   const nonMonthlyTitles = Array.isArray(lastTitles)
@@ -358,42 +372,43 @@ function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = [
   );
   if (isEliteQual) {
     if (track.hasSustained3Years && (track.strongYearsTotal || 0) >= 3) {
-      return { ...trackMeta, hasMajorNpbAward, tier: "ELITE", trackTier: "SUSTAINED_3Y", failProb: 0.03, majorProbGivenOffer: 0.94, splitProbGivenOffer: 0.06 };
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ELITE", trackTier: "SUSTAINED_3Y", failProb: 0.03, majorProbGivenOffer: 0.94, splitProbGivenOffer: 0.06 });
     }
     if (track.hasSustained3Years || track.hasSustained2Years) {
-      return { ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: track.hasSustained3Years ? "SUSTAINED_3Y" : "SUSTAINED_2Y", failProb: 0.08, majorProbGivenOffer: 0.85, splitProbGivenOffer: 0.12 };
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: track.hasSustained3Years ? "SUSTAINED_3Y" : "SUSTAINED_2Y", failProb: 0.08, majorProbGivenOffer: 0.85, splitProbGivenOffer: 0.12 });
     }
     if (track.activeYearsTotal >= 1) {
-      return { ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SINGLE_YEAR", failProb: 0.16, majorProbGivenOffer: 0.65, splitProbGivenOffer: 0.23 };
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SINGLE_YEAR", failProb: 0.16, majorProbGivenOffer: 0.65, splitProbGivenOffer: 0.23 });
     }
-    return { ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 };
+    return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 });
   }
-  // CORE（千賀・今永・鈴木・吉田・岡本クラス＝NPBトップクラス）：WARと能力の両立を必須化
+  // CORE（千賀・今永・鈴木・吉田・岡本・松井裕樹/藤川クラス＝NPBトップクラス）：WARと能力の両立を必須化（リリーフはWAR上限が低いため3.0+で判定）
+  const isRelieverTierCheck = Boolean(p && p.isPitcher && p.pitcherRole && p.pitcherRole !== "SP");
   const isCoreQual = !isSlump && (
     (seasonWar >= 4.2 && ovr >= 68) ||
-    (titleCount >= 1 && seasonWar >= 3.8 && ovr >= 67) ||
-    (ovr >= 72 && seasonWar >= 3.5)
+    (titleCount >= 1 && seasonWar >= (isRelieverTierCheck ? 3.0 : 3.8) && ovr >= 67) ||
+    (ovr >= 72 && seasonWar >= (isRelieverTierCheck ? 2.8 : 3.5))
   );
   if (isCoreQual) {
     if (track.hasSustained3Years) {
-      return { ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_3Y", failProb: 0.12, majorProbGivenOffer: 0.82, splitProbGivenOffer: 0.12 };
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_3Y", failProb: 0.12, majorProbGivenOffer: 0.82, splitProbGivenOffer: 0.12 });
     }
     if (track.hasSustained2Years) {
-      return { ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_2Y", failProb: 0.20, majorProbGivenOffer: 0.70, splitProbGivenOffer: 0.18 };
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_2Y", failProb: 0.20, majorProbGivenOffer: 0.70, splitProbGivenOffer: 0.18 });
     }
     if (track.activeYearsTotal >= 1) {
-      return { ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 };
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 });
     }
-    return { ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.54, majorProbGivenOffer: 0.12, splitProbGivenOffer: 0.22 };
+    return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.54, majorProbGivenOffer: 0.12, splitProbGivenOffer: 0.22 });
   }
   if (!isSlump && (seasonWar >= 2.0 || ovr >= 60)) {
     if (track.hasSustained3Years) {
-      return { ...trackMeta, tier: "ROTATION", trackTier: "SUSTAINED_3Y", failProb: 0.38, majorProbGivenOffer: 0.25, splitProbGivenOffer: 0.30 };
+      return applyOverseasFaBoost({ ...trackMeta, tier: "ROTATION", trackTier: "SUSTAINED_3Y", failProb: 0.38, majorProbGivenOffer: 0.25, splitProbGivenOffer: 0.30 });
     }
     if (track.hasSustained2Years || track.activeYearsTotal >= 1) {
-      return { ...trackMeta, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.48, majorProbGivenOffer: 0.15, splitProbGivenOffer: 0.25 };
+      return applyOverseasFaBoost({ ...trackMeta, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.48, majorProbGivenOffer: 0.15, splitProbGivenOffer: 0.25 });
     }
-    return { ...trackMeta, tier: "THIN_SLUMP", trackTier: "NO_ACTIVE_YEAR", failProb: 0.58, majorProbGivenOffer: 0.10, splitProbGivenOffer: 0.18 };
+    return applyOverseasFaBoost({ ...trackMeta, tier: "THIN_SLUMP", trackTier: "NO_ACTIVE_YEAR", failProb: 0.58, majorProbGivenOffer: 0.10, splitProbGivenOffer: 0.18 });
   }
   return {
     ...trackMeta,
@@ -501,7 +516,7 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
   }
 
   // 満25歳以上 かつ プロ6年以上：リーグ別に契約形態（メジャー保証 / スプリット / マイナーNRI）を決定
-  const npbTierInfo = originLeague === "NPB" ? classifyNpbToMlbTier(p, opts.lastSeasonStats || null, lastTitles) : null;
+  const npbTierInfo = originLeague === "NPB" ? classifyNpbToMlbTier(p, opts.lastSeasonStats || null, lastTitles, opts.routeLabel || "") : null;
   let chosenCategory = opts.forcedContractTier || null;
   if (!chosenCategory) {
     if (originLeague === "CPBL") {
@@ -552,11 +567,12 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
       const isNpbSp = Boolean(p.isPitcher && (!p.pitcherRole || p.pitcherRole === "SP"));
       const isNpbBatter = !p.isPitcher;
       if (npbTierInfo.tier === "ELITE") {
-        minSal = isNpbSp ? 220000 : 200000;
-        maxSal = isNpbSp ? 450000 : 380000;
-        const sustainBonus = Math.min(45000, Math.max(0, (npbTierInfo.strongYearsTotal || 0) - 2) * 15000);
-        const baseElite = isNpbSp ? 240000 : 210000;
-        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((baseElite + Math.max(0, ovr - 72) * 26000 + (hasTitles ? 30000 : 0) + Math.max(0, npbTierInfo.seasonWar - 5.0) * 18000 + sustainBonus) * agentMultCh) / 1000) * 1000));
+        minSal = isNpbSp ? 210000 : 180000;
+        maxSal = isNpbSp ? 400000 : 320000;
+        const sustainBonus = Math.min(40000, Math.max(0, (npbTierInfo.strongYearsTotal || 0) - 2) * 12000);
+        const baseElite = isNpbSp ? 220000 : 185000;
+        const eliteSlope = isNpbSp ? 22000 : 18000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((baseElite + Math.max(0, ovr - 72) * eliteSlope + (hasTitles ? 25000 : 0) + Math.max(0, npbTierInfo.seasonWar - 5.0) * 15000 + sustainBonus) * agentMultCh) / 1000) * 1000));
         if (isNpbSp) {
           // 山本由伸級（前例なき世代屈指の超エース）：26歳以下・OVR80以上・4年以上圧倒的実績・WAR6.5以上・沢村賞/MVP級
           const isGenerationalAce = age <= 26 && ovr >= 80 && (npbTierInfo.strongYearsTotal || 0) >= 4 && npbTierInfo.seasonWar >= 6.5 && Boolean(npbTierInfo.hasMajorNpbAward);
@@ -571,15 +587,17 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
         }
       } else if (npbTierInfo.tier === "CORE") {
         if (npbTierInfo.trackTier === "SUSTAINED_3Y") {
-          // 千賀・今永・鈴木・吉田・岡本クラス：年11〜28億円・3〜5年（総額50〜140億円）
-          minSal = isNpbBatter ? 110000 : 120000;
-          maxSal = isNpbBatter ? 270000 : 280000;
-          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((135000 + Math.max(0, ovr - 64) * 15000 + (hasTitles ? 25000 : 0)) * agentMultCh) / 1000) * 1000));
-          years = (ovr >= 69 || npbTierInfo.seasonWar >= 4.2) ? (age <= 30 ? 5 : 4) : (ovr >= 66 ? 3 : 2);
+          // 千賀(5年$75M=年22.5億)・今永(4年80億)・鈴木(5年127億)・吉田(5年135億)・秋山(3年$21M=年10.5億)・福留(4年$48M)準拠
+          minSal = isNpbBatter ? 105000 : 120000;
+          maxSal = isNpbBatter ? 245000 : 265000;
+          const coreBase = isNpbBatter ? 115000 : 130000;
+          const coreSlope = isNpbBatter ? 11500 : 12500;
+          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((coreBase + Math.max(0, ovr - 64) * coreSlope + (hasTitles ? 20000 : 0)) * agentMultCh) / 1000) * 1000));
+          years = (ovr >= 69 || npbTierInfo.seasonWar >= 4.2) ? (age <= 30 ? 5 : (isNpbBatter ? 3 : 4)) : (ovr >= 66 ? 3 : 2);
         } else if (npbTierInfo.trackTier === "SUSTAINED_2Y") {
-          // 2年連続主力クラス：年7.5〜19.5億円・2〜4年
-          minSal = 75000; maxSal = 195000;
-          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((90000 + Math.max(0, ovr - 64) * 12000 + (hasTitles ? 18000 : 0)) * agentMultCh) / 1000) * 1000));
+          // 2年連続主力クラス：年7.5〜19億円・2〜4年
+          minSal = 75000; maxSal = 190000;
+          majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((88000 + Math.max(0, ovr - 64) * 11000 + (hasTitles ? 16000 : 0)) * agentMultCh) / 1000) * 1000));
           years = (ovr >= 70 || npbTierInfo.seasonWar >= 4.5) ? (age <= 30 ? 4 : 3) : (ovr >= 66 ? 2 : 1);
         } else if (npbTierInfo.trackTier === "SINGLE_YEAR") {
           // 単年ブレイク挑戦：年4.5〜11.5億円・1〜2年
@@ -592,16 +610,24 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
           years = 1;
         }
       } else if (npbTierInfo.tier === "ROTATION") {
-        // ローテ級・中堅海外FA（高橋光成・有原・藤浪・山口俊型）：3年実績で年3〜8億、1〜2年実績で年2〜5億
+        // ローテ級・中堅海外FA（高橋光成1年$3M=4.5億・平野佳寿2年$6M=年4.5億・上原2年$10M=年7.5億・澤村2年$3M）準拠
         const isShortTrackRot = npbTierInfo.trackTier === "SINGLE_YEAR" || npbTierInfo.trackTier === "NO_ACTIVE_YEAR";
-        minSal = isShortTrackRot ? 20000 : 30000;
-        maxSal = isShortTrackRot ? 50000 : 80000;
-        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((isShortTrackRot ? 24000 : 36000) + Math.max(0, ovr - 58) * (isShortTrackRot ? 3000 : 4500) + (hasTitles ? 10000 : 0)) * agentMultCh / 500) * 500));
-        years = (!isShortTrackRot && age <= 31 && ovr >= 65 && Math.random() < 0.45) ? 2 : 1;
+        minSal = isShortTrackRot ? 25000 : 38000;
+        maxSal = isShortTrackRot ? 60000 : 95000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((isShortTrackRot ? 30000 : 45000) + Math.max(0, ovr - 58) * (isShortTrackRot ? 3500 : 5000) + (hasTitles ? 12000 : 0)) * agentMultCh / 500) * 500));
+        years = (!isShortTrackRot && age <= 33 && ovr >= 63 && Math.random() < 0.60) ? 2 : 1;
       } else {
-        minSal = 15000; maxSal = 35000;
-        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((18000 + Math.max(0, ovr - 54) * 2000) * agentMultCh) / 500) * 500));
+        minSal = 18000; maxSal = 40000;
+        majorSalary = Math.max(minSal, Math.min(maxSal, Math.round(((21000 + Math.max(0, ovr - 54) * 2200) * agentMultCh) / 500) * 500));
         years = 1;
+      }
+      // 海外FAはポスティング譲渡金が不要なため、その分を年俸へ上乗せ（ELITE+5%、CORE+8%、中堅ローテ層+12%）
+      const routeLabel = opts.routeLabel || "";
+      if (routeLabel === "海外FA") {
+        const ofaSalMult = npbTierInfo.tier === "ELITE" ? 1.05 : (npbTierInfo.tier === "CORE" ? 1.08 : 1.12);
+        const ofaCapMult = npbTierInfo.tier === "ELITE" ? 1.04 : (npbTierInfo.tier === "CORE" ? 1.08 : 1.12);
+        maxSal = Math.round((maxSal * ofaCapMult) / 1000) * 1000;
+        majorSalary = Math.min(maxSal, Math.round((majorSalary * ofaSalMult) / 1000) * 1000);
       }
     } else if (originLeague === "KBO") {
       if (ovr >= 75 || (ovr >= 72 && hasTitles)) {
@@ -626,8 +652,8 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
     const isRelieverChallenge = Boolean(p.isPitcher && p.pitcherRole && p.pitcherRole !== "SP");
     if (isRelieverChallenge) {
       // MLBリリーフ市場は先発・野手よりAAVと年数が抑制される（NPBトップ守護神でも年8〜15億・最大4〜5年規模）
-      const relSalMult = p.pitcherRole === "CP" ? 0.48 : 0.42;
-      const relCap = p.pitcherRole === "CP" ? 150000 : 110000;
+      const relSalMult = p.pitcherRole === "CP" ? 0.40 : 0.34;
+      const relCap = p.pitcherRole === "CP" ? 120000 : 85000;
       const relMinFloor = 12000;
       majorSalary = Math.max(relMinFloor, Math.min(relCap, Math.round((majorSalary * relSalMult) / 500) * 500));
       minSal = Math.max(relMinFloor, Math.min(majorSalary, Math.round((minSal * relSalMult) / 500) * 500));
@@ -638,7 +664,7 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
 
     if (age >= 34) {
       // 35歳・実績エース（菅野智之1年$13M=約19.5億型）は年数短縮の代わりに単年AAVを過度に削らない
-      const vetAgeDisc = age === 34 ? 0.88 : (age === 35 ? 0.80 : 0.70);
+      const vetAgeDisc = age === 34 ? 0.84 : (age === 35 ? 0.76 : 0.66);
       majorSalary = Math.max(15000, Math.round((majorSalary * vetAgeDisc) / 500) * 500);
       minSal = Math.max(15000, Math.round((minSal * vetAgeDisc) / 500) * 500);
       maxSal = Math.max(minSal, Math.round((maxSal * vetAgeDisc) / 500) * 500);
@@ -1139,7 +1165,7 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     const isMlbStarter = player.isPitcher && !isRelieverMlb;
     // 先発・リリーフそれぞれのMLB FA実相場（エースSP年35〜55億、トップ守護神年15〜26億、ベテランSP年12〜20億）に整合
     const roleFactorFa = isRelieverMlb ? 1.00 : (isMlbStarter ? 0.98 : 1.00);
-    const ageFaFactor = faAgeM >= 37 ? 0.68 : (faAgeM >= 35 ? (isMlbStarter ? 0.86 : 0.78) : (faAgeM >= 33 ? 0.90 : (faAgeM <= 28 ? 1.08 : 1.00)));
+    const ageFaFactor = faAgeM >= 37 ? (isMlbStarter ? 0.76 : 0.68) : (faAgeM >= 35 ? (isMlbStarter ? 0.86 : 0.78) : (faAgeM >= 33 ? 0.90 : (faAgeM <= 28 ? 1.08 : 1.00)));
     const ovrFactorFa = Math.max(0.75, Math.min(1.25, 0.92 + (avgAbility - 60) * 0.015));
     // 現代MLBの「短期超高AAV＋オプトアウト型（Tucker/Bregman/Scherzer型）」と「長期総額保証型」のコントラストを明確化
     const styleFaMult = offerStyle === "SHORT_HIGH" ? 1.20 : (offerStyle === "LONG_STABLE" ? 0.90 : 1.00);
@@ -1182,7 +1208,7 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
         ? (isGenerationalMlbFa ? (isShortHighGen ? 650000 : 600000) : 540000)
         : (isGenerationalMlbFa ? (isShortHighGen ? 850000 : 760000) : 640000);
       rawFaCenter = isMlbStarter
-        ? (340000 + (effWar - 4.5) * 90000 + (hasRecentTitles ? 25000 : 0) + (isGenerationalMlbFa ? 30000 : 0))
+        ? (315000 + (effWar - 4.5) * 72000 + (hasRecentTitles ? 20000 : 0) + (isGenerationalMlbFa ? 25000 : 0))
         : (380000 + (effWar - 5.5) * 105000 + (hasRecentTitles ? 30000 : 0) + (isGenerationalMlbFa ? 35000 : 0));
       if (isShortHighGen) {
         minYrsFa = isMlbStarter ? 3 : 4;
@@ -1245,7 +1271,7 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     if (vetPedMlbOffer.hasStrongMlbPedigree && faAgeM <= 38 && avgAbility >= 51) {
       const relVetScale = isRelieverMlb ? 0.75 : 1.00;
       const rawPedFloorAav = vetPedMlbOffer.isMlbLegendTier
-        ? (faAgeM <= 35 ? 110000 : (faAgeM <= 37 ? 75000 : 50000))
+        ? (faAgeM <= 35 ? 130000 : (faAgeM <= 37 ? 105000 : (effWar >= 1.5 ? 105000 : 60000)))
         : (faAgeM <= 35 ? 60000 : (faAgeM <= 37 ? 40000 : 28000));
       const pedFloorAav = Math.round((rawPedFloorAav * relVetScale * mVar) / 1000) * 1000;
       if (pedFloorAav > faAav) {

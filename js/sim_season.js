@@ -3376,9 +3376,10 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const lowVelKPen = effVel < 65 ? (65 - effVel) * 0.0022 : 0;
     const kProb = Math.max(0.08, Math.min(maxK, (baseK + (effVel * 1.22 + effBrk * 0.78 - 100) * 0.00138 - lowVelKPen) * doctorKMult * mlbKMod * formKMod * indPitKBoost * slumpKMod * sScoP.kMult));
     const lowCtlPenalty = effCtl < 48 ? (48 - effCtl) * 0.00110 : 0;
-    const bbProb = Math.max(isJpIndieP ? 0.022 : 0.036, Math.min(0.200, (0.080 - (effCtl - 50) * 0.00110 + lowCtlPenalty) * levelFactor * pf.bb * formBbMod * slumpBbMod * sScoP.bbMult));
+    const bbProb = Math.max(isJpIndieP ? 0.025 : 0.048, Math.min(0.200, (0.094 - (effCtl - 50) * 0.00095 + lowCtlPenalty) * levelFactor * pf.bb * formBbMod * slumpBbMod * sScoP.bbMult));
     const hbpProb = Math.max(0.003, 0.009 - effCtl * 0.0001);
-    const hrProb = Math.max(isJpIndieP ? 0.005 : 0.010, Math.min(0.065, (0.0215 - (effVel * 0.45 + effCtl * 0.30 + effBrk * 0.25 - 50) * 0.00024) * levelFactor * pf.hr * ballEnv * pitHrLevelMod * formHrMod * slumpHrMod * sVarP.pitHrMult * sScoP.hrMult));
+    const leagueHrAdj = isMajorLevel ? 1.48 : (isKbo1 ? 1.20 : 1.0);
+    const hrProb = Math.max(isJpIndieP ? 0.005 : 0.011, Math.min(0.070, (0.0215 - (effVel * 0.45 + effCtl * 0.30 + effBrk * 0.25 - 50) * 0.00024) * levelFactor * leagueHrAdj * pf.hr * ballEnv * pitHrLevelMod * formHrMod * slumpHrMod * sVarP.pitHrMult * sScoP.hrMult));
     const bipHitProb = Math.max(isJpIndieP ? 0.105 : 0.148, Math.min(0.285, (0.202 - (effVel + effBrk - 100) * 0.00050 - (def - 50) * 0.00022) * levelFactor * pf.single * ballEnv * formBipMod * slumpBipMod * sVarP.bipHitMult * sScoP.bipHitMult));
 
     let innOuts = 0;
@@ -6499,7 +6500,11 @@ async function checkKboSubstituteForeigner(skipEvent = false) {
   player.rivalRating = Math.min(80, Math.max(beforeR + 5, 62 + Math.floor(Math.random() * 6)));
   player.managerTrust = Math.max(20, (player.managerTrust || 50) - 6);
 
-  const msg = `全治6週間以上の長期離脱に伴い、${teamName}はKBO規定の【代替外国人選手制度（月給上限10万ドル）】を行使して新助っ人を緊急獲得しました！\n復帰後の枠争いが一気に厳しくなります（ライバル評価 ${beforeR} → ${player.rivalRating}）。`;
+  const isAsiaQuotaSub = player.kboSlotType === "ASIA_QUARTER";
+  const subRuleLabel = isAsiaQuotaSub
+    ? "代替アジアクォーター選手制度（月給上限2万ドル相当）"
+    : "代替外国人選手制度（月給上限10万ドル）";
+  const msg = `全治6週間以上の長期離脱に伴い、${teamName}はKBO規定の【${subRuleLabel}】を行使して新助っ人を緊急獲得しました！\n復帰後の枠争いが一気に厳しくなります（ライバル評価 ${beforeR} → ${player.rivalRating}）。`;
   if (!skipEvent) {
     await showAlertModal("🚨 【KBO】代替外国人選手の緊急獲得", msg, "回復して枠を奪い返す！");
   } else if (typeof queuePlaySeasonAlert === "function") {
@@ -6589,8 +6594,10 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
     const ipOuts = c1.ipOuts || 0;
     const g = c1.g || 0;
     perfStr = `${g}登板 ${formatInnings(ipOuts)}回 防御率${isNaN(era) ? "-.--" : era.toFixed(2)}`;
-    const eraCutLine = hasKboSubRisk ? 4.80 : 5.55;
-    if ((g === 0 && (player.current2?.g || 0) >= 5) || (hasKboSubRisk && g <= 8 && (player.current2?.g || 0) >= 2) || (!isNaN(era) && era >= eraCutLine && ipOuts >= 45 && (player.managerTrust || 50) < (hasKboSubRisk ? 55 : 46))) {
+    const eraCutLine = isKBO ? (hasKboSubRisk ? 4.80 : 5.55) : 4.65;
+    const trustCutP = isKBO ? (hasKboSubRisk ? 55 : 46) : 56;
+    const cpblMeltdownP = !isKBO && !isNaN(era) && era >= 6.50 && ipOuts >= 27 && (player.managerTrust || 50) < 72;
+    if ((g === 0 && (player.current2?.g || 0) >= 5) || (hasKboSubRisk && g <= 8 && (player.current2?.g || 0) >= 2) || cpblMeltdownP || (!isNaN(era) && era >= eraCutLine && ipOuts >= 45 && (player.managerTrust || 50) < trustCutP)) {
       isSlumping = true;
     } else if (!isNaN(era) && era <= 3.60 && (ipOuts >= 150 || (g >= 25 && (c1.sv + c1.hld) >= 12))) {
       isShining = true;
@@ -6600,8 +6607,10 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
     const br = calcRates(c1);
     const ops = parseFloat(br.ops) || 0;
     perfStr = `${c1.g || 0}試合 打率${br.avg} ${c1.hr || 0}本 OPS${br.ops}`;
-    const opsCutLine = hasKboSubRisk ? 0.690 : 0.635;
-    if (((c1.g || 0) < 22 && (player.current2?.g || 0) >= 15) || (hasKboSubRisk && (c1.g || 0) < 25) || (pa >= 120 && ops < opsCutLine && (player.managerTrust || 50) < (hasKboSubRisk ? 55 : 46))) {
+    const opsCutLine = isKBO ? (hasKboSubRisk ? 0.690 : 0.635) : 0.720;
+    const trustCutB = isKBO ? (hasKboSubRisk ? 55 : 46) : 60;
+    const paCutB = isKBO ? 120 : 100;
+    if (((c1.g || 0) < 22 && (player.current2?.g || 0) >= 15) || (hasKboSubRisk && (c1.g || 0) < 25) || (pa >= paCutB && ops < opsCutLine && (player.managerTrust || 50) < trustCutB)) {
       isSlumping = true;
     } else if (pa >= 180 && (ops >= 0.800 || (c1.hr || 0) >= 14)) {
       isShining = true;
@@ -6639,7 +6648,7 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
       title: isKBO ? `✂️ 【KBO】ウェイバー公示（外国人枠交代）` : `✂️ 【CPBL】831外国人登録期限・枠外通告`,
       text: isKBO
         ? `${curTeamName}は後半戦に向けた戦力テコ入れとして新外国人選手の獲得を決め、あなたはウェイバー公示（退団）を通告されました……。\n\n【今季成績】 ${perfStr}`
-        : `8月31日のCPBL外国人最終登録期限にて、${curTeamName}は最終登録3枠からあなたを外す決断を下しました（831デッドライン退団）……。\n\n【今季成績】 ${perfStr}`,
+        : `8月31日のCPBL外国人最終登録期限にて、${curTeamName}は最終登録4枠（1軍枠3・同時出場2）からあなたを外す決断を下しました（831デッドライン退団）……。\n\n【今季成績】 ${perfStr}`,
       btn: claimOffered ? "ウェイバー結果を確認する" : "現実を受け入れる"
     },
     skipEvent

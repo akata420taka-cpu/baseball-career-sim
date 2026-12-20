@@ -75,6 +75,7 @@ function evaluatePostingPetitionApproval(p = player) {
       if (eraVal <= 2.00) perfScore += 15;
       else if (eraVal <= 2.50) perfScore += 10;
       else if (eraVal <= 3.00) perfScore += 5;
+      else if (eraVal <= 3.50 && ip >= 120) perfScore += 3;
       else if (eraVal >= 3.80) perfScore -= 10;
       if ((evalStats.w || 0) >= 13 || (evalStats.sv || 0) >= 30 || (evalStats.hld || 0) >= 30) perfScore += 4;
 
@@ -83,7 +84,7 @@ function evaluatePostingPetitionApproval(p = player) {
         : (ip >= 100 && eraVal <= 3.10);
       hasElitePerf = isReliever
         ? (g >= 45 && eraVal <= 1.90)
-        : (ip >= 130 && eraVal <= 2.20);
+        : ((ip >= 130 && eraVal <= 2.25) || (isUnder25Rule && ovrVal >= 76 && ip >= 100 && eraVal <= 2.50));
     } else {
       perfScore -= 12;
     }
@@ -129,28 +130,40 @@ function evaluatePostingPetitionApproval(p = player) {
   }
 
   // 3. 在籍年数・海外FA目前ボーナス＆25歳ルール減点
-  const tenureBonus = proYear >= 9 ? 14 : (proYear === 8 ? 9 : (proYear === 7 ? 4 : 0));
-  const under25Penalty = isUnder25Rule ? -22 : 0;
-
+  const tenureBonus = proYear >= 9 ? 18 : (proYear === 8 ? 11 : (proYear === 7 ? 5 : 0));
   const hasEarlyQual = (Boolean(p.wbcProven) || (p.totalTitles || 0) >= 2) && hasElitePerf;
+  const isGenerationalEarlyAce = isUnder25Rule && hasEarlyQual && ovrVal >= 76 && tol >= 1.15;
+  const under25Penalty = isUnder25Rule ? (isGenerationalEarlyAce ? -8 : -22) : 0;
+  const generationalEarlyBonus = isGenerationalEarlyAce ? 8 : 0;
+
   const postScore = (p.managerTrust || 50) * 0.30
     + avgStat * 0.42
     + perfScore
     + tenureBonus
     + under25Penalty
+    + generationalEarlyBonus
     + (hasCareerTrack ? 6 : -10)
     + Math.min(20, (p.totalTitles || 0) * 5)
     + (p.wbcProven ? 8 : 0)
     + Math.min(12, (p.japanChampions || 0) * 4)
     + (tol - 1.0) * 42;
 
-  const reqThreshold = isUnder25Rule ? 88 : 78;
+  // 海外FA目前（プロ8年目以降・原則不許可球団以外）は譲渡金回収インセンティブにより直近成績ラインを緩和
+  const isNearFaRecentOk = proYear >= 8 && !isStrictNoPostingClub && hasCareerTrack && (
+    p.isPitcher
+      ? (((evalStats.ipOuts || 0) / 3) >= 100 && parseFloat(calcPitcherRates(evalStats).era) <= 3.60)
+      : ((((evalStats.ab || 0) + (evalStats.bb || 0) + (evalStats.hbp || 0) + (evalStats.sf || 0)) >= 300) && (parseFloat(calcRates(evalStats).ops) || 0) >= 0.740)
+  );
+
+  const reqThreshold = isUnder25Rule
+    ? 82
+    : ((proYear >= 9 && !isStrictNoPostingClub && hasCareerTrack) ? 74 : 78);
   const clubPolicyOk = (!isUnder25Rule || tol >= 1.15)
-    && (!isStrictNoPostingClub || (proYear >= 8 && (p.totalTitles || 0) >= 2 && (p.japanChampions || 0) >= 1 && postScore >= 96))
+    && (!isStrictNoPostingClub || (proYear >= 9 && (p.totalTitles || 0) >= 3 && (p.japanChampions || 0) >= 2 && postScore >= 108))
     && (!isConservativeClub || proYear >= 7);
 
   const canApproveEarly = !isUnder25Rule || (hasCareerTrack && hasEarlyQual && hasGoodRecentPerf && ovrVal >= 74);
-  const canApproveNormal = isUnder25Rule || (hasCareerTrack && (hasGoodRecentPerf || (p.totalTitles || 0) >= 2));
+  const canApproveNormal = isUnder25Rule || (hasCareerTrack && (hasGoodRecentPerf || isNearFaRecentOk || (p.totalTitles || 0) >= 2));
 
   const approved = clubPolicyOk && canApproveEarly && canApproveNormal && postScore >= reqThreshold;
   // 自動容認は「33歳未満・MLB未経験・25歳ルール対象外・スコアに十分な余裕(+8)」の主力のみ
@@ -1377,7 +1390,7 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
     const isPreRolledAsianPost = routeLabel === "CPBL 旅外ポスティング" || routeLabel === "KBOポスティング";
     const mlbAtt = getMlbAttentionProfile(player);
     if (player.leagueMode === "NPB" && !isUsHomeChallenge && typeof classifyNpbToMlbTier === "function") {
-      const npbTierChal = classifyNpbToMlbTier(player, lastSeasonStats, lastTitles);
+      const npbTierChal = classifyNpbToMlbTier(player, lastSeasonStats, lastTitles, routeLabel);
       if (Math.random() < npbTierChal.failProb) {
         if (options.previewOnly) {
           return { previewOnly: true, offerCount: 0, offers: [], choices: [], offerChoices: [] };

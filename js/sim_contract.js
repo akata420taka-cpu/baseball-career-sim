@@ -690,16 +690,21 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
   const gapRatio = clamp01((baseTarget * scale - prevSalary) / Math.max(800 * scale, baseTarget * scale));
   const minRaise = 50 + Math.round(Math.pow(t, 1.15) * 1450 * (0.35 + 0.65 * gapRatio));
   let capCeiling = Math.max(Math.round(lerp(1500, 6200, t)), Math.round(baseTarget * 1.22));
+  const firstBreakCapRef = hasMajorAward
+    ? 8500
+    : (titlesCount >= 1
+      ? (w0 >= 4.5 ? 8000 : 7500)
+      : (w0 >= 5.0 ? 7500 : (w0 >= 4.0 ? 6500 : 5500)));
   if (prevSalary <= 1600) {
-    const firstBreakMax = hasMajorAward ? 8000 : (titlesCount >= 1 ? 6500 : 5000);
-    baseTarget = Math.min(baseTarget, firstBreakMax);
-    capCeiling = Math.min(capCeiling, firstBreakMax);
+    baseTarget = Math.min(baseTarget, firstBreakCapRef);
+    capCeiling = Math.min(capCeiling, firstBreakCapRef);
   } else if (prevSalary < 3500) {
-    const secondBreakMax = hasMajorAward
-      ? Math.min(10500, Math.round((prevSalary * 4.2) / 100) * 100)
+    const secondBreakRaw = hasMajorAward
+      ? Math.min(12000, Math.round((prevSalary * 5.2) / 100) * 100)
       : (titlesCount >= 1
-        ? Math.min(9000, Math.round((prevSalary * 3.8) / 100) * 100)
-        : Math.min(7200, Math.round((prevSalary * 2.8) / 100) * 100));
+        ? Math.min(10500, Math.round((prevSalary * 4.3) / 100) * 100)
+        : Math.min(8500, Math.round((prevSalary * 3.5) / 100) * 100));
+    const secondBreakMax = Math.max(firstBreakCapRef, secondBreakRaw);
     baseTarget = Math.min(baseTarget, secondBreakMax);
     capCeiling = Math.min(capCeiling, secondBreakMax);
   }
@@ -768,14 +773,14 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
     isAnyForeign: isAnyForeignRenewal
   });
   const kboCap = isKboForeign ? getKboSalaryCap({ ...playerObj, kboYearsCount: Math.max(2, (playerObj.kboYearsCount || 1) + 1) }) : 100000;
-  const kboLocalScale = (titlesCount > 0 || hasMajorAward) ? 0.80 : 0.68;
+  const kboLocalScale = (titlesCount > 0 || hasMajorAward) ? 0.56 : 0.46;
   const cpblLocalScale = (titlesCount > 0 || hasMajorAward) ? 0.52 : 0.42;
   const leagueSalScale = isKboForeign ? 0.78 : (isKBO ? kboLocalScale : (isCpblForeign ? 0.50 : (isCPBL ? cpblLocalScale : 1.0)));
-  const kboLocalCap = isOutstandingSeason ? 40000 : 35000;
+  const kboLocalCap = isOutstandingSeason ? 29000 : 25000;
   const cpblLocalCap = isOutstandingSeason ? 7500 : 6500;
   const npbLocalSoftCap = isOutstandingSeason ? 100000 : Math.min(finance.maxCap, 70000);
   const leagueMaxCap = isKboForeign ? kboCap : (isKBO ? kboLocalCap : (isCpblForeign ? 9500 : (isCPBL ? cpblLocalCap : (isNpbForeign ? 120000 : npbLocalSoftCap))));
-  const leagueMinFloor = isNpbForeign ? 420 : (isKboForeign ? (playerObj.kboSlotType === "ASIA_QUARTER" ? 2200 : 9000) : (isCpblForeign ? 2800 : (isKBO ? 330 : (isCPBL ? 280 : 420))));
+  const leagueMinFloor = isNpbForeign ? 420 : (isKboForeign ? (playerObj.kboSlotType === "ASIA_QUARTER" ? 2200 : 9000) : (isCpblForeign ? 2800 : (isKBO ? 360 : (isCPBL ? 280 : 420))));
   let npbClubEvalMod = 1.0;
   if (playerObj.leagueMode === "NPB") {
     const tIdent = typeof getTeamIdentityProfile === "function" ? getTeamIdentityProfile(playerObj.teamKey) : null;
@@ -1217,9 +1222,25 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
           overProb = Math.max(0.35, Math.min(0.55, overProb));
           const triggered = Math.random() < overProb;
           const severityRatio = Math.max(0, Math.min(1, 1 - (marketValue / Math.max(1, legalFloor))));
-          const ratio = prevSalary > 10000
-            ? Math.max(0.50, Math.min(0.70, 0.50 + severityRatio * 0.14 + Math.random() * 0.06))
-            : Math.max(0.38, Math.min(0.58, 0.38 + severityRatio * 0.14 + Math.random() * 0.06));
+          const s1g = seasonStats1?.g || 0;
+          const s1pa = (seasonStats1?.ab || 0) + (seasonStats1?.bb || 0) + (seasonStats1?.hbp || 0) + (seasonStats1?.sf || 0);
+          const s1ipOuts = seasonStats1?.ipOuts || 0;
+          const isNearZeroApp = playerObj.isPitcher
+            ? (s1g <= 8 && s1ipOuts < 30)
+            : (s1g <= 20 && s1pa < 55);
+          const isExtremeCollapseCut = isNearZeroApp && (justExpiredMultiYear || (playerObj.seasonInjuryGames || 0) >= 60 || prevSalary >= 15000);
+          let ratio;
+          if (isExtremeCollapseCut) {
+            // 1軍ほぼ全休＋高年俸/複数年明け（杉内-90%・小笠原-84%・岩瀬-83%・和田-75%・福山-81%型）
+            ratio = prevSalary > 10000
+              ? Math.max(0.62, Math.min(0.84, 0.62 + severityRatio * 0.16 + Math.random() * 0.06))
+              : Math.max(0.48, Math.min(0.72, 0.48 + severityRatio * 0.16 + Math.random() * 0.08));
+          } else {
+            // 1軍稼働ありの不振（田中将大-47%・浅村栄斗・糸井嘉男-54%・鈴木大地型）
+            ratio = prevSalary > 10000
+              ? Math.max(0.43, Math.min(0.58, 0.43 + severityRatio * 0.10 + Math.random() * 0.05))
+              : Math.max(0.30, Math.min(0.46, 0.30 + severityRatio * 0.10 + Math.random() * 0.06));
+          }
           playerObj._offseasonOverLimitCutCache = {
             year: curCalYr,
             prevSalary,
@@ -1338,13 +1359,13 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       offerYears = 3;
     } else if (!isAnyForeignRenewal && age >= 36 && age <= 38
       && (vetRankTierR === "SS" || vetRankTierR === "S")
-      && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000))) {
-      // 36〜38歳の球団レジェンド主力は特例で3年契約（青木宣親型）
+      && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000 && (age <= 36 || w0 >= 2.2)))) {
+      // 36〜38歳の球団レジェンド主力は特例で3年契約（青木宣親型：37歳以上はWAR 2.2以上または主要タイトル要）
       offerYears = 3;
     }
     if (!isAnyForeignRenewal && age >= 36 && offerYears > 2) {
       const isLegend3YrOk = (vetRankTierR === "SS" || vetRankTierR === "S")
-        && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000));
+        && (isOutstandingSeason || (isSolidGoodSeason && finalSalary >= 25000 && (age <= 36 || w0 >= 2.2)));
       if (!isLegend3YrOk) offerYears = 2;
     }
     if (isRelieverMulti) {
@@ -1356,11 +1377,14 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       // 大手術・長期離脱明けは最大2年の短期契約に制限
       offerYears = Math.min(offerYears, 2);
     }
+    // 35歳以上のベテラン複数年はFA流出阻止プレミアムを抑え、年数保証と引き換えの現状維持〜微増（1.03〜1.10倍）に適正化
     const multiPremiumMult = hasMajorInjuryRiskMulti
-      ? 1.12
-      : (age >= 35
-        ? (offerYears >= 3 ? 1.30 : 1.22)
-        : (offerYears >= 5 ? 1.65 : (offerYears === 4 ? 1.45 : (offerYears === 3 ? 1.35 : 1.25))));
+      ? (age >= 35 ? 1.03 : 1.12)
+      : (age >= 37
+        ? (finalSalary >= 35000 ? 1.03 : (offerYears >= 3 ? 1.06 : 1.05))
+        : (age >= 35
+          ? (finalSalary >= 40000 ? 1.06 : (offerYears >= 3 ? 1.10 : 1.08))
+          : (offerYears >= 5 ? 1.65 : (offerYears === 4 ? 1.45 : (offerYears === 3 ? 1.35 : 1.25)))));
     const marketBuyoutTarget = (age <= 34 && marketValue > finalSalary)
       ? Math.round((marketValue * (offerYears >= 5 ? 1.25 : (offerYears === 4 ? 1.18 : 1.10))) / 100) * 100
       : 0;
@@ -1368,16 +1392,19 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       Math.round((finalSalary * multiPremiumMult) / 100) * 100,
       marketBuyoutTarget
     );
-    const multiFinanceCap = Math.round((finance.maxCap * 1.45) / 100) * 100;
-    const multiLeagueCap = Math.round((leagueMaxCap * 1.35) / 100) * 100;
+    const multiFinanceCap = Math.round((finance.maxCap * (age >= 35 ? 1.20 : 1.45)) / 100) * 100;
+    const multiLeagueCap = Math.round((leagueMaxCap * (age >= 35 ? 1.15 : 1.35)) / 100) * 100;
     const kboMultiPrevCap = (isKBO && !isKboForeign && prevSalary > 0)
       ? Math.round((prevSalary * 5.2) / 100) * 100
       : multiLeagueCap;
-    const cappedMultiSal = Math.min(multiFinanceCap, multiLeagueCap, kboMultiPrevCap, rawMultiSal);
-    const minMultiFloor = Math.min(
-      multiLeagueCap,
-      finalSalary + Math.max(1500, Math.round((finalSalary * 0.20) / 100) * 100)
-    );
+    const effectiveMultiCap = Math.min(multiFinanceCap, multiLeagueCap, kboMultiPrevCap);
+    const cappedMultiSal = Math.min(effectiveMultiCap, rawMultiSal);
+    const minMultiBump = age >= 37
+      ? 0
+      : (age >= 35
+        ? Math.max(500, Math.round((finalSalary * 0.04) / 100) * 100)
+        : Math.max(1500, Math.round((finalSalary * 0.20) / 100) * 100));
+    const minMultiFloor = Math.min(effectiveMultiCap, finalSalary + minMultiBump);
     multiYearOffer = {
       years: offerYears,
       annualSalary: Math.max(finalSalary, minMultiFloor, cappedMultiSal),
@@ -1475,13 +1502,18 @@ function calculateMLBContractUpdate(playerObj, seasonStats1) {
     const prevBase = Math.max(12000, playerObj.mlbLastArbSalary || playerObj.salary || 12000);
     const s1 = seasonStats1 || playerObj.current1 || {};
     const wWAR = getWeightedRecentWAR(playerObj, "MLB", s1, []);
-    const marketVal = Math.max(15000, Math.round(Math.max(0.2, wWAR) * 125000));
+    const isRelieverArb = isP && (playerObj.pitcherRole || "SP") !== "SP";
+    const arbWarUnit = isRelieverArb ? 85000 : 95000;
+    const marketVal = Math.max(15000, Math.round(Math.max(0.2, wWAR) * arbWarUnit));
     const arbRatio = isSuper2
-      ? (arbStep === 1 ? 0.18 : (arbStep === 2 ? 0.34 : (arbStep === 3 ? 0.54 : 0.78)))
-      : (arbStep === 1 ? 0.28 : (arbStep === 2 ? 0.48 : 0.72));
+      ? (arbStep === 1 ? 0.15 : (arbStep === 2 ? 0.30 : (arbStep === 3 ? 0.50 : 0.72)))
+      : (arbStep === 1 ? 0.22 : (arbStep === 2 ? 0.42 : 0.68));
+    const arbStepCap = isSuper2
+      ? (arbStep === 1 ? 130000 : (arbStep === 2 ? 220000 : (arbStep === 3 ? 350000 : 500000)))
+      : (arbStep === 1 ? 180000 : (arbStep === 2 ? 310000 : 500000));
     const cutFloor20 = Math.max(12000, Math.round(prevBase * 0.80));
     const rawTargetArb = Math.round((marketVal * arbRatio) / 500) * 500;
-    const nextArbSal = Math.min(500000, Math.max(12000, cutFloor20, rawTargetArb));
+    const nextArbSal = Math.min(arbStepCap, Math.max(12000, cutFloor20, rawTargetArb));
     const arbNote = wWAR >= 4.5 ? "主力・タイトル級大昇給" : (wWAR >= 2.5 ? "主力定着・昇給" : (nextArbSal <= cutFloor20 && rawTargetArb < prevBase ? "20%減額下限適用" : "堅実査定"));
 
     return {
@@ -2344,6 +2376,7 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       else if (salaryDiff < 0) logEventStr = `<span style="color: #c53030; font-weight: bold;">▼ ${formatMoney(Math.abs(salaryDiff))} ダウン（査定: ${evalReasonText}）</span>`;
       else logEventStr = `<span>現状維持（査定: ${evalReasonText}）</span>`;
     }
+    player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, curSal, newSalary);
     return { old: curSal, new: newSalary, diff: salaryDiff, exceedsReductionLimit: false, choseFreeAgentByCut: false, evaluation: renewal.marketValue, logStr: expiredPrefix + milestonePrefix + logEventStr + warEvalTag };
   }
 
@@ -2480,6 +2513,7 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
     else logEventStr = `<span>現状維持</span>`;
   }
 
+  player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, curSal, newSalary);
   return { old: curSal, new: newSalary, diff: salaryDiff, exceedsReductionLimit: false, choseFreeAgentByCut: false, evaluation, logStr: expiredPrefix + logEventStr };
 }
 
@@ -2499,8 +2533,8 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   const rankStayMult = (faRankInfo.faRank === "A" ? 1.12 : (faRankInfo.faRank === "B" ? 1.08 : 1.05)) * stayAgeDecay;
   const isRelieverOnly = player.isPitcher && (player.pitcherRole || "SP") !== "SP";
   const faStayCap = isRelieverOnly
-    ? Math.min(finance.maxCap || 60000, hasRecentTitles ? 40000 : 35000)
-    : Math.max(finance.maxCap || 60000, 70000);
+    ? Math.min(finance.maxCap || 60000, hasRecentTitles ? 30000 : 24000)
+    : Math.max(finance.maxCap || 60000, 62000);
   const curSalStay = Math.max(1000, player.salary || 1000);
   const stayMarketBase = isRelieverOnly ? (renewal.marketValue || renewal.newSalary) * 0.85 : (renewal.marketValue || renewal.newSalary);
   const marketStayTarget = Math.round((stayMarketBase * Math.max(1.00, rankStayMult + 0.04)) / 100) * 100;
@@ -2528,7 +2562,9 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   const allowStayMultiAge = age <= 37 || (age === 38 && (hasRecentTitles || avgAbility >= 64) && singleSal >= 20000);
   if (allowStayMultiAge && !player.hasSevereInjurySequela && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
     const perfLevel = hasRecentTitles ? 3 : (avgAbility >= 62 ? 2 : 1);
-    let maxCapYrs = faRankInfo.faRank === "A" ? 5 : (faRankInfo.faRank === "B" ? 4 : 3);
+    let maxCapYrs = faRankInfo.faRank === "A"
+      ? 5
+      : (faRankInfo.faRank === "B" ? (age <= 31 && perfLevel >= 2 ? 5 : 4) : (age <= 31 && perfLevel >= 2 ? 4 : 3));
     const isStayFranchiseUltra = !isRelieverOnly && !hasMajorInjuryRiskStay
       && age >= 27 && age <= 31
       && pRankStay.tier === "SS"
@@ -2553,18 +2589,25 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
       mYrs = (maxCapYrs >= 7 && Math.random() < 0.45) ? 7 : 6;
     }
     mYrs = Math.min(maxCapYrs, mYrs);
-    const rankBonus = faRankInfo.faRank === "A" ? 0.10 : (faRankInfo.faRank === "B" ? 0.05 : 0);
+    // 宣言残留の複数年オファーは他球団FAの約85〜95%に収まる現実水準（大山 阪神5年17億+ vs 巨人6年24億超、西・床田 4年12億、岩崎 4年8億）
+    const rankBonus = faRankInfo.faRank === "A" ? 0.05 : (faRankInfo.faRank === "B" ? 0.03 : 0.02);
     const multiMult = hasMajorInjuryRiskStay
-      ? (1.12 + rankBonus * 0.5)
-      : ((mYrs >= 5 ? 1.65 : (mYrs === 4 ? 1.40 : (mYrs === 3 ? 1.30 : 1.20))) + rankBonus);
-    const faStayMultiCap = Math.round((faStayCap * 1.45) / 100) * 100;
+      ? (age >= 35 ? 1.03 : (1.06 + rankBonus * 0.5))
+      : (age >= 37
+        ? (1.03 + rankBonus * 0.4)
+        : (age >= 35
+          ? (1.06 + rankBonus * 0.6)
+          : ((mYrs >= 5 ? 1.24 : (mYrs === 4 ? 1.18 : (mYrs === 3 ? 1.14 : 1.09))) + rankBonus)));
+    const faStayMultiCap = Math.round((faStayCap * (age >= 35 ? 1.12 : 1.22)) / 100) * 100;
     const stayMarketBuyout = (age <= 34 && (renewal.marketValue || 0) > singleSal)
-      ? Math.round(((renewal.marketValue || 0) * (mYrs >= 5 ? 1.25 : 1.15)) / 100) * 100
+      ? Math.round(((renewal.marketValue || 0) * (mYrs >= 5 ? 1.12 : 1.06)) / 100) * 100
       : 0;
-    const minStayMultiFloor = Math.min(
-      faStayMultiCap,
-      singleSal + Math.max(2000, Math.round((singleSal * 0.22) / 100) * 100)
-    );
+    const stayMultiBump = age >= 37
+      ? 0
+      : (age >= 35
+        ? Math.max(500, Math.round((singleSal * 0.04) / 100) * 100)
+        : Math.max(1000, Math.round((singleSal * 0.10) / 100) * 100));
+    const minStayMultiFloor = Math.min(faStayMultiCap, singleSal + stayMultiBump);
     const mSal = Math.min(
       faStayMultiCap,
       Math.max(minStayMultiFloor, stayMarketBuyout, Math.round((singleSal * multiMult) / 100) * 100)
@@ -2603,6 +2646,7 @@ async function chooseNpbStayOfferTerms(stayOffer, contextTitle = "残留契約�
 function applyNpbStayOffer(stayOffer, logPrefix = "") {
   const curSal = player.salary || 0;
   player.salary = stayOffer.annualSalary;
+  player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, curSal, stayOffer.annualSalary || 0);
   player.contractYearsLeft = stayOffer.years >= 2 ? stayOffer.years : 0;
   player.contractAnnualSalary = stayOffer.years >= 2 ? stayOffer.annualSalary : 0;
   player.isMultiYearContract = stayOffer.years >= 2;
