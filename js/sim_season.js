@@ -2568,6 +2568,20 @@ function tryTriggerNaturalSeasonSlump() {
     }
   }
 
+  // 当季1軍で明確に好調な選手には突然の深刻な自然スランプを起こさない
+  if (player.isPitcher) {
+    const ipO = cur1.ipOuts || 0;
+    const curEraS = ipO > 0 ? ((cur1.er || 0) * 27) / ipO : NaN;
+    if (ipO >= 90 && !isNaN(curEraS) && curEraS <= 3.50) return "";
+    if ((cur1.g || 0) >= 20 && !isNaN(curEraS) && curEraS <= 3.20) return "";
+  } else {
+    const abS = cur1.ab || 0;
+    if (abS >= 100 && typeof calcRates === "function") {
+      const opsS = parseFloat(calcRates(cur1).ops) || 0;
+      if (opsS >= 0.800) return "";
+    }
+  }
+
   const baseProb = (player.age || 25) >= 31 ? 0.030 : 0.018;
   if (Math.random() >= baseProb) return "";
   const kind = player.isPitcher

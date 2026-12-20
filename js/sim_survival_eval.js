@@ -514,9 +514,10 @@ function checkSenryokugai() {
 
   // 1軍ベンチ枠（控え・一芸貢献なし）連続年数の判定（高卒・大卒はプロ3年目まで保護）
   const isProtectedBenchYears = proYr <= 3 && (isHighSchool || bgText === "大卒");
+  const isInjuryBenchHoldYear = (player.seasonInjuryGames || 0) >= 40 || (player.injuryGamesLeft || 0) >= 20;
   let isBenchRoleYear = false;
   let hasSpecialistValue = false;
-  if (!player.isIkusei && !(player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS") && (player.seasonInjuryGames || 0) < 40 && (player.injuryGamesLeft || 0) < 20) {
+  if (!player.isIkusei && !(player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS") && !isInjuryBenchHoldYear) {
     if (player.isPitcher) {
       const g1B = c1Cur.g || 0;
       const ipOB = c1Cur.ipOuts || 0;
@@ -537,7 +538,11 @@ function checkSenryokugai() {
     }
   }
   if (!isProtectedBenchYears) {
-    player.benchStreakYears = isBenchRoleYear ? ((player.benchStreakYears || 0) + 1) : 0;
+    if (isInjuryBenchHoldYear) {
+      player.benchStreakYears = player.benchStreakYears || 0;
+    } else {
+      player.benchStreakYears = isBenchRoleYear ? ((player.benchStreakYears || 0) + 1) : 0;
+    }
   } else {
     player.benchStreakYears = 0;
   }
@@ -552,8 +557,19 @@ function checkSenryokugai() {
 
   const rankTierCut = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(player).tier : "C";
   const isLegendRankCut = rankTierCut === "SS" || rankTierCut === "S";
+  const isTopARankCut = isLegendRankCut || rankTierCut === "A";
   if (isLegendRankCut) {
     fireProb -= 14;
+  }
+  // 32歳以上・非SS/S/Aランク（Bランク以下）で1軍極低稼働かつ能力/成績低迷時は戦力外判定を現実水準へ引き締め
+  if (!isTopARankCut && !player.isIkusei && player.age >= 32 && !isInjuryBenchHoldYear && !(player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS")) {
+    const isExtremeLowUse = player.isPitcher
+      ? (player.pitcherRole === "SP" ? ((c1Cur.ipOuts || 0) < 90) : ((c1Cur.g || 0) < 15))
+      : (curPa1 < 80 && !hasSpecialistValue);
+    const isDeclinedOrPoor = avgStat < 55 || (player.isPitcher ? (!isNaN(curEra1) && curEra1 >= 4.50) : (curPa1 >= 20 && curBatRates1.ops < 0.650));
+    if (isExtremeLowUse && isDeclinedOrPoor) {
+      fireProb += (player.age >= 33 ? 25 : 20);
+    }
   }
 
   let hasSevereVeteranSlump = false;

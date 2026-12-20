@@ -985,15 +985,15 @@ function evolveNpbTeamDynamics(playerTeamKey = null, playerActualRank = null, ta
       d.faAggression = round2(clamp(d.faAggression + faDelta, 0.45, 1.45));
 
       // 現在の状態に合わせて球団カラー（identity / stylePool / needNote）を動的に更新
-      const strongPitch = d.pitchWeight >= 1.10;
-      const strongBat = d.batWeight >= 1.10;
-      const weakPitch = d.pitchWeight <= 0.94;
-      const weakBat = d.batWeight <= 0.94;
+      const strongPitch = d.pitchWeight >= 1.045 || ((d.pitchWeight - d.batWeight) >= 0.05 && d.pitchWeight >= 1.01);
+      const strongBat = d.batWeight >= 1.045 || ((d.batWeight - d.pitchWeight) >= 0.05 && d.batWeight >= 1.01);
+      const weakPitch = d.pitchWeight <= 0.96;
+      const weakBat = d.batWeight <= 0.96;
 
-      if (d.teamStrength >= 5.2) {
+      if (d.teamStrength >= 4.75) {
         if (strongPitch && strongBat) {
-          d.identity = d.faAggression >= 1.15 ? "常勝・投打圧倒＆FA積極型" : "投打充実・黄金期型";
-          d.stylePool = d.faAggression >= 1.15 ? ["VETERAN", "OFFENSE"] : ["BALANCED", "DEFENSE"];
+          d.identity = d.faAggression >= 1.12 ? "常勝・投打圧倒＆FA積極型" : "投打充実・黄金期型";
+          d.stylePool = d.faAggression >= 1.12 ? ["VETERAN", "OFFENSE"] : ["BALANCED", "DEFENSE"];
         } else if (strongPitch) {
           d.identity = "投手王国・優勝候補型";
           d.stylePool = ["DEFENSE", "BALANCED"];
@@ -1004,7 +1004,7 @@ function evolveNpbTeamDynamics(playerTeamKey = null, playerActualRank = null, ta
           d.identity = "常勝・Aクラス常連型";
           d.stylePool = ["BALANCED", "VETERAN"];
         }
-      } else if (d.teamStrength <= 3.3 && rank >= 5) {
+      } else if (d.teamStrength <= 3.70 && rank >= 5) {
         d.identity = strongPitch ? "投手中心・打線再建型" : (strongBat ? "打線中心・投手再建型" : "再建・若手育成型");
         d.stylePool = ["YOUTH", strongPitch ? "DEFENSE" : "OFFENSE"];
       } else if (strongPitch && !strongBat) {
@@ -1013,9 +1013,24 @@ function evolveNpbTeamDynamics(playerTeamKey = null, playerActualRank = null, ta
       } else if (strongBat && !strongPitch) {
         d.identity = "強力打線・攻撃型";
         d.stylePool = ["OFFENSE", "YOUTH"];
+      } else if (d.faAggression >= 1.12) {
+        d.identity = "FA積極・勝負重視型";
+        d.stylePool = ["VETERAN", "BALANCED"];
+      } else if (d.streakTop >= 2) {
+        d.identity = "Aクラス定着・勝負期型";
+        d.stylePool = ["BALANCED", "VETERAN"];
+      } else if (d.streakBottom >= 2) {
+        d.identity = "再建・若手抜擢型";
+        d.stylePool = ["YOUTH", "BALANCED"];
+      } else if (d.pitchWeight > d.batWeight + 0.025) {
+        d.identity = "投手主導・堅守バランス型";
+        d.stylePool = ["DEFENSE", "BALANCED"];
+      } else if (d.batWeight > d.pitchWeight + 0.025) {
+        d.identity = "打線重視・機動攻撃型";
+        d.stylePool = ["OFFENSE", "YOUTH"];
       } else {
-        d.identity = d.faAggression >= 1.15 ? "FA積極・勝負重視型" : "若手育成・バランス型";
-        d.stylePool = d.faAggression >= 1.15 ? ["VETERAN", "BALANCED"] : ["YOUTH", "BALANCED"];
+        d.identity = "若手育成・バランス型";
+        d.stylePool = ["YOUTH", "BALANCED"];
       }
 
       if (weakPitch && !weakBat) {

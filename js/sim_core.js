@@ -4371,14 +4371,14 @@ function generateDeclineProfile(isPitcher) {
     ? ["velocity", "control", "stamina", "breaking", "recovery", "defense"]
     : ["contact", "power", "eye", "speed", "defense", "arm"];
   const specs = [
-    { type: "BALANCED", label: "標準型", fixed: true },
-    { type: "TECH_KEEP", label: "職人・技術残存型", bat: { contact: 0.55, eye: 0.55, defense: 0.55 }, pit: { control: 0.55, breaking: 0.55, defense: 0.55 } },
-    { type: "SPEED_DROP", label: "機動力・スタミナ先行低下型", bat: { speed: 1.35, defense: 1.35, contact: 0.75, eye: 0.75 }, pit: { stamina: 1.35, recovery: 1.35, control: 0.75, breaking: 0.75 } },
-    { type: "POWER_STAY", label: "一発・球威残存型", bat: { power: 0.45, speed: 1.25 }, pit: { velocity: 0.55, breaking: 0.55, stamina: 1.25 } },
-    { type: "EYE_VETERAN", label: "選球眼・代打の神様型", bat: { eye: 0.25, contact: 0.55, speed: 1.25, defense: 1.25 }, pit: { control: 0.30, breaking: 0.55, velocity: 1.25 } },
-    { type: "GLOVE_MASTER", label: "守備職人型", bat: { defense: 0.25, arm: 0.65 }, pit: { defense: 0.25, control: 0.65 } },
-    { type: "IRON_BODY", label: "身体能力維持型", bat: { speed: 0.55, arm: 0.55, defense: 0.55 }, pit: { velocity: 0.55, stamina: 0.55, recovery: 0.55 } },
-    { type: "SPEED_KEEP", label: "韋駄天・代走特化型", bat: { speed: 0.30 }, pit: { recovery: 0.30 } }
+    { type: "BALANCED", label: "標準型", pitLabel: "標準型", fixed: true },
+    { type: "TECH_KEEP", label: "職人・技術残存型", pitLabel: "技巧派・制球変化維持型", bat: { contact: 0.55, eye: 0.55, defense: 0.55 }, pit: { control: 0.55, breaking: 0.55, defense: 0.55 } },
+    { type: "SPEED_DROP", label: "機動力先行低下型", pitLabel: "スタミナ先行低下型", bat: { speed: 1.35, defense: 1.35, contact: 0.75, eye: 0.75 }, pit: { stamina: 1.35, recovery: 1.35, control: 0.75, breaking: 0.75 } },
+    { type: "POWER_STAY", label: "一発長打残存型", pitLabel: "球威・キレ残存型", bat: { power: 0.45, speed: 1.25 }, pit: { velocity: 0.55, breaking: 0.55, stamina: 1.25 } },
+    { type: "EYE_VETERAN", label: "選球眼・代打の神様型", pitLabel: "老獪コマンド維持型", bat: { eye: 0.25, contact: 0.55, speed: 1.25, defense: 1.25 }, pit: { control: 0.30, breaking: 0.55, velocity: 1.25 } },
+    { type: "GLOVE_MASTER", label: "守備職人型", pitLabel: "フィールディング職人型", bat: { defense: 0.25, arm: 0.65 }, pit: { defense: 0.25, control: 0.65 } },
+    { type: "IRON_BODY", label: "身体能力維持型", pitLabel: "剛腕・身体能力維持型", bat: { speed: 0.55, arm: 0.55, defense: 0.55 }, pit: { velocity: 0.55, stamina: 0.55, recovery: 0.55 } },
+    { type: "SPEED_KEEP", label: "韋駄天・代走特化型", pitLabel: "鉄腕・タフネス維持型", bat: { speed: 0.30 }, pit: { recovery: 0.30 } }
   ];
   const cliffProb = isP ? 0.11 : 0.07;
   const chosen = Math.random() < cliffProb
@@ -4394,7 +4394,8 @@ function generateDeclineProfile(isPitcher) {
       mods[k] = Number((base * (0.85 + Math.random() * 0.30)).toFixed(2));
     }
   });
-  return { type: chosen.type, label: chosen.label, mods };
+  const resolvedLabel = isP ? (chosen.pitLabel || chosen.label) : chosen.label;
+  return { type: chosen.type, label: resolvedLabel, mods };
 }
 
 function getRankInfo(val) {
