@@ -885,10 +885,16 @@ async function playPostseasonSeriesStage(cfg, psYearStats, psAwards) {
   const curTeamStint1G = player.stintBase1
     ? Math.max(0, (player.current1.g || 0) - (player.stintBase1.g || 0))
     : (player.current1.g || 0);
+  const curTeamStint1IpOuts = player.stintBase1
+    ? Math.max(0, (player.current1.ipOuts || 0) - (player.stintBase1.ipOuts || 0))
+    : (player.current1.ipOuts || 0);
+  const isSpotStarterOnly = Boolean(player.isPitcher && player.pitcherRole === "SP" && curTeamStint1G < 6 && curTeamStint1IpOuts < 90);
   const canPlayPS = curTeamStint1G >= 1
+    && !(isSpotStarterOnly && curTeamStint1G <= 3 && (player.managerTrust || 50) < 60)
     && !(player.leagueMode === "NPB" && player.isIkusei)
     && !(player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS")
     && !player._mlbPsExcludedThisYear
+    && !player.asianMidSeasonReleased
     && (player.injuryGamesLeft || 0) === 0
     && (player.rehabGamesLeft || 0) === 0;
 
@@ -901,7 +907,7 @@ async function playPostseasonSeriesStage(cfg, psYearStats, psAwards) {
     const beforeSV = seriesStats.sv || 0;
     const beforeHLD = seriesStats.hld || 0;
     let matchContrib = 0;
-    if (canPlayPS) {
+    if (canPlayPS && !(isSpotStarterOnly && (seriesStats.g || 0) >= 1)) {
       const gRes = simulateOneTournamentGame(seriesStats, { allowDH, gameIndex: gameNo, isInternational: false });
       matchContrib = gRes.matchContrib || 0;
     } else {

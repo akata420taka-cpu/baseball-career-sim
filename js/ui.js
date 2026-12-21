@@ -10114,7 +10114,8 @@ function copyDeveloperDebugData(btnEl) {
     }
   });
 
-  // 更新履歴モーダル内の最新バージョン表記 (.changelog-ver-pill) を5回連続タップでコピー
+  // 更新履歴モーダル内の最新バージョン表記 (.changelog-ver-pill) を5回連続タップ:
+  // スタート画面(createScreen表示中)では天才確定スタートをトグル、プレイ中/引退後は裏データをコピー
   let tapCount = 0;
   let lastTapAt = 0;
   document.addEventListener("click", function (e) {
@@ -10126,7 +10127,18 @@ function copyDeveloperDebugData(btnEl) {
     tapCount += 1;
     if (tapCount >= 5) {
       tapCount = 0;
-      copyDeveloperDebugData(null);
+      const createEl = document.getElementById("createScreen");
+      const isStartScreen = Boolean(
+        createEl &&
+        createEl.style.display !== "none" &&
+        (typeof window.getComputedStyle !== "function" || window.getComputedStyle(createEl).display !== "none")
+      );
+      if (isStartScreen) {
+        window._secretForceGeniusStart = !window._secretForceGeniusStart;
+        showDevCopyToast(window._secretForceGeniusStart ? "🌟 天才確定スタートをONにしました" : "通常スタートに戻しました");
+      } else {
+        copyDeveloperDebugData(null);
+      }
     }
   });
 })();

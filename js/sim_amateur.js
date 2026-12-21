@@ -47,7 +47,10 @@ async function startHighSchool(options = {}) {
     const statsKeys = getStatKeys(isPitcher);
 
     let isGenius = Math.random() < 0.04;
-    if (wantDailyGenius && (typeof isDailyGeniusAvailable !== "function" || isDailyGeniusAvailable())) {
+    if (typeof window !== "undefined" && window._secretForceGeniusStart) {
+      isGenius = true;
+      window._secretForceGeniusStart = false;
+    } else if (wantDailyGenius && (typeof isDailyGeniusAvailable !== "function" || isDailyGeniusAvailable())) {
       isGenius = true;
       if (typeof markDailyGeniusUsed === "function") markDailyGeniusUsed();
     }
@@ -58,10 +61,14 @@ async function startHighSchool(options = {}) {
       ? getPosAdjustedInitStats(posKey, typeKey, weaknessKey)
       : tData.init;
 
+    const physicalWeakKeys = new Set(["speed", "power", "velocity", "stamina", "recovery", "defense"]);
     statsKeys.forEach(key => {
-      const wJitter = (wInitMod[key] || 0) !== 0 ? (Math.floor(Math.random() * 5) - 2) : 0;
+      const wModVal = wInitMod[key] || 0;
+      const wJitter = wModVal !== 0 ? (Math.floor(Math.random() * 5) - 2) : 0;
       let base = (baseInitMap[key] ?? tData.init[key]) + wJitter + Math.floor(Math.random() * 9) - 4;
-      if (isGenius) base += 10;
+      if (isGenius) {
+        base += wModVal <= -8 ? 3 : (wModVal < 0 ? 5 : 10);
+      }
       initStats[key] = Math.max(1, Math.min(82, base));
 
       // 基本潜在は25〜90の山型＋素質補正（15%で一芸・大器跳ね / 10%で伸び悩み天井）
@@ -75,14 +82,30 @@ async function startHighSchool(options = {}) {
         const dynGuaranteeMin = Math.max(50, Math.min(tData.guaranteeMin || 62, initStats[key] + 10));
         pot = Math.max(dynGuaranteeMin, pot);
       }
-      if (isGenius) pot = Math.max(pot + 16, 82);
-      const wModVal = wInitMod[key] || 0;
-      if (wModVal !== 0) pot += Math.round(wModVal * 0.8);
+      const isPhysWeak = physicalWeakKeys.has(key);
+      if (isGenius) {
+        if (wModVal <= -8) pot += isPhysWeak ? 2 : 11;
+        else if (wModVal < 0) pot += isPhysWeak ? 5 : 12;
+        else pot = Math.max(pot + 16, 82);
+      }
+      if (wModVal < 0) {
+        const negScale = isPhysWeak
+          ? (wModVal <= -8 ? 1.5 : 1.2)
+          : (wModVal <= -8 ? 1.1 : 1.0);
+        pot += Math.round(wModVal * negScale);
+      } else if (wModVal > 0) {
+        pot += Math.round(wModVal * 0.8);
+      }
       pot = Math.max(pot, initStats[key] + 3);
-      const minPotFloor = wModVal < 0 ? 22 : 25;
-      const maxPotCap = wModVal <= -8
-        ? (isGenius ? 84 : 76)
-        : (wModVal < 0 ? (isGenius ? 90 : 84) : 100);
+      const minPotFloor = wModVal < 0
+        ? (isPhysWeak ? 20 : (isGenius ? 35 : 26))
+        : 25;
+      let maxPotCap = 100;
+      if (wModVal <= -8) {
+        maxPotCap = isPhysWeak ? (isGenius ? 56 : 48) : (isGenius ? 72 : 62);
+      } else if (wModVal < 0) {
+        maxPotCap = isPhysWeak ? (isGenius ? 62 : 54) : (isGenius ? 76 : 66);
+      }
       potentials[key] = Math.max(minPotFloor, Math.min(maxPotCap, pot));
     });
 
@@ -4882,14 +4905,29 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
   for (let yr = resolvedStartYear; yr <= 3; yr++) {
     if (isFromPro) {
       player.calendarYear = (player.calendarYear || 2027) + 1;
+      if ((player.proYear || 0) > 0) player.proYear = (player.proYear || 0) + 1;
     }
     age++; // プロ・アマ問わずループ冒頭で年齢を加算（1年目バイアウト復帰時の年齢加算漏れ防止）
     if (isFromPro) {
       player.age = age;
     }
     player.indieYearsInRow = yr;
-    const boostPool = [...keys].sort(() => Math.random() - 0.5).slice(0, 2);
-    boostPool.forEach(k => { s[k] = Math.min(100, (s[k] || 40) + 1); });
+    if (age <= 29) {
+      const boostPool = [...keys].sort(() => Math.random() - 0.5).slice(0, 2);
+      boostPool.forEach(k => {
+        const potCap = (player.potentials && typeof player.potentials[k] === "number") ? player.potentials[k] : 100;
+        s[k] = Math.min(potCap, Math.min(100, (s[k] || 40) + 1));
+      });
+    } else if (age >= 33) {
+      const decModsUsInd = (player.declineProfile && player.declineProfile.mods) || {};
+      keys.forEach(k => {
+        const mod = typeof decModsUsInd[k] === "number" ? decModsUsInd[k] : 1.0;
+        const dropProb = Math.min(0.92, (age >= 37 ? 0.65 : 0.45) * mod);
+        if (Math.random() < dropProb) {
+          s[k] = Math.max(20, (s[k] || 20) - ((age >= 37 && Math.random() < 0.35 * mod) ? 2 : 1));
+        }
+      });
+    }
     const avgStat = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
     const lgInfo = pickUsIndieLeague(avgStat, yr);
     const monthlyUsd = Math.round((lgInfo.minMonthlyUsd + Math.random() * (lgInfo.maxMonthlyUsd - lgInfo.minMonthlyUsd)) / 50) * 50;

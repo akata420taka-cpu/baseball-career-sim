@@ -918,12 +918,15 @@ function calculateNpbReturnContract(p = player, opts = {}) {
         } else if (legacy.tier === "A") {
           tier = "MINOR_RETURN_NPB_A";
           tierLabel = "マイナー復帰（元NPB主力実績）";
-          minSal = (isExtremeDecline || hasMajorInjuryGuard || age >= 38) ? 2000 : 4000;
-          maxSal = isShortStintPrimeRet ? 28000 : 22000;
+          const isUnprovenMinorSlumpRet = mlbGames === 0 && (minorEval.minorRank === "POOR" || (age >= 32 && ovr < 52 && minorEval.minorRank !== "GREAT" && minorEval.minorRank !== "GOOD"));
+          minSal = (isExtremeDecline || hasMajorInjuryGuard || age >= 38 || isUnprovenMinorSlumpRet) ? 2000 : 4000;
+          maxSal = isUnprovenMinorSlumpRet
+            ? Math.max(3500, Math.round((peakNpbSal * 0.65) / 100) * 100)
+            : (isShortStintPrimeRet ? 28000 : 22000);
           minYears = 1;
-          maxYears = (!isExtremeDecline && !hasMajorInjuryGuard && age <= 35) ? (isShortStintPrimeRet ? 4 : 2) : 1;
-          years = (!isExtremeDecline && !hasMajorInjuryGuard && age <= 34 && ovr >= 56) ? (isShortStintPrimeRet ? 3 : 2) : 1;
-          isBiddingWar = age <= 34 && !isExtremeDecline;
+          maxYears = (!isExtremeDecline && !hasMajorInjuryGuard && !isUnprovenMinorSlumpRet && age <= 35) ? (isShortStintPrimeRet ? 4 : 2) : 1;
+          years = (!isExtremeDecline && !hasMajorInjuryGuard && !isUnprovenMinorSlumpRet && age <= 34 && ovr >= 56) ? (isShortStintPrimeRet ? 3 : 2) : 1;
+          isBiddingWar = age <= 34 && !isExtremeDecline && !isUnprovenMinorSlumpRet;
         } else if (legacy.tier === "B") {
           tier = "MINOR_RETURN_NPB_B";
           tierLabel = "マイナー復帰（元NPB中堅実績）";
@@ -959,8 +962,12 @@ function calculateNpbReturnContract(p = player, opts = {}) {
           }
         }
 
-        const unitMinRet = rawMinorRetSal < 1000 ? 50 : 100;
-        salary = Math.max(minSal, Math.min(maxSal, Math.round(rawMinorRetSal / unitMinRet) * unitMinRet));
+        const unprovenMinorSlumpDisc = (mlbGames === 0 && (minorEval.minorRank === "POOR" || (age >= 32 && ovr < 52 && minorEval.minorRank !== "GREAT" && minorEval.minorRank !== "GOOD")))
+          ? (minorEval.minorRank === "POOR" ? 0.72 : 0.82)
+          : 1.00;
+        const adjMinorRetSal = rawMinorRetSal * unprovenMinorSlumpDisc;
+        const unitMinRet = adjMinorRetSal < 1000 ? 50 : 100;
+        salary = Math.max(minSal, Math.min(maxSal, Math.round(adjMinorRetSal / unitMinRet) * unitMinRet));
       } else if (mlbLegNpb.isLegend && age >= 34 && age <= 43 && !isExtremeDecline) {
         tier = "VETERAN_RETURN";
         const relRetMult = isRelieverRet ? 0.62 : 1.00;

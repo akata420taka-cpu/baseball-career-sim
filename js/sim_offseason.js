@@ -1220,9 +1220,10 @@ function evaluateNpbOffseasonPostingState(lastSeasonStats, lastTitles = [], opts
   }
   const approvedNaturally = !approvedByPetition && (
     canAutoApprovePosting ||
-    player._naturalPostingApprovedYear === player.calendarYear
+    player._naturalPostingApprovedYear === player.calendarYear ||
+    player._naturalPostingApprovedYear === (player.calendarYear - 1)
   );
-  const approved = approvedByPetition || approvedNaturally;
+  const approved = approvedByPetition || approvedNaturally || player._postingChoiceFromSummary === "go";
 
   return {
     approved,
@@ -3807,9 +3808,13 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
 
   // 国内FAと重複してもポスティング要望・容認を先に判定する（見送った場合はそのまま国内FA判定へ進む）
   const isForeignForPosting = typeof isForeignPlayerInLeague === "function" ? isForeignPlayerInLeague(player, "NPB") : false;
-  const postEval = (!handledForeignFaStay && !isForeignForPosting && !hasOverseasRights && player.contractYearsLeft === 0)
+  const forcedSummaryPostingGo = player._postingChoiceFromSummary === "go" && player.leagueMode === "NPB" && !player.isRetired;
+  const postEval = ((!handledForeignFaStay && !isForeignForPosting && !hasOverseasRights && player.contractYearsLeft === 0) || forcedSummaryPostingGo)
     ? evaluateNpbOffseasonPostingState(lastSeasonStats, lastTitles, { isSummaryStage: false })
     : { approved: false };
+  if (forcedSummaryPostingGo && !postEval.approved) {
+    postEval.approved = true;
+  }
   if (postEval.approved) {
     const under25Notice = postEval.isUnder25Or6Rule
       ? "\n（※あなたは25歳未満またはプロ実働6年未満のため、MLBのインターナショナル・ボーナスプール規定によりマイナー契約からのスタートになります）"
@@ -7214,6 +7219,15 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
     }
     if (choiceVal === "lmb" && typeof simulateMexicanLeague === "function") {
       const lmbRes = await simulateMexicanLeague(agePlayed);
+      if (lmbRes && lmbRes.enteredJpIndie) {
+        player.calendarYear = (player.calendarYear || yearPlayed) + 1;
+        player.age = (player.age || agePlayed) + 1;
+        const logElLmbInd = document.getElementById("gameLog");
+        if (logElLmbInd) logElLmbInd.innerHTML = seasonEndLog + (lmbRes.log || "") + logElLmbInd.innerHTML;
+        updateUI();
+        saveGameState("pro");
+        return "EXIT_HANDLED";
+      }
       if (lmbRes && lmbRes.transferred) {
         player.indieYearsInRow = 0;
         player.isIndieTrainee = false;
@@ -7981,8 +7995,8 @@ async function wrapUpNpbFarmExpSeason(isVoluntaryRetire = false) {
         movedToPro = true;
         seasonEndLog += (postRel.log || "") + "</div>";
       } else if (postRel.action === "ENTERED_JP_INDIE") {
-        player.calendarYear = yearPlayed + 1;
-        player.age = agePlayed + 1;
+        player.calendarYear = postRel.fromLmb ? ((player.calendarYear || yearPlayed) + 1) : (yearPlayed + 1);
+        player.age = postRel.fromLmb ? ((player.age || agePlayed) + 1) : (agePlayed + 1);
         player.farmExpYearsInRow = 0;
         player.current1 = createStatObject(isP);
         player.current2 = createStatObject(isP);
@@ -8492,7 +8506,7 @@ async function wrapUpSeason(isVoluntaryRetire = false) {
 
   let seasonLog = `<div style="background: #2c5282; color: white; padding: 8px 15px; border-radius: 6px; margin: 10px 0;"><b style="font-size:16px;">■ ${yearPlayed}年 シーズン終了！</b></div>`;
   let teamLogHtml = "";
-  if (includeSeasonWrapSummary && !skipHistoryPushOnce) {
+  if (includeSeasonWrapSummary && !skipHistoryPushOnce && !player.asianMidSeasonReleased) {
     const teamRes = await runPostseasonFlow(yearPlayed, teamPlayedName, teamSeasonRank, regRankRes.playerContrib);
     teamLogHtml = teamRes.log;
     seasonLog += teamRes.log;
@@ -9394,7 +9408,8 @@ async function wrapUpSeason(isVoluntaryRetire = false) {
         }
         if (player.leagueMode === "MLB") {
           let returnedFromSepCallup = false;
-          if (player.mlbSeptemberCallupThisYear && player.mlbRosterStatus === "MAJOR" && player.mlbContractType !== "MAJOR_GUARANTEED") {
+          const hasMlbOptForSepReturn = typeof getMlbOptionsLeft === "function" ? getMlbOptionsLeft(player) > 0 : (player.mlbOptionsRemaining || 0) > 0;
+          if (player.mlbSeptemberCallupThisYear && player.mlbRosterStatus === "MAJOR" && player.mlbContractType !== "MAJOR_GUARANTEED" && hasMlbOptForSepReturn) {
             player.mlbRosterStatus = "MINORS";
             player.mlbMinorLevel = "3A";
             player.mlbYearsAtCurrentLevel = 1;

@@ -100,7 +100,12 @@ async function simulateWinterLeagueAppeal(p = player) {
   const mlbCareerGWl = typeof getMlbCareerGames === "function" ? getMlbCareerGames(p) : 0;
 
   const wlOffers = [];
+  const hasKboForeignPedigreeWL = (player.career1?.g || 0) >= 1 || (player.career1?.ipOuts || 0) >= 3
+    || (typeof getMlbMinorLevel === "function" && getMlbMinorLevel(player) === "3A")
+    || Boolean(player.hasPlayedNPB || player.hasPlayedKBO || player.hasPlayedCPBL)
+    || avgStat >= 60;
   ["MLB", "NPB", "KBO", "CPBL"].forEach(lg => {
+    if (lg === "KBO" && hc !== "KR" && hc !== "JP" && hc !== "TW" && !hasKboForeignPedigreeWL) return;
     if (lg !== "MLB" && calculateCrossLeagueOfferChance(p, lg, wlCtx) === 0) return;
     if (lg === "MLB" && hc === "KR" && p.militaryStatus === "PENDING") return;
     let mlbGateMult = 1.0;
@@ -268,7 +273,19 @@ async function simulateMexicanLeague(startAge = (player && player.age) || 25) {
     player.calendarYear = (player.calendarYear || 2027) + 1;
     age++;
     player.age = age;
+    if ((player.proYear || 0) > 0) player.proYear = (player.proYear || 0) + 1;
     player.lmbYearsInRow = yr;
+    if (age >= 33) {
+      const decModsLmb = (player.declineProfile && player.declineProfile.mods) || {};
+      keys.forEach(k => {
+        const mod = typeof decModsLmb[k] === "number" ? decModsLmb[k] : 1.0;
+        const dropProb = Math.min(0.92, (age >= 37 ? 0.65 : 0.45) * mod);
+        if (Math.random() < dropProb) {
+          const dropAmt = (age >= 37 && Math.random() < 0.35 * mod) ? 2 : 1;
+          s[k] = Math.max(20, (s[k] || 20) - dropAmt);
+        }
+      });
+    }
 
     const avgStat = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
     const isProvenLmb = (player.career1?.g || 0) >= 150 || (player.career1?.ipOuts || 0) >= 300 || (player.totalTitles || 0) > 0 || (player.mlbTitlesCount || 0) > 0 || avgStat >= 60;
@@ -320,7 +337,12 @@ async function simulateMexicanLeague(startAge = (player && player.age) || 25) {
           ? { MLB: 0.16, NPB: hasPlayedNpb ? 0.13 : 0.06, KBO: 0.13, CPBL: 0.20 }
           : { MLB: 0, NPB: 0, KBO: 0, CPBL: 0 });
       const res = [];
+      const hasKboForeignPedigreeLmb = (player.career1?.g || 0) >= 1 || (player.career1?.ipOuts || 0) >= 3
+        || (typeof getMlbMinorLevel === "function" && getMlbMinorLevel(player) === "3A")
+        || Boolean(player.hasPlayedNPB || player.hasPlayedKBO || player.hasPlayedCPBL)
+        || avgStat >= 60;
       ["MLB", "NPB", "KBO", "CPBL"].forEach(lg => {
+        if (lg === "KBO" && hc !== "KR" && hc !== "JP" && hc !== "TW" && !hasKboForeignPedigreeLmb) return;
         if (lg !== "MLB" && calculateCrossLeagueOfferChance(player, lg, { eventType: isMidSeason ? "BUYOUT" : "MINOR_FA", fromLeague: "US_INDIE", month: isMidSeason ? 7 : 11 }) === 0) return;
         let mlbGateMult = 1.0;
         if (lg === "MLB") {
@@ -457,7 +479,11 @@ async function simulateMexicanLeague(startAge = (player && player.age) || 25) {
         preserveCareer: true,
         forceOriginType: hasPlayedNpb ? "PRO_RETURN" : "AMATEUR"
       });
-      if (wasInOffWrapLmbFarm) player._skipOffseasonYearIncrementOnce = true;
+      // LMB1シーズン消化後のオフにNPB2軍参入球団へ入団するため、wrapUpSeason外ならここで翌年へ進める（wrapUpSeason内なら通常の+1に任せる）
+      if (!wasInOffWrapLmbFarm && farmResLmb && !farmResLmb.retired) {
+        player.calendarYear = (player.calendarYear || 2026) + 1;
+        player.age = (player.age || age) + 1;
+      }
       return farmResLmb;
     }
     if (pickedOff && typeof pickedOff === "object" && pickedOff.teamKey) {
@@ -1202,14 +1228,21 @@ async function simulateIndependentLeagueForNPBReturn(opts = {}) {
     player.indieYearsInRow = indieYearsSpent;
     player.calendarYear = (player.calendarYear || 2027) + 1;
     player.age = (player.age || 24) + 1;
+    if ((player.proYear || 0) > 0) player.proYear = (player.proYear || 0) + 1;
 
-    // 独立リーグでの1年間の調整（若手〜中堅は一芸が微増、ベテランは現状維持〜微減）
+    // 独立リーグでの1年間の調整（若手は潜在上限内で微増、33歳以降は衰えプロファイルに沿って減少）
+    const decModsInd = (player.declineProfile && player.declineProfile.mods) || {};
     keys.forEach(k => {
+      const potCap = (player.potentials && typeof player.potentials[k] === "number") ? player.potentials[k] : 100;
       if ((player.age || 25) <= 28) {
         const up = mainKeys.includes(k) ? (Math.floor(Math.random() * 3) + 1) : Math.floor(Math.random() * 2);
-        s[k] = Math.min(100, (s[k] || 0) + up);
-      } else if ((player.age || 25) >= 33 && Math.random() < 0.45) {
-        s[k] = Math.max(20, (s[k] || 0) - 1);
+        s[k] = Math.min(potCap, Math.min(100, (s[k] || 0) + up));
+      } else if ((player.age || 25) >= 33) {
+        const mod = typeof decModsInd[k] === "number" ? decModsInd[k] : 1.0;
+        const dropProb = Math.min(0.92, ((player.age || 33) >= 37 ? 0.65 : 0.45) * mod);
+        if (Math.random() < dropProb) {
+          s[k] = Math.max(20, (s[k] || 20) - (((player.age || 33) >= 37 && Math.random() < 0.35 * mod) ? 2 : 1));
+        }
       }
     });
 
@@ -1593,7 +1626,7 @@ function evaluateNpbFarmExpRelease(p = player, c2 = {}, opts = {}) {
     const r2 = calcRates(c2);
     const avg2 = parseFloat(r2.avg) || 0;
     const ops2 = parseFloat(r2.ops) || 0;
-    if (ab2 >= 80 && (avg2 >= 0.275 || ops2 >= 0.740)) {
+    if (ab2 >= 80 && (avg2 >= 0.275 || ops2 >= 0.740 || (c2.hr || 0) >= 8 || (c2.sb || 0) >= 20 || (g2 >= 65 && avg2 >= 0.265 && ops2 >= 0.720))) {
       isRetentionLine = true;
     }
     if (ab2 < 40 || (avg2 < 0.215 && ops2 < 0.590)) {
@@ -1612,12 +1645,15 @@ function evaluateNpbFarmExpRelease(p = player, c2 = {}, opts = {}) {
     };
   }
   if (agePlayed >= 28 && farmExpYearNo >= 1) {
-    return {
-      isReleased: true,
-      isRetentionLine: false,
-      cutProb: 1.0,
-      reason: `${agePlayed}歳で1年以内にNPB復帰に至らず、NPB2軍参入球団の契約満了・退団判断`
-    };
+    // 28〜31歳の1年目で2軍エース・主力級（isRetentionLine）の好成績を残した場合は残留を認める
+    if (!(farmExpYearNo === 1 && agePlayed <= 31 && isRetentionLine)) {
+      return {
+        isReleased: true,
+        isRetentionLine: false,
+        cutProb: 1.0,
+        reason: `${agePlayed}歳で1年以内にNPB復帰に至らず、NPB2軍参入球団の契約満了・退団判断`
+      };
+    }
   }
   if (agePlayed <= 22) {
     isRetentionLine = true;
@@ -1813,6 +1849,9 @@ async function handleNpbFarmExpReleaseFlow(opts = {}) {
 
   if (picked === "MEXICO_LMB") {
     const lmbRes = await simulateMexicanLeague(agePlayed);
+    if (lmbRes && lmbRes.enteredJpIndie) {
+      return { action: "ENTERED_JP_INDIE", fromLmb: true, log: lmbRes.log || "" };
+    }
     if (lmbRes && lmbRes.transferred) {
       return { action: "ENTERED_LMB", transferred: true, log: lmbRes.log || "" };
     }

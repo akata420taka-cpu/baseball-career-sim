@@ -353,13 +353,23 @@ function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = [
   };
   const isRestrictedMinorOnly = (typeof isNpbUnprovenForMlb3A === "function" && isNpbUnprovenForMlb3A(p, s))
     || (typeof isNpbMinimalOnlyForMlb2A === "function" && isNpbMinimalOnlyForMlb2A(p, s));
+  if (p && !p.isPitcher && routeLabel === "ポスティング" && (p.age || 25) >= 31 && seasonWar < 1.8 && ovr < 56) {
+    return {
+      ...trackMeta,
+      tier: "THIN_SLUMP",
+      trackTier: "RESTRICTED_MINOR",
+      failProb: (p.age || 25) >= 32 ? 0.93 : 0.86,
+      majorProbGivenOffer: 0,
+      splitProbGivenOffer: 0
+    };
+  }
   if (isRestrictedMinorOnly) {
     const tierMin = (!isSlump && (seasonWar >= 1.5 || ovr >= 58)) ? "ROTATION" : "THIN_SLUMP";
     return {
       ...trackMeta,
       tier: tierMin,
       trackTier: "RESTRICTED_MINOR",
-      failProb: tierMin === "ROTATION" ? 0.45 : 0.68,
+      failProb: tierMin === "ROTATION" ? 0.48 : 0.85,
       majorProbGivenOffer: 0,
       splitProbGivenOffer: 0
     };
@@ -372,15 +382,15 @@ function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = [
   );
   if (isEliteQual) {
     if (track.hasSustained3Years && (track.strongYearsTotal || 0) >= 3) {
-      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ELITE", trackTier: "SUSTAINED_3Y", failProb: 0.03, majorProbGivenOffer: 0.94, splitProbGivenOffer: 0.06 });
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ELITE", trackTier: "SUSTAINED_3Y", failProb: 0.02, majorProbGivenOffer: 0.94, splitProbGivenOffer: 0.06 });
     }
     if (track.hasSustained3Years || track.hasSustained2Years) {
-      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: track.hasSustained3Years ? "SUSTAINED_3Y" : "SUSTAINED_2Y", failProb: 0.08, majorProbGivenOffer: 0.85, splitProbGivenOffer: 0.12 });
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: track.hasSustained3Years ? "SUSTAINED_3Y" : "SUSTAINED_2Y", failProb: 0.05, majorProbGivenOffer: 0.85, splitProbGivenOffer: 0.12 });
     }
     if (track.activeYearsTotal >= 1) {
-      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SINGLE_YEAR", failProb: 0.16, majorProbGivenOffer: 0.65, splitProbGivenOffer: 0.23 });
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SINGLE_YEAR", failProb: 0.10, majorProbGivenOffer: 0.65, splitProbGivenOffer: 0.23 });
     }
-    return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 });
+    return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.22, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 });
   }
   // CORE（千賀・今永・鈴木・吉田・岡本・松井裕樹/藤川クラス＝NPBトップクラス）：WARと能力の両立を必須化（リリーフはWAR上限が低いため3.0+で判定）
   const isRelieverTierCheck = Boolean(p && p.isPitcher && p.pitcherRole && p.pitcherRole !== "SP");
@@ -391,32 +401,33 @@ function classifyNpbToMlbTier(p = player, lastSeasonStats = null, lastTitles = [
   );
   if (isCoreQual) {
     if (track.hasSustained3Years) {
-      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_3Y", failProb: 0.12, majorProbGivenOffer: 0.82, splitProbGivenOffer: 0.12 });
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_3Y", failProb: 0.06, majorProbGivenOffer: 0.82, splitProbGivenOffer: 0.12 });
     }
     if (track.hasSustained2Years) {
-      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_2Y", failProb: 0.20, majorProbGivenOffer: 0.70, splitProbGivenOffer: 0.18 });
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "CORE", trackTier: "SUSTAINED_2Y", failProb: 0.12, majorProbGivenOffer: 0.70, splitProbGivenOffer: 0.18 });
     }
     if (track.activeYearsTotal >= 1) {
-      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 });
+      return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.22, majorProbGivenOffer: 0.32, splitProbGivenOffer: 0.28 });
     }
-    return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.54, majorProbGivenOffer: 0.12, splitProbGivenOffer: 0.22 });
+    return applyOverseasFaBoost({ ...trackMeta, hasMajorNpbAward, tier: "ROTATION", trackTier: "NO_ACTIVE_YEAR", failProb: 0.35, majorProbGivenOffer: 0.12, splitProbGivenOffer: 0.22 });
   }
+  const batMidTierFailAdd = (p && !p.isPitcher && seasonWar < 3.0) ? 0.08 : 0;
   if (!isSlump && (seasonWar >= 2.0 || ovr >= 60)) {
     if (track.hasSustained3Years) {
-      return applyOverseasFaBoost({ ...trackMeta, tier: "ROTATION", trackTier: "SUSTAINED_3Y", failProb: 0.38, majorProbGivenOffer: 0.25, splitProbGivenOffer: 0.30 });
+      return applyOverseasFaBoost({ ...trackMeta, tier: "ROTATION", trackTier: "SUSTAINED_3Y", failProb: +(0.34 + batMidTierFailAdd).toFixed(2), majorProbGivenOffer: 0.25, splitProbGivenOffer: 0.30 });
     }
     if (track.hasSustained2Years || track.activeYearsTotal >= 1) {
-      return applyOverseasFaBoost({ ...trackMeta, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: 0.48, majorProbGivenOffer: 0.15, splitProbGivenOffer: 0.25 });
+      return applyOverseasFaBoost({ ...trackMeta, tier: "ROTATION", trackTier: "SINGLE_YEAR", failProb: +(0.46 + batMidTierFailAdd).toFixed(2), majorProbGivenOffer: 0.15, splitProbGivenOffer: 0.25 });
     }
-    return applyOverseasFaBoost({ ...trackMeta, tier: "THIN_SLUMP", trackTier: "NO_ACTIVE_YEAR", failProb: 0.58, majorProbGivenOffer: 0.10, splitProbGivenOffer: 0.18 });
+    return applyOverseasFaBoost({ ...trackMeta, tier: "THIN_SLUMP", trackTier: "NO_ACTIVE_YEAR", failProb: +(0.62 + batMidTierFailAdd).toFixed(2), majorProbGivenOffer: 0.10, splitProbGivenOffer: 0.18 });
   }
   return {
     ...trackMeta,
     tier: "THIN_SLUMP",
     trackTier: track.hasSustained3Years ? "SUSTAINED_3Y" : "THIN_SLUMP",
-    failProb: 0.68,
-    majorProbGivenOffer: 0.06,
-    splitProbGivenOffer: 0.14
+    failProb: (p && !p.isPitcher) ? 0.90 : 0.84,
+    majorProbGivenOffer: 0.04,
+    splitProbGivenOffer: 0.10
   };
 }
 

@@ -162,12 +162,16 @@ function evaluatePostingPetitionApproval(p = player) {
     && (!isStrictNoPostingClub || (proYear >= 9 && (p.totalTitles || 0) >= 3 && (p.japanChampions || 0) >= 2 && postScore >= 108))
     && (!isConservativeClub || proYear >= 7);
 
+  // 過去タイトル2個以上であっても直近が大きく低迷・低水準の場合は容認を見送る（例：OPS .714・守備難での無条件容認を防止）
+  const hasBaselineRecentPerf = p.isPitcher
+    ? (((evalStats.ipOuts || 0) / 3) >= 80 && parseFloat(calcPitcherRates(evalStats).era) <= 3.70)
+    : ((((evalStats.ab || 0) + (evalStats.bb || 0) + (evalStats.hbp || 0) + (evalStats.sf || 0)) >= 280) && (parseFloat(calcRates(evalStats).ops) || 0) >= 0.740);
   const canApproveEarly = !isUnder25Rule || (hasCareerTrack && hasEarlyQual && hasGoodRecentPerf && ovrVal >= 74);
-  const canApproveNormal = isUnder25Rule || (hasCareerTrack && (hasGoodRecentPerf || isNearFaRecentOk || (p.totalTitles || 0) >= 2));
+  const canApproveNormal = isUnder25Rule || (hasCareerTrack && (hasGoodRecentPerf || isNearFaRecentOk || ((p.totalTitles || 0) >= 2 && hasBaselineRecentPerf)));
 
   const approved = clubPolicyOk && canApproveEarly && canApproveNormal && postScore >= reqThreshold;
-  // 自動容認は「33歳未満・MLB未経験・25歳ルール対象外・スコアに十分な余裕(+8)」の主力のみ
-  const autoApproved = approved && !isUnder25Rule && !p.hasPlayedMLB && age < 33 && postScore >= (reqThreshold + 8);
+  // 自動容認は「33歳未満・MLB未経験・25歳ルール対象外・直近好成績・OVR56以上・スコアに十分な余裕(+8)」の主力のみ
+  const autoApproved = approved && !isUnder25Rule && !p.hasPlayedMLB && age < 33 && ovrVal >= 56 && hasGoodRecentPerf && postScore >= (reqThreshold + 8);
 
   return {
     approved,

@@ -1128,6 +1128,13 @@ function buildAsianLeagueOfferPreview(routeType) {
     }
     if (isKBO && kboSlotType === "FOREIGN") offeredSal = Math.min(15000, offeredSal);
     if (isKBO && kboSlotType === "ASIA_QUARTER") offeredSal = Math.min(3000, offeredSal);
+    if (!isKBO && !isCpblIkuseiForeign && player.leagueMode === "KBO" && !vetPedPrev.hasEliteTopLeaguePedigree && !["SS", "S"].includes(rankTier)) {
+      const kboCutOrSlump = Boolean(player.asianMidSeasonReleased) || (Array.isArray(player.recentReleaseYears) && player.recentReleaseYears.includes(player.calendarYear));
+      if (kboCutOrSlump) {
+        const kboAnchorCap = Math.max(2800, Math.min(3500, Math.round(((player.salary || 3000) * 1.10) / 100) * 100));
+        offeredSal = Math.min(offeredSal, kboAnchorCap);
+      }
+    }
     if (!isKBO) offeredSal = Math.min(9500, offeredSal);
   }
 
