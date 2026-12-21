@@ -978,7 +978,8 @@ function applyNpbSigningState(p = player, opts = {}) {
   const wasIkusei = Boolean(p.isIkusei);
   const prevUniform = p.uniformNumber;
 
-  p.leagueMode = "NPB";
+  const targetLeagueMode = opts.leagueMode || ((isSameTeam && (p.leagueMode === "CPBL" || p.leagueMode === "KBO")) ? p.leagueMode : "NPB");
+  p.leagueMode = targetLeagueMode;
   if (teamKey) p.teamKey = teamKey;
   if (!isSameTeam) {
     recordPlayerTeamMove(false, true);
@@ -1007,7 +1008,7 @@ function applyNpbSigningState(p = player, opts = {}) {
       p.previousUniformNumber = null;
       p.uniformNumber = assignRealisticUniformNumber(p, {
         teamKey: p.teamKey,
-        leagueMode: "NPB",
+        leagueMode: targetLeagueMode,
         isIkusei: true
       });
     } else if (incrementIkuseiYears) {
@@ -1033,7 +1034,7 @@ function applyNpbSigningState(p = player, opts = {}) {
     }
     p.uniformNumber = assignRealisticUniformNumber(p, {
       teamKey: p.teamKey,
-      leagueMode: "NPB",
+      leagueMode: targetLeagueMode,
       isIkusei: false,
       isPromotion: Boolean(isPromotion || wasIkusei),
       preferredNumber: preferredNum,
@@ -2708,7 +2709,7 @@ function evaluateRetirementLegacy(p = player) {
     grade = "A"; gradeLabel = "球団を支えた主力";
   } else if (total.careerWAR >= 5.0 * scale) {
     grade = "B"; gradeLabel = "1軍定着・バイプレーヤー";
-  } else if (total.careerWAR >= 0.0) {
+  } else if (total.careerWAR >= 0.0 && Boolean(p && p.career1 && ((p.career1.g || 0) > 0 || (p.career1.ipOuts || 0) > 0))) {
     grade = "C"; gradeLabel = "1軍出場・プロ経験者";
   }
 
@@ -2724,6 +2725,33 @@ function evaluateRetirementLegacy(p = player) {
     grade,
     gradeLabel
   };
+}
+
+function getWeaknessPotentialCap(p, statKey, options = {}) {
+  const baseCap = typeof options.baseCap === "number" ? options.baseCap : 100;
+  const allowAwakening = Boolean(options.allowAwakening);
+  if (!p || !statKey) return baseCap;
+  const wKey = p.weaknessKey || "none";
+  if (!wKey || wKey === "none" || typeof weaknessData === "undefined") return baseCap;
+  const isP = Boolean(p.isPitcher);
+  const wData = weaknessData[wKey];
+  if (!wData || (wData.isPitcher !== null && wData.isPitcher !== isP)) return baseCap;
+  const wModVal = (wData.initMod && typeof wData.initMod[statKey] === "number") ? wData.initMod[statKey] : 0;
+  if (wModVal >= 0) return baseCap;
+  const physicalWeakKeys = new Set(["speed", "power", "velocity", "stamina", "recovery", "defense"]);
+  const isPhysWeak = physicalWeakKeys.has(statKey);
+  const isGenius = Boolean(p.isGenius);
+  let weakCap = 100;
+  if (wModVal <= -8) {
+    weakCap = isPhysWeak ? (isGenius ? 56 : 48) : (isGenius ? 72 : 62);
+  } else {
+    weakCap = isPhysWeak ? (isGenius ? 62 : 54) : (isGenius ? 76 : 66);
+  }
+  if (allowAwakening) {
+    weakCap += isPhysWeak ? 4 : 8;
+  }
+  const curPot = (p.potentials && typeof p.potentials[statKey] === "number") ? p.potentials[statKey] : 0;
+  return Math.min(baseCap, Math.max(weakCap, curPot));
 }
 
 function recordMidSeasonTransferStint(oldTeamKey, oldLeagueMode, reasonLabel = "途中移籍") {

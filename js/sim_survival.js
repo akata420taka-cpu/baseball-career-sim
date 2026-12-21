@@ -683,7 +683,10 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
           }
           const rawSal = (500 + Math.min(1200, Math.round((player.salary || 800) * 0.25)) + Math.max(0, avgPre - 44) * 55 + (hasCareerPre ? 300 : 0)) * (0.85 + Math.random() * 0.30);
           const unit = rawSal < 1000 ? 50 : 100;
-          const offeredSal = Math.max(500, Math.min(2800, Math.round(rawSal / unit) * unit));
+          const prevSalCapPre = (!player.isIkusei && (player.salary || 0) > 0)
+            ? Math.max(500, Math.round(((player.salary || 500) * 0.85) / unit) * unit)
+            : 2800;
+          const offeredSal = Math.max(500, Math.min(2800, prevSalCapPre, Math.round(rawSal / unit) * unit));
           return {
             teamKey, years: 1, salary: offeredSal, rivalRating, isIkuseiOffer: false,
             evalTag: pickupEvalPre ? pickupEvalPre.tag : "",
@@ -1569,7 +1572,10 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
       const titleFactor = Math.min(400, (player.totalTitles || 0) * 100);
       const rawSal = (450 + prevSalFactor * 0.45 + abilityFactor + titleFactor) * (0.85 + Math.random() * 0.30);
       const unit = rawSal < 1000 ? 50 : 100;
-      offeredSalary = Math.max(500, Math.min(2500, Math.round(rawSal / unit) * unit));
+      const prevSalCapTry = (player.salary || 0) > 0
+        ? Math.max(500, Math.round(((player.salary || 500) * 0.75) / unit) * unit)
+        : 2500;
+      offeredSalary = Math.max(500, Math.min(2500, prevSalCapTry, Math.round(rawSal / unit) * unit));
     }
 
     const contractKindLabel = isIkuseiContract ? "育成選手契約" : "支配下選手契約";

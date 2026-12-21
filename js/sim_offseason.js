@@ -6001,8 +6001,9 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
     const targetStat = statsKeys[Math.floor(Math.random() * statsKeys.length)];
 
     const oldPot = player.potentials[targetStat];
+    const awakenCap = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, targetStat, { baseCap: 100, allowAwakening: true }) : 100;
     let newPot = oldPot + Math.floor(Math.random() * 16) + 12;
-    if (newPot > 100) newPot = 100;
+    if (newPot > awakenCap) newPot = awakenCap;
 
     if (newPot > oldPot) {
       player.potentials[targetStat] = newPot;
@@ -6048,7 +6049,8 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
         const k = mainPool[Math.floor(Math.random() * mainPool.length)];
         const oldP = player.potentials[k] || 60;
         const upP = Math.floor(Math.random() * 5) + 4; // +4〜+8
-        const nextP = Math.min(100, oldP + upP);
+        const dynCap = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 100 }) : 100;
+        const nextP = Math.min(dynCap, oldP + upP);
         if (nextP > oldP) {
           player.potentials[k] = nextP;
           lifted.push(`${dynJp[k]}(${oldP}→${nextP})`);
@@ -6838,6 +6840,12 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
   const indYearNo = (player.indieYearsInRow || 1);
   const keysAll = getStatKeys(isP);
   const avgStatSeason = keysAll.reduce((acc, k) => acc + (player.stats?.[k] || 0), 0) / keysAll.length;
+  const indieSalPlayed = Math.max(0, Number(player.salary) || 0);
+  if (indieSalPlayed > 0) {
+    player.totalSalary = (player.totalSalary || 0) + indieSalPlayed;
+    player.funds = (typeof getFunds === "function" ? getFunds() : (player.funds || 0)) + indieSalPlayed;
+    player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, indieSalPlayed);
+  }
 
   if (!Array.isArray(player.amateurRecords)) player.amateurRecords = [];
 
@@ -7185,7 +7193,7 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
         player.indieYearsInRow = 0;
         player.isIndieDedicated = false;
         if (typeof enterDirectAsianLeague === "function") {
-          await enterDirectAsianLeague(targetLg, agePlayed + 1, `日本独立L→${targetLg}`);
+          await enterDirectAsianLeague(targetLg, agePlayed + 1, "日本独立L");
           return "EXIT_HANDLED";
         }
       }
@@ -7344,6 +7352,23 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
       ];
       if (agePlayed <= 33) {
         buildIndieOverseasChoices().forEach(oc => dedChoices.push(oc));
+      }
+      const ovrDed = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : Math.round(avgStatSeason);
+      const hardAgeLimitDed = player.indiePlayerCoach ? 48 : 45;
+      const softRetireAgeDed = player.indiePlayerCoach ? 42 : 38;
+      const forceIndieRetire = agePlayed >= hardAgeLimitDed
+        || (agePlayed >= softRetireAgeDed && ovrDed <= 28 && Math.random() < (agePlayed >= softRetireAgeDed + 3 ? 0.85 : 0.45));
+      if (forceIndieRetire) {
+        const retireMsgDed = player.indiePlayerCoach
+          ? `【${teamInfo.name}】のレジェンド・選手兼任コーチとして長年チームを支え続けましたが、${agePlayed}歳を迎え球団から専任コーチ就任と現役引退の打診を受けました。`
+          : `【${teamInfo.name}】の独立リーグの星として戦い抜きましたが、${agePlayed}歳を迎え体力・戦力面から球団より引退勧告を受け、現役生活に幕を下ろす決断をしました。`;
+        await showAlertModal(`💐 独立リーグ・功労者引退（${agePlayed}歳）`, retireMsgDed, "ユニフォームを脱ぐ");
+        recordCareerHighlight(`💐 ${agePlayed}歳で${teamInfo.name}の独立リーグ現役生活に幕を下ろす。`);
+        player.isRetired = true;
+        updateUI();
+        processRetirement();
+        saveGameState("retired");
+        return;
       }
       dedChoices.push({ label: "💐 独立リーグのレジェンドとして現役を引退する", value: "retire" });
       const dedRetChoice = await triggerEvent({
@@ -7529,7 +7554,7 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
       over27Choices.push({ label: "⚾ 現役を引退する", value: "retire" });
       const over27Choice = await triggerEvent({
         title: `🔥 独立L挑戦の区切り（${agePlayed}歳）`,
-        text: `27歳を迎え、独立リーグからのNPBドラフト挑戦に一区切りがつきました。\n「独立リーグの星」として独立Lに専念するか、海外プロ挑戦・引退を選択できます。`,
+        text: `${agePlayed}歳を迎え、独立リーグからのNPBドラフト挑戦に一区切りがつきました。\n「独立リーグの星」として独立Lに専念するか、海外プロ挑戦・引退を選択できます。`,
         choices: over27Choices
       });
       const ovStatus27 = await handleIndieOverseasChoice(over27Choice);
@@ -7537,7 +7562,7 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
       if (ovStatus27 !== "MOVED") {
         if (over27Choice === "dedicate_indie") {
           player.isIndieDedicated = true;
-          recordCareerHighlight(`🌟 27歳を機にNPB挑戦に区切りをつけ、${teamInfo.name}の「独立リーグの星」として現役続行を決意！`);
+          recordCareerHighlight(`🌟 ${agePlayed}歳を機にNPB挑戦に区切りをつけ、${teamInfo.name}の「独立リーグの星」として現役続行を決意！`);
           seasonEndLog += `🌟 独立リーグの星として${teamInfo.name}での現役専念を決断しました。</div>`;
         } else {
           player.isRetired = true;
@@ -7669,6 +7694,12 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
     }
   }
 
+  // オフシーズン時の長期スランプ／故障後遺症の解除・持ち越し判定（独立L）
+  if (typeof resolveOffseasonSeasonSlump === "function") {
+    const slumpLogInd = resolveOffseasonSeasonSlump({ yearPlayed, movedTeam: Boolean(movedToPro) });
+    if (slumpLogInd) seasonEndLog += slumpLogInd;
+  }
+
   // 翌シーズン準備（独立L続行またはNPB/海外復帰後）
   player.calendarYear = yearPlayed + 1;
   player.age = agePlayed + 1;
@@ -7681,16 +7712,25 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
   player.currentMonthlyStats = [];
   if (typeof resetSeasonHighlights === "function") resetSeasonHighlights(true);
   else player.seasonHighlights = [];
-  // 独立Lでのオフ成長・加齢
+  // 独立Lでのオフ成長・加齢（潜在上限キャップ＆declineProfile.mods連動）
   if (!movedToPro) {
     const keysG = getStatKeys(isP);
     const mainG = isP ? ["velocity", "breaking", "control"] : ["power", "contact", "speed"];
+    const jpIndDeclineMods = (player.declineProfile && player.declineProfile.mods) ? player.declineProfile.mods : null;
     keysG.forEach(k => {
+      const potCapK = (player.potentials && typeof player.potentials[k] === "number") ? player.potentials[k] : 100;
       if (player.age <= 28) {
         const up = mainG.includes(k) ? (Math.floor(Math.random() * 2) + 1) : (Math.random() < 0.6 ? 1 : 0);
-        player.stats[k] = Math.min(100, (player.stats[k] || 0) + up);
-      } else if (player.age >= 34 && Math.random() < 0.40) {
-        player.stats[k] = Math.max(20, (player.stats[k] || 0) - 1);
+        if ((player.stats[k] || 0) < potCapK) {
+          player.stats[k] = Math.min(potCapK, (player.stats[k] || 0) + up);
+        }
+      } else if (player.age >= 33) {
+        const dMod = (jpIndDeclineMods && typeof jpIndDeclineMods[k] === "number") ? jpIndDeclineMods[k] : 1.0;
+        const ageStep = Math.max(1, (player.age || 33) - 32);
+        const dropProb = Math.min(0.88, (0.28 + ageStep * 0.08) * dMod);
+        if (Math.random() < dropProb) {
+          player.stats[k] = Math.max(20, (player.stats[k] || 0) - 1);
+        }
       }
     });
   }
@@ -8079,6 +8119,12 @@ async function wrapUpNpbFarmExpSeason(isVoluntaryRetire = false) {
         seasonEndLog += `契約を更新し、来季も${teamDispFarm}でNPB 12球団入りを目指します（年俸${formatMoney(player.salary)}円）。</div>`;
       }
     }
+  }
+
+  // オフシーズン時の長期スランプ／故障後遺症の解除・持ち越し判定（NPB2軍参入球団）
+  if (typeof resolveOffseasonSeasonSlump === "function") {
+    const slumpLogFarm = resolveOffseasonSeasonSlump({ yearPlayed, movedTeam: Boolean(movedToPro || signedOtherFarmTeam) });
+    if (slumpLogFarm) seasonEndLog += slumpLogFarm;
   }
 
   player.calendarYear = yearPlayed + 1;

@@ -344,11 +344,19 @@ function evaluateTitles() {
   const mySLG = player.current1.ab > 0 ? (player.current1.tb / player.current1.ab) : 0;
   const myOPS = myOBP + mySLG;
 
-  if (isRegPA && myAVG >= topAVG) titles.push({ name: `首位打者${suffix}`, class: "t-bat" });
+  // 公認野球規則 9.22(a): 規定打席不足でも、不足打席数を無安打打数として加算した仮想打率・出塁率が1位を上回ればタイトル獲得
+  const shortfallPA = Math.max(0, regPA - pa);
+  const shortfallAVG = (!isRegPA && pa > 0 && (player.current1.ab + shortfallPA) > 0)
+    ? (player.current1.h / (player.current1.ab + shortfallPA))
+    : 0;
+  const shortfallOBP = (!isRegPA && pa > 0 && (denomOBP + shortfallPA) > 0)
+    ? ((player.current1.h + player.current1.bb + player.current1.hbp) / (denomOBP + shortfallPA))
+    : 0;
+  if ((isRegPA && myAVG >= topAVG) || (!isRegPA && shortfallAVG >= topAVG)) titles.push({ name: `首位打者${suffix}`, class: "t-bat" });
   if (player.current1.hr >= topHR && player.current1.hr > 0) titles.push({ name: `本塁打王${suffix}`, class: "t-bat" });
   if (player.current1.rbi >= topRBI && player.current1.rbi > 0) titles.push({ name: `打点王${suffix}`, class: "t-bat" });
   if (player.current1.sb >= topSB && player.current1.sb > 0) titles.push({ name: `盗塁王${suffix}`, class: "t-run" });
-  if (isRegPA && myOBP >= topOBP) titles.push({ name: `最高出塁率${suffix}`, class: "t-bat" });
+  if ((isRegPA && myOBP >= topOBP) || (!isRegPA && shortfallOBP >= topOBP)) titles.push({ name: `最高出塁率${suffix}`, class: "t-bat" });
   if ((isKBO || isCPBL || !isMLB) && player.current1.h >= topH) {
     titles.push({ name: isKBO ? "最多安打(KBO)" : (isCPBL ? "安打王(CPBL)" : "最多安打"), class: "t-bat" });
   }
@@ -2726,7 +2734,8 @@ function checkMilestones(seasonStats = null, seasonTitles = []) {
   }
 
   const isP = Boolean(player.isPitcher);
-  const cur1Safe = player._inOffseasonWrap ? {} : (player.current1 || {});
+  const isNonTopLeagueNow = player.leagueMode === "JP_INDIE" || player.leagueMode === "NPB_FARM_EXP";
+  const cur1Safe = (player._inOffseasonWrap || isNonTopLeagueNow) ? {} : (player.current1 || {});
   const combined = {
     g:   (player.career1?.g || 0)   + (cur1Safe.g || 0),
     h:   (player.career1?.h || 0)   + (cur1Safe.h || 0),

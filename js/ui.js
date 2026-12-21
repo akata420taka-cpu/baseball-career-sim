@@ -9745,8 +9745,9 @@ function normalizeHistoryRowForShare(h, isPitcher = false) {
     age: h.age ?? h.a ?? "-",
     teamName: h.teamName ?? h.tm ?? "-",
     teamRank: h.teamRank ?? h.rk ?? "",
-    isIkusei: Boolean(h.isIkusei ?? h.ik),
+    isIkusei: Boolean(h.isIkusei ?? h.ik) || h.contractStatus === "ikusei",
     salary: h.salary ?? h.sal ?? 0,
+    isContinuationStint: Boolean(h.isContinuationStint || h.mc),
     role: resolveShareRowRole(h, isPitcher),
     posKey: h.posKey || "",
     posName: h.posName || h.pos || "",
@@ -9829,9 +9830,12 @@ function formatCareerStatsShareText(pObj, amObj = null) {
   const statLine = statKeys.length > 0 && p.stats
     ? statKeys.map(k => `${statMap[k] || k}:${Math.round(p.stats[k] || 0)}`).join(" / ")
     : "-";
-  const draftText = p.draftRank
-    ? `ドラフト${p.draftRank}位${p.isIkusei ? "(育成)" : ""}`
-    : (p.isIkusei ? "育成" : "-");
+  const draftRankStr = p.draftRank != null ? String(p.draftRank).trim() : "";
+  const draftText = draftRankStr
+    ? (draftRankStr.toUpperCase() === "IKUSEI"
+      ? "育成ドラフト"
+      : `ドラフト${draftRankStr}位${p.wasDraftedIkusei ? "(育成)" : ""}`)
+    : (p.wasDraftedIkusei ? "育成ドラフト" : "-");
   const bgText = p.backgroundHistory || (am && am.backgroundHistory) || "-";
   const earnVal = p.totalSalary ?? p.totalEarnings ?? 0;
   const totalEarn = typeof formatMoney === "function" ? formatMoney(earnVal) : `${earnVal}万`;
@@ -9899,7 +9903,8 @@ function formatCareerStatsShareText(pObj, amObj = null) {
         ? h.titles.map(t => typeof t === "string" ? t : (t.n || t.name || "")).filter(Boolean).join(",")
         : (h._isCurrent ? "進行中" : "-");
       const roleDisp = (s.g || 0) > 0 ? (h.role || "-") : "-";
-      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${pa} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} | ${uzr} | ${war} | ${note} |`);
+      const salDisp = h.isContinuationStint ? "-" : fmtSal(h.salary);
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${salDisp} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${pa} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} | ${uzr} | ${war} | ${note} |`);
     });
   } else {
     lines.push("| 年度 | 年齢 | 所属 | 年俸 | 役割 | OVR | 登板 | 先発 | 投球回 | 勝-敗 | HLD | SV | 防御率 | 奪三振 | 四球 | WHIP | WAR | 特記 |");
@@ -9913,7 +9918,8 @@ function formatCareerStatsShareText(pObj, amObj = null) {
         ? h.titles.map(t => typeof t === "string" ? t : (t.n || t.name || "")).filter(Boolean).join(",")
         : (h._isCurrent ? "進行中" : "-");
       const roleDisp = (s.g || 0) > 0 ? (h.role || "-") : "-";
-      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${fmtSal(h.salary)} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${s.gs || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.hld || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} | ${war} | ${note} |`);
+      const salDisp = h.isContinuationStint ? "-" : fmtSal(h.salary);
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${salDisp} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${s.gs || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.hld || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} | ${war} | ${note} |`);
     });
   }
 

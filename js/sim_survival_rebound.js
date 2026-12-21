@@ -683,15 +683,22 @@ async function simulateOverseasSurvivalForNPBReturn(routeType) {
     player.calendarYear = (player.calendarYear || 2027) + 1;
     player.age = (player.age || 24) + 1;
 
-    // リーグごとの成長補正（米独立は球速・パワー等、他は実戦維持）
+    // リーグごとの成長・衰え補正（潜在上限キャップ＆declineProfile.mods連動）
+    const ovDeclineMods = (player.declineProfile && player.declineProfile.mods) ? player.declineProfile.mods : null;
     keys.forEach(k => {
+      const potCapK = (player.potentials && typeof player.potentials[k] === "number") ? player.potentials[k] : 100;
       if ((player.age || 25) <= 29) {
         const upProb = routeType === "US_INDIE" ? 0.65 : 0.45;
-        if (mainKeys.includes(k) && Math.random() < upProb) {
-          s[k] = Math.min(100, (s[k] || 0) + 1);
+        if (mainKeys.includes(k) && (s[k] || 0) < potCapK && Math.random() < upProb) {
+          s[k] = Math.min(potCapK, (s[k] || 0) + 1);
         }
-      } else if ((player.age || 25) >= 34 && Math.random() < 0.45) {
-        s[k] = Math.max(20, (s[k] || 0) - 1);
+      } else if ((player.age || 25) >= 33) {
+        const dMod = (ovDeclineMods && typeof ovDeclineMods[k] === "number") ? ovDeclineMods[k] : 1.0;
+        const ageStep = Math.max(1, (player.age || 33) - 32);
+        const dropProb = Math.min(0.88, (0.28 + ageStep * 0.08) * dMod);
+        if (Math.random() < dropProb) {
+          s[k] = Math.max(20, (s[k] || 0) - 1);
+        }
       }
     });
 
@@ -703,6 +710,7 @@ async function simulateOverseasSurvivalForNPBReturn(routeType) {
     const salMin = cfg.salaryRange[0];
     const salMax = cfg.salaryRange[1];
     const yearSalary = Math.round((salMin + (salMax - salMin) * Math.max(0, Math.min(1, perfRoll * 0.75))) / 100) * 100;
+    player.salary = yearSalary;
     player.totalSalary = (player.totalSalary || 0) + yearSalary;
     player.funds = getFunds() + yearSalary;
 
@@ -953,7 +961,7 @@ async function simulateOverseasSurvivalForNPBReturn(routeType) {
 
 /**
  * NPB戦力外後の「社会人野球（企業・クラブチーム）への復帰・転身ルート」
- * 1年目は公式戦出場制限（調整期間）、2年目以降に都市対抗・日本選手権へ出場し、
+ * 現行JABA規定に準拠し1年目から公式戦・都市対抗・日本選手権に出場可能（社員選手契約・1チーム3名枠想定）。
  * 27歳以下でタイトル・全国ベスト8以上の大活躍ならNPB再復帰のチャンスあり。
  */
 async function simulateCorporateReturnFromPro(corpTier = "CHUKEN") {
@@ -970,7 +978,7 @@ async function simulateCorporateReturnFromPro(corpTier = "CHUKEN") {
 
   await showAlertModal(
     `🤝 社会人野球への復帰・転身（${cfg.label}）`,
-    `【${cfg.label}】から獲得オファーを受け、社会人野球の舞台へ転身します。\n\n・1年目：元プロ選手の公式戦出場制限ルールにより、練習試合・調整中心のシーズンとなります。\n・2年目以降：都市対抗野球・日本選手権に出場可能！27歳以下でタイトルや全国ベスト8以上の大活躍を見せればNPB再復帰のチャンスも開けます。\n・引退後：社業専念（大手正社員キャリア）として安定したセカンドキャリアへ進めます。`,
+    `【${cfg.label}】から獲得オファーを受け、社会人野球の舞台へ転身します。\n\n・1年目から出場可能：現行JABA規定（社員選手契約・元プロ登録枠）に準拠し、初年度から公式戦・都市対抗野球・日本選手権に出場できます。\n・NPB再復帰：27歳以下でタイトルや全国ベスト8以上の大活躍を見せればNPB再復帰のチャンスも開けます。\n・引退後：社業専念（大手正社員キャリア）として安定したセカンドキャリアへ進めます。`,
     "社会人野球で再起する！"
   );
 
@@ -983,13 +991,26 @@ async function simulateCorporateReturnFromPro(corpTier = "CHUKEN") {
     player.calendarYear = (player.calendarYear || 2027) + 1;
     player.age = (player.age || 25) + 1;
 
+    // 潜在上限キャップ＆growthCurve・declineProfile.mods連動の成長・衰え処理
+    const corpCurve = (typeof curveData !== "undefined" && player.growthCurve && curveData[player.growthCurve]) ? curveData[player.growthCurve] : null;
+    const corpDeclineStart = (corpCurve && typeof corpCurve.declineStart === "number") ? corpCurve.declineStart : 31;
+    const corpDeclineMult = (corpCurve && typeof corpCurve.declineMult === "number") ? corpCurve.declineMult : 1.0;
+    const corpDeclineMods = (player.declineProfile && player.declineProfile.mods) || {};
+    const curAgeLoop = player.age || 25;
     keys.forEach(k => {
-      if ((player.age || 25) <= 29) {
-        if (mainKeys.includes(k) && Math.random() < 0.55) {
-          s[k] = Math.min(100, (s[k] || 0) + 1);
+      const potCapK = (player.potentials && typeof player.potentials[k] === "number") ? player.potentials[k] : 100;
+      if (curAgeLoop <= Math.min(29, corpDeclineStart - 1)) {
+        if (mainKeys.includes(k) && (s[k] || 0) < potCapK && Math.random() < 0.50) {
+          s[k] = Math.min(potCapK, (s[k] || 0) + 1);
         }
-      } else if ((player.age || 25) >= 33 && Math.random() < 0.35) {
-        s[k] = Math.max(20, (s[k] || 0) - 1);
+      } else if (curAgeLoop >= corpDeclineStart) {
+        const dMod = typeof corpDeclineMods[k] === "number" ? corpDeclineMods[k] : 1.0;
+        const ageStep = curAgeLoop - corpDeclineStart + 1;
+        const dropProb = Math.min(0.92, (0.28 + ageStep * 0.09) * corpDeclineMult * dMod);
+        if (Math.random() < dropProb) {
+          const dropAmt = (ageStep >= 4 && Math.random() < 0.30 * corpDeclineMult * dMod) ? 2 : 1;
+          s[k] = Math.max(20, (s[k] || 20) - dropAmt);
+        }
       }
     });
 
@@ -999,21 +1020,10 @@ async function simulateCorporateReturnFromPro(corpTier = "CHUKEN") {
     player.funds = getFunds() + yearSalary;
 
     if (corpYears === 1) {
-      // 1年目：公式戦出場制限期間
-      const rec1 = player.isPitcher
-        ? { category: "社会人(元プロ復帰)", yearLabel: `${player.calendarYear}年(1年目)`, age: player.age, teamLabel: cfg.label, g: 0, w: 0, l: 0, sv: 0, ipOuts: 0, ipStr: "0.0", so: 0, era: "-.--", whip: "-.--", titles: [], note: "出場解禁待ち(調整・社業研修)" }
-        : { category: "社会人(元プロ復帰)", yearLabel: `${player.calendarYear}年(1年目)`, age: player.age, teamLabel: cfg.label, g: 0, ab: 0, h: 0, hr: 0, rbi: 0, sb: 0, avg: ".---", ops: ".---", titles: [], note: "出場解禁待ち(調整・社業研修)" };
-      player.amateurRecords.push(rec1);
-      recordCareerHighlight(`🤝 ${cfg.label}へ加入（1年目は元プロ出場制限ルールにより調整・社業研修）。`);
-      await showAlertModal(
-        `🏢 社会人${corpYears}年目終了（${player.age}歳）`,
-        `【所属】${cfg.label}（年俸/給与 ${formatMoney(yearSalary)}円）\n元プロ選手規定による1年目の公式戦出場制限期間を終え、社業への適応と調整を完了しました。\n\n来季（2年目）から都市対抗野球・日本選手権の公式戦に解禁されます！`,
-        "公式戦解禁の2年目へ！"
-      );
-      continue;
+      recordCareerHighlight(`🤝 ${cfg.label}へ加入（社員選手契約・1年目から公式戦出場可能）。`);
     }
 
-    // 2年目以降：公式戦＋都市対抗・日本選手権
+    // 1年目以降：公式戦＋都市対抗・日本選手権（現行JABA規定準拠）
     const perfRoll = Math.random() + Math.max(-0.15, (avgStat - 48) * 0.014);
     const seasonRes = generateAmateurOrIndieSeasonRecord({
       category: "社会人(元プロ復帰)",

@@ -362,14 +362,17 @@ function checkSpringCampIkuseiPromotion(p = player) {
     return null;
   }
 
+  const isRehabSpring = p.ikuseiType === "REHAB";
+  const isFreshNonRehabDemoted = !isRehabSpring && (p.ikuseiYears || 1) <= 1 && (p.ikuseiType === "DEMOTED" || p.ikuseiType === "DEMOTED_VETERAN" || (Array.isArray(p.recentReleaseYears) && p.recentReleaseYears.includes((p.calendarYear || 0) - 1)));
   let promoProb = 0;
-  if (routeC) promoProb = Math.max(promoProb, p.ikuseiType === "REHAB" ? 0.42 : (p.ikuseiType === "DEMOTED_VETERAN" ? 0.36 : 0.30));
-  if (routeB) promoProb = Math.max(promoProb, 0.24);
-  if (hasCampBoost && ovr >= 46) promoProb = Math.max(promoProb, 0.22) + 0.14;
+  if (routeC) promoProb = Math.max(promoProb, isRehabSpring ? 0.42 : (p.ikuseiType === "DEMOTED_VETERAN" ? 0.14 : 0.10));
+  if (routeB) promoProb = Math.max(promoProb, isRehabSpring ? 0.24 : 0.12);
+  if (hasCampBoost && ovr >= 46) promoProb = Math.max(promoProb, 0.20) + 0.12;
   if (isIndie1st && ovr >= 46) promoProb = Math.max(promoProb, 0.20) + 0.14;
-  if (routeB && routeC) promoProb += 0.10;
-  if (teamNeed.hasNeed) promoProb += teamNeed.probBonus;
-  promoProb = Math.min(0.78, promoProb);
+  if (routeB && routeC) promoProb += isRehabSpring ? 0.10 : 0.04;
+  if (teamNeed.hasNeed) promoProb += isRehabSpring ? teamNeed.probBonus : (teamNeed.probBonus * 0.5);
+  if (isFreshNonRehabDemoted) promoProb *= 0.5;
+  promoProb = Math.min(isRehabSpring ? 0.78 : 0.45, promoProb);
 
   if (Math.random() < promoProb) {
     const oldNum = p.uniformNumber;
@@ -468,7 +471,7 @@ function checkMidSeasonIkuseiPromotion(p = player, farmStats = {}, currentMonth 
       ? p.salary
       : ((p.ikuseiType === "DEMOTED_VETERAN" || p.ikuseiType === "DEMOTED")
         ? Math.max(440, p.salary || 440)
-        : Math.max(440, Math.min(550, Math.round((ovr * 8) / 10) * 10)));
+        : Math.max(440, p.salary || 440, Math.min(550, Math.round((ovr * 8) / 10) * 10)));
 
     const wasRehab = p.ikuseiType === "REHAB";
     const prevUniMid = p.previousUniformNumber;
@@ -4215,10 +4218,10 @@ function calcBatterRates(stats = {}, leagueEnv = BATTER_LEAGUE_ENV.NPB) {
   );
 
   const excessHr = Math.max(0, hrPerBip - 0.030);
-  const flyoutDrag = excessHr * (0.25 + powerGap * 0.50);
+  const flyoutDrag = excessHr * (0.15 + powerGap * 0.25);
   const babipNonHr = clampBatterRate(
-    env.babipBase + (contact - 60) * 0.0014 - powerGap * 0.025 - freeSwinger * 0.025 - flyoutDrag,
-    0.190,
+    env.babipBase + (contact - 60) * 0.0014 - powerGap * 0.012 - freeSwinger * 0.025 - flyoutDrag,
+    0.200,
     0.360
   );
   const doubleRatio = clampBatterRate(env.doubleBase + (power - 50) * 0.0018, 0.09, 0.30);
@@ -7578,11 +7581,13 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
       isEmergencyCallup3A = false;
       if (isDominating3A) {
         const tmProfNon40 = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(player.teamKey, player) : { phase: "BALANCED" };
-        const isSuperStats3A = player.isPitcher ? (lvlStats.ipOuts >= 135 && lvlEra <= 2.30) : (lvlStats.ab >= 160 && lvlOps >= 0.920);
-        const highOvrSlotBonus = avgAbilityM >= 68 ? 0.12 : 0;
-        const openSlotProb = Math.min(0.75, (isSuperStats3A
-          ? (tmProfNon40.phase === "SELLER" ? 0.55 : (tmProfNon40.phase === "BUYER" ? 0.22 : 0.38))
-          : (tmProfNon40.phase === "SELLER" ? 0.42 : (tmProfNon40.phase === "BUYER" ? 0.15 : 0.26))) + highOvrSlotBonus);
+        const isSuperStats3A = player.isPitcher
+          ? ((lvlStats.ipOuts >= 120 && lvlEra <= 2.40) || (lvlStats.ipOuts >= 75 && lvlEra <= 2.00))
+          : ((lvlStats.ab >= 150 && lvlOps >= 0.880) || ((c2.hr || 0) >= 22 && lvlOps >= 0.850));
+        const highOvrSlotBonus = avgAbilityM >= 68 ? 0.24 : (avgAbilityM >= 64 ? 0.12 : 0);
+        const openSlotProb = Math.min(0.88, (isSuperStats3A
+          ? (tmProfNon40.phase === "SELLER" ? 0.62 : (tmProfNon40.phase === "BUYER" ? 0.34 : 0.48))
+          : (tmProfNon40.phase === "SELLER" ? 0.45 : (tmProfNon40.phase === "BUYER" ? 0.18 : 0.30))) + highOvrSlotBonus);
         if (Math.random() >= openSlotProb) {
           isDominating3A = false;
         }
@@ -7857,9 +7862,9 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
     const ipOuts = c2.ipOuts || 0;
     const g = c2.g || 0;
     if (!isNaN(era)) {
-      hasHigh3APerf = curLevel === "3A" && ipOuts >= 75 && era <= 2.70;
+      hasHigh3APerf = curLevel === "3A" && ((ipOuts >= 75 && era <= 2.70) || (isReliever && ipOuts >= 54 && era <= 2.40));
       if (!player.mlbHasReached40Man) {
-        qualified = avgStat >= 58 && ipOuts >= 75 && era <= 2.70;
+        qualified = avgStat >= 58 && ((ipOuts >= 75 && era <= 2.70) || (isReliever && ipOuts >= 54 && era <= 2.40));
       } else if (isReliever) {
         qualified = g >= 20 && ipOuts >= 60 && (era <= 3.10 || (avgStat >= 62 && era <= 3.35));
       } else {
@@ -7889,13 +7894,15 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
   let callupProb = curLevel === "3A" ? (!player.mlbHasReached40Man ? 0.12 : 0.30) : 0.10;
   if (isTopProspect) callupProb += 0.08;
   if (avgStat >= 62) callupProb += 0.06;
+  if (hasHigh3APerf && avgStat >= 64) callupProb += (avgStat >= 68 ? 0.36 : 0.24);
   if (isMediocrePerf && !hasHigh3APerf) callupProb *= 0.65;
   if (typeof getMlbTeamProfile === "function") {
     const tmProfSep = getMlbTeamProfile(player.teamKey, player);
     if (tmProfSep.phase === "SELLER") callupProb += 0.08;
     else if (tmProfSep.phase === "BUYER") callupProb -= 0.08;
   }
-  callupProb = Math.min(0.45, Math.max(0.05, callupProb));
+  const maxSepCallupCap = (hasHigh3APerf && avgStat >= 64) ? 0.78 : 0.45;
+  callupProb = Math.min(maxSepCallupCap, Math.max(0.05, callupProb));
 
   if (Math.random() >= callupProb) return "";
 

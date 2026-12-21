@@ -447,7 +447,8 @@ function doAmateurPractice(type) {
       s.stamina = Math.min(100, s.stamina + stUp);
       s.velocity = Math.min(100, s.velocity + vUp);
       for (let k in player.potentials) {
-        if (Math.random() < 0.45) player.potentials[k] = Math.min(96, player.potentials[k] + 1);
+        const capK = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 96 }) : 96;
+        if (Math.random() < 0.45) player.potentials[k] = Math.min(capK, player.potentials[k] + 1);
       }
       amateur.scoutPoint += 3;
       upLogs.push(`スタミナ+${stUp}`, `球速+${vUp}`, `全潜在能力上限UP`, `スカウト評価+3`);
@@ -489,7 +490,8 @@ function doAmateurPractice(type) {
       s.power = Math.min(100, s.power + pUp);
       s.arm = Math.min(100, s.arm + armUp);
       for (let k in player.potentials) {
-        if (Math.random() < 0.45) player.potentials[k] = Math.min(96, player.potentials[k] + 1);
+        const capK = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 96 }) : 96;
+        if (Math.random() < 0.45) player.potentials[k] = Math.min(capK, player.potentials[k] + 1);
       }
       amateur.scoutPoint += 3;
       upLogs.push(`パワー+${pUp}`, `肩力+${armUp}`, `全潜在能力上限UP`, `スカウト評価+3`);
@@ -586,7 +588,8 @@ async function maybeTriggerAmateurStealEvent(stageType, opts = {}) {
   const potFloor = player.hiddenPotential === "SUPER_GEM" ? 78 : (player.hiddenPotential === "GEM" ? 70 : 0);
   if (player.potentials && potFloor > 0) {
     mainKeys.forEach(k => {
-      player.potentials[k] = Math.min(100, Math.max(player.potentials[k] || 60, potFloor));
+      const capK = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 100 }) : 100;
+      player.potentials[k] = Math.min(capK, Math.max(player.potentials[k] || 60, potFloor));
     });
   }
 
@@ -724,7 +727,10 @@ async function playHSTournament(season) {
     const potBoostCount = numUp >= 13 ? 3 : 2;
     for (let pi = 0; pi < potBoostCount; pi++) {
       const pk = statsKeys[Math.floor(Math.random() * statsKeys.length)];
-      if (player.potentials[pk] !== undefined) player.potentials[pk] = Math.min(100, (player.potentials[pk] || 60) + 2);
+      if (player.potentials[pk] !== undefined) {
+        const capPk = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, pk, { baseCap: 100 }) : 100;
+        player.potentials[pk] = Math.min(capPk, (player.potentials[pk] || 60) + 2);
+      }
     }
   }
   for (let i = 0; i < numUp; i++) {
@@ -2826,7 +2832,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
       ? (Math.floor(Math.random() * mainSpan) + mainMin)
       : (Math.floor(Math.random() * subSpan) + subMin);
     if (resolvedStartYear === 1 && potBonusProb > 0 && Math.random() < potBonusProb) {
-      player.potentials[k] = Math.min(100, (player.potentials[k] || 60) + 2);
+      const capK = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 100 }) : 100;
+      player.potentials[k] = Math.min(capK, (player.potentials[k] || 60) + 2);
     }
   });
 
@@ -2894,7 +2901,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
       }
       if (collegeTier === "SHINKO" && isSuperYear && player.potentials) {
         const pk = mainKeys[Math.floor(Math.random() * mainKeys.length)];
-        player.potentials[pk] = Math.min(100, (player.potentials[pk] || 60) + 2);
+        const capPk = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, pk, { baseCap: 100 }) : 100;
+        player.potentials[pk] = Math.min(capPk, (player.potentials[pk] || 60) + 2);
       }
     } else if (uRatio < 0.20 && collegeTier === "MEIMON") {
       const rk = keys[Math.floor(Math.random() * keys.length)];
@@ -4464,7 +4472,8 @@ async function playUsHsSummerShowcase() {
       if (player.potentials) {
         const potKeys = [...keys].sort(() => Math.random() - 0.5).slice(0, 2);
         potKeys.forEach(pk => {
-          player.potentials[pk] = Math.min(100, (player.potentials[pk] || 75) + 2);
+          const capPk = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, pk, { baseCap: 100 }) : 100;
+          player.potentials[pk] = Math.min(capPk, (player.potentials[pk] || 75) + 2);
         });
       }
       amateur.hsTitles.push("全米無名校の原石");

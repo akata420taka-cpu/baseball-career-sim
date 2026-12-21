@@ -1058,6 +1058,22 @@ function computeNpbSenryokugaiOfferRates(p = player, opts = {}) {
     }
   }
 
+  // 複数回戦力外・育成落ち歴がある非主力選手はNPB他球団からの再獲得確率を減衰（30代での過度な延命を抑制）
+  if (!isCutByReductionLimit && !recentPerf.hasRecentAOrS && !isEliteVeteran) {
+    const releasedTeamCnt = Array.isArray(p?.releasedByTeams) ? p.releasedByTeams.length : 0;
+    const recentRelCnt = Array.isArray(p?.recentReleaseYears)
+      ? p.recentReleaseYears.filter(y => ((p.calendarYear || 0) - Number(y || 0)) <= 3).length
+      : 0;
+    const ikDemoteCnt = Number(p?.ikuseiDemotionCount) || 0;
+    if (releasedTeamCnt >= 3 || recentRelCnt >= 2) {
+      regOfferProb *= (age >= 32 ? 0.25 : 0.45);
+      ikOfferProb *= (age >= 32 ? 0.20 : 0.50);
+    } else if (releasedTeamCnt >= 2 || ikDemoteCnt >= 2) {
+      regOfferProb *= (age >= 32 ? 0.50 : 0.72);
+      ikOfferProb *= (age >= 32 ? 0.45 : 0.75);
+    }
+  }
+
   // ③ 海外プロ（KBOアジア枠 / CPBL洋將枠 / LMB）オファー確率
   let overseasProProb = 0;
   if (tier === "A") {

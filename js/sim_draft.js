@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 台湾の高卒・大卒から直接 NPB（支配下または育成・外国人枠）へ「旅外」挑戦する。
  */
 async function enterDirectNpbFromTaiwan(bgLabel, startAge) {
@@ -302,14 +302,15 @@ async function enterDirectAsianLeague(targetMode = "KBO", startAge = 22, bgLabel
   }
 
   const flag = isKBO ? "🇰🇷" : "🇹🇼";
-  recordCareerHighlight(`${flag} ${amateur.backgroundHistory || "アマチュア"}を経て${targetMode}（${teamName}）へ入団（年俸${formatMoney(initSal)}円）。`);
-  document.getElementById("gameLog").innerHTML = `<div style="background:#f0fdfa; color:#0f766e; padding:10px; border-radius:6px; border-left:4px solid #0f766e;"><b>${flag} 【${targetMode}入団決定】</b> ${teamName}でプロ野球人生をスタートしました！（年俸${formatMoney(initSal)}円）</div>`;
+  const signedSal = player.salary || initSal;
+  recordCareerHighlight(`${flag} ${amateur.backgroundHistory || "アマチュア"}を経て${targetMode}（${teamName}）へ入団（年俸${formatMoney(signedSal)}円）。`);
+  document.getElementById("gameLog").innerHTML = `<div style="background:#f0fdfa; color:#0f766e; padding:10px; border-radius:6px; border-left:4px solid #0f766e;"><b>${flag} 【${targetMode}入団決定】</b> ${teamName}でプロ野球人生をスタートしました！（年俸${formatMoney(signedSal)}円）</div>`;
   updateUI();
   saveGameState("pro");
 
   await showAlertModal(
     `${flag} ${targetMode}プロ野球入団決定！`,
-    `${player.name}選手（${player.posName}・${startAge}歳）は【${teamName}】と契約し、${targetMode}でプロキャリアをスタートします！\n（${isKBO ? "144試合制" : "120試合制"} / 年俸 ${formatMoney(initSal)}円）`,
+    `${player.name}選手（${player.posName}・${startAge}歳）は【${teamName}】と契約し、${targetMode}でプロキャリアをスタートします！\n（${isKBO ? "144試合制" : "120試合制"} / 年俸 ${formatMoney(signedSal)}円）`,
     `${targetMode}開幕へ進む！`
   );
 }
@@ -1036,7 +1037,8 @@ async function enterAsianHomeDraft(targetMode, bgLabel, startAge, forceIkusei = 
     const mainKeys = player.isPitcher ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
     Object.keys(player.potentials).forEach(k => {
       const mainBonus = (mainKeys.includes(k) && draftRank === 1) ? (isProWall ? 1 : 2) : 0;
-      player.potentials[k] = Math.min(98, (player.potentials[k] || 55) + rankBoost + mainBonus);
+      const capK = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 98 }) : 98;
+      player.potentials[k] = Math.min(capK, (player.potentials[k] || 55) + rankBoost + mainBonus);
     });
   }
   if (typeof applyHiddenPotentialCapRelief === "function") {
@@ -1534,7 +1536,8 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
     Object.keys(player.potentials).forEach(k => {
       let nextPot = (player.potentials[k] || 55) + rankBoost;
       if (mainFloor > 0 && mainKeys.includes(k)) nextPot = Math.max(nextPot, mainFloor);
-      player.potentials[k] = Math.min(98, nextPot);
+      const capK = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 98 }) : 98;
+      player.potentials[k] = Math.min(capK, nextPot);
     });
   }
   if (typeof applyHiddenPotentialCapRelief === "function") {
@@ -1639,4 +1642,3 @@ function initMLBAdaptationProfile() {
   player.mlbAdaptationProfile = profile;
   return profile;
 }
-

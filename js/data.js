@@ -1,7 +1,19 @@
-const APP_VERSION = "Ver 3.39";
+const APP_VERSION = "Ver 3.40";
 
 // 新しい順（配列先頭）に追加してください
 const APP_CHANGELOG = [
+  {
+    version: "Ver 3.40",
+    date: "2026-12-21",
+    title: "強打者打率・3A無双昇格・社会人/独立L/CPBLバグ修正＆査定・表示の全面改善",
+    items: [
+      "弱点（身体系・技術系）の潜在能力上限キャップをアマチュア・ドラフト・才能開花/ブレイク解放へ全面適用し、公認野球規則9.22(a)の規定打席不足による首位打者・最高出塁率特例を追加",
+      "高パワー打者の非HR BABIP二重ペナルティを緩和して打率推移を現実水準へ調整し、非40人枠からの3A無双（投手・野手両対応）によるMLBシーズン中/9月昇格率を強化",
+      "CPBL/KBOのオフ支配下昇格時に所属リーグがNPBへ誤上書きされる重大バグを修正し、NPB育成の春季キャンプ昇格率適正化・シーズン中昇格時の年俸下限保証・戦力外後の再契約年俸上限/複数回戦力外査定の厳格化を実施",
+      "社会人企業チーム復帰ルートを現行JABA規定準拠（1年目から公式戦出場可能）かつ潜在上限・加齢衰え連動へ刷新し、独立Lの年俸積算・高齢引退ガード・独立L/2軍参入球団のスランプ解除処理追加・1軍マイルストーン誤解放を修正",
+      "1軍未出場選手のキャリア評価ランク誤判定（C→D）、「国民的スター」称号や一部オフイベント（弟子入り志願・個人ドキュメンタリー映画）の実績条件、および成績レポートの育成/途中移籍/独立L年齢表示バグを修正"
+    ]
+  },
   {
     version: "Ver 3.39",
     date: "2026-12-21",
@@ -3383,6 +3395,13 @@ const offseasonChoiceEvents = [
   },
   {
     title: "🤝 球団の若手有望株からの弟子入り志願",
+    condition: (p) => {
+      if (!p || p.isIkusei) return false;
+      const g1 = (p.career1 && p.career1.g) || 0;
+      const minG = p.isPitcher ? 80 : 250;
+      const hasTrackRecord = Math.max(p.salary || 0, p.careerPeakSalary || 0) >= 3000 || g1 >= minG || (p.totalTitles || 0) >= 1;
+      return (p.proYear || 0) >= 4 && (p.age || 0) >= 24 && hasTrackRecord;
+    },
     text: "有望な後輩選手から「オフの自主トレに弟子入りさせてください！」と懇願されました。滞在費や食事代・スタッフ人件費は先輩持ちです。",
     choices: [
       {
@@ -3666,7 +3685,7 @@ const offseasonChoiceEvents = [
   },
   {
     title: "🎬 個人ドキュメンタリー映画・SNS制作",
-    condition: () => getFunds() >= 2500,
+    condition: (p) => Boolean(p) && !p.isIkusei && getFunds() >= 2500 && (Math.max(p.salary || 0, p.careerPeakSalary || 0) >= 5000 || (p.fanSupport || 0) >= 70 || (p.allStarCount || 0) >= 1),
     text: "プロ野球選手としての素顔や挑戦を追う、個人ドキュメンタリー映像の制作プロジェクトを提案されました。",
     choices: [
       {
@@ -4562,7 +4581,7 @@ const milestoneDefs = [
   { id: "salary_10oku", icon: "💎", name: "10億円プレーヤー", desc: "年俸10億円以上に到達",          check: (c, p) => p.salary >= 100000 },
   { id: "total_salary_30oku", icon: "💎", name: "生涯年俸30億円", desc: "生涯獲得年俸30億円を突破",    check: (c, p) => Math.max((c && c.totalSalary) || 0, (p && p.totalSalary) || 0) >= 300000 },
   { id: "total_salary_50oku", icon: "👑", name: "生涯年俸50億円", desc: "生涯獲得年俸50億円を突破",    check: (c, p) => Math.max((c && c.totalSalary) || 0, (p && p.totalSalary) || 0) >= 500000 },
-  { id: "popular_star", icon: "⭐", name: "国民的スター",    desc: "ファン支持率95以上に到達",      check: (c, p) => p.fanSupport >= 95 },
+  { id: "popular_star", icon: "⭐", name: "国民的スター",    desc: "ファン支持率95以上＆球宴選出/タイトル/年俸1億円以上/通算WAR15以上のいずれかを達成", check: (c, p) => (p.fanSupport || 0) >= 95 && (Boolean(p.selectedAllStarThisYear) || (p.allStarCount || 0) >= 1 || ((c && c.totalTitles) || 0) >= 1 || (p.totalTitles || 0) >= 1 || Math.max(p.salary || 0, p.careerPeakSalary || 0) >= 10000 || ((p.careerLegacy && p.careerLegacy.total && p.careerLegacy.total.careerWAR) || 0) >= 15) },
   { id: "iron_trust",   icon: "🤝", name: "絶対的信頼",      desc: "監督信頼度95以上に到達",        check: (c, p) => p.managerTrust >= 95 },
   { id: "all_star",     icon: "✨", name: "球宴のスター",    desc: "オールスターゲームに選出",      check: (c, p) => Boolean(p.selectedAllStarThisYear) },
   { id: "league_champ", icon: "🏆", name: "優勝請負人",      desc: "所属球団でリーグ優勝を達成",    check: (c, p) => (p.leagueChampions || 0) >= 1 },
