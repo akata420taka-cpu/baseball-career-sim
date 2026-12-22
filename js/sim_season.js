@@ -273,7 +273,7 @@ function evaluateIkuseiSpecialistRoute(p = player, farmStats = {}, options = {})
 
 function evaluateIkuseiPromotionRoutes(p = player, farmStats = {}, currentMonth = 4, options = {}) {
   const isP = Boolean(p.isPitcher);
-  const ovr = getPlayerOvr(p);
+  const ovr = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(p) : getPlayerOvr(p);
   const isSpring = Boolean(options.isSpring);
   const isOffseason = Boolean(options.isOffseason);
   const teamNeed = getIkuseiTeamNeedContext(p);
@@ -338,6 +338,12 @@ function evaluateIkuseiPromotionRoutes(p = player, farmStats = {}, currentMonth 
       }
       if (isFormer && (ip >= 12 || g >= 8) && era <= 3.80) {
         routeC = true;
+      }
+      if (typeof isTwoWayActive === "function" && isTwoWayActive(p) && typeof getTwoWayBatSeasonMetrics === "function") {
+        const bat2 = getTwoWayBatSeasonMetrics(p, p.batCurrent2 || {});
+        if ((bat2.pa >= 80 && bat2.ops >= 0.760) || (bat2.batOvr >= 56 && bat2.pa >= 60 && bat2.ops >= 0.720)) {
+          routeA = true;
+        }
       }
     }
     if (ovr < minOvrNormal) {
@@ -577,6 +583,12 @@ function isSandboxNoInjuryEnabled() {
   return false;
 }
 
+function isTwoWayElbowShoulderInjury(p = player) {
+  if (!p) return false;
+  const txt = `${p.lastInjuryId || ""} ${p.lastInjuryName || ""}`;
+  return /elbow|shoulder|ucl|tj|rotator|labrum|肘|肩|トミー|腱板|関節唇/i.test(txt);
+}
+
 function checkInjury(participationWeight = 1.0, options = {}) {
   const ageFactor = player.age > 30 ? 1 + (player.age - 30) * 0.1 : 1;
   let injuryRate = 0.32 * ageFactor * participationWeight;
@@ -586,9 +598,12 @@ function checkInjury(participationWeight = 1.0, options = {}) {
 
   if (player.isPitcher) {
     // 登板日数が少ない投手の年間ケガ確率を野手並みの現実水準に補正（登板日のみ適用）
-    if (participationWeight >= 0.8) {
-      const pRoleInj = player.pitcherRole || "SP";
-      injuryRate *= (pRoleInj === "SP" ? 5.0 : 2.4);
+    const pRoleInj = player.pitcherRole || "SP";
+    const isSpRoleInj = (pRoleInj === "SP" || pRoleInj === "STARTER");
+    if (isSpRoleInj && participationWeight >= 0.8) {
+      injuryRate *= 6.8;
+    } else if (!isSpRoleInj && participationWeight >= 0.55) {
+      injuryRate *= 2.6;
     }
     const rec = player.stats.recovery ?? 40;
     injuryRate *= Math.max(0.45, 1.25 - rec * 0.006);
@@ -596,7 +611,7 @@ function checkInjury(participationWeight = 1.0, options = {}) {
       const overworkMult = Math.min(1.20, 1.10 + Math.max(0, 45 - rec) * 0.004);
       injuryRate *= overworkMult;
     }
-    if ((player.pitcherRole || "SP") !== "SP" && typeof player._rpFatigueInjuryMult === "number" && player._rpFatigueInjuryMult > 1 && !isSandboxNoInjuryEnabled()) {
+    if (!isSpRoleInj && typeof player._rpFatigueInjuryMult === "number" && player._rpFatigueInjuryMult > 1 && !isSandboxNoInjuryEnabled()) {
       injuryRate *= player._rpFatigueInjuryMult;
     }
     const pfInj = player.pitchForm || "THREE_QUARTER";
@@ -630,119 +645,96 @@ function checkInjury(participationWeight = 1.0, options = {}) {
     const consMidShift = isConsRisk ? 14 : 0;
     const consHeavyShift = isConsRisk ? 14 : 0;
     const midCut = Math.max(34, Math.min(76, 65 - (resInfo.heavyMod - 1.0) * 14 - consMidShift));
-    const heavyCut = Math.max(68, Math.min(97, 92 - (resInfo.heavyMod - 1.0) * 8 - consHeavyShift));
+    let heavyCut = Math.max(68, Math.min(97, 92 - (resInfo.heavyMod - 1.0) * 8 - consHeavyShift));
+    // 重症復帰直後の連続重症抑制（安全弁：保存療法で無理をしている場合は適用外）
+    if (!isConsRisk && (player.calendarYear || 2026) <= (player.postSevereProtectionUntilYear || 0)) {
+      heavyCut = Math.min(99.2, heavyCut + 6);
+    }
     const seasonG = typeof getSeasonGames === "function" ? getSeasonGames() : 143;
     const isJpIndie = player.leagueMode === "JP_INDIE";
     const indScale = isJpIndie ? (68 / 143) : 1.0;
     let days = 0, msg = "", severity = "LIGHT";
     if (roll < midCut) {
-      const rawDays = 3 + Math.floor(Math.random() * 8);
-      days = isJpIndie ? Math.max(1, Math.round(rawDays * indScale)) : rawDays;
       severity = "LIGHT";
-      msg = (player.isPitcher && player.pitchForm === "UNDER" && Math.random() < 0.30)
-        ? `軽傷（アンダースロー特有の軽微な腰痛：全治${days}試合）`
-        : `軽傷（打撲・捻挫など：全治${days}試合）`;
+      const picked = typeof pickInjuryFromCatalog === "function"
+        ? pickInjuryFromCatalog(player, "LIGHT", { isOffseason: false })
+        : { entry: { id: "light_generic", name: "打撲・捻挫など" }, days: 5 };
+      days = picked.days;
+      player.lastInjuryId = picked.entry.id || "";
+      player.lastInjuryName = picked.entry.name || "";
+      if (!Array.isArray(player.seasonInjuryNames)) player.seasonInjuryNames = [];
+      if (picked.entry.name) player.seasonInjuryNames.push(picked.entry.name);
+      msg = `軽傷（${picked.entry.name}：全治${days}試合）`;
     } else if (roll < heavyCut) {
-      const rawDays = 15 + Math.floor(Math.random() * 26);
-      days = isJpIndie ? Math.max(7, Math.round(rawDays * indScale)) : rawDays;
       severity = "MODERATE";
-      msg = `中等症（肉離れ・骨折など：全治${days}試合）`;
+      const picked = typeof pickInjuryFromCatalog === "function"
+        ? pickInjuryFromCatalog(player, "MODERATE", { isOffseason: false })
+        : { entry: { id: "mod_generic", name: "肉離れ・骨折など" }, days: 25 };
+      days = picked.days;
+      player.lastInjuryId = picked.entry.id || "";
+      player.lastInjuryName = picked.entry.name || "";
+      if (!Array.isArray(player.seasonInjuryNames)) player.seasonInjuryNames = [];
+      if (picked.entry.name) player.seasonInjuryNames.push(picked.entry.name);
+      msg = `中等症（${picked.entry.name}：全治${days}試合）`;
+      if (picked.entry.setsConservativeRisk) {
+        player._conservativeTherapyRisk = true;
+        msg += "（※無理をすると肘靭帯損傷のリスクあり）";
+      }
     } else {
       severity = "SEVERE";
-      const heavyRoll = Math.random();
-      let isMajorSurgery = false;
-      if (heavyRoll < 0.50) {
-        const rawDays = 55 + Math.floor(Math.random() * 35); // 55〜89試合
-        days = isJpIndie ? Math.max(7, Math.round(rawDays * indScale)) : rawDays;
-        msg = `重傷（靭帯損傷・疲労骨折など：全治${days}試合）`;
-      } else if (heavyRoll < 0.72) {
-        const rawDays = 90 + Math.floor(Math.random() * 31); // 90〜120試合
-        days = isJpIndie ? Math.max(7, Math.round(rawDays * indScale)) : rawDays;
-        msg = player.isPitcher
-          ? `重傷（広背筋損傷・肘関節遊離体など：全治${days}試合）`
-          : `重傷（有鉤骨骨折・半月板損傷など：全治${days}試合）`;
-      } else if (player.isPitcher) {
-        isMajorSurgery = true;
-        const tailMax = isJpIndie ? Math.max(1, Math.round(25 * indScale)) : 25;
-        days = Math.round(seasonG * 1.45) + Math.floor(Math.random() * tailMax); // 約1年半（NPB: 207〜231試合 / 独立: 99〜110試合）
-        msg = `重傷・手術（トミー・ジョン手術等：全治約1年半 / ${days}試合）`;
-      } else {
-        isMajorSurgery = true;
-        const tailMax = isJpIndie ? Math.max(1, Math.round(25 * indScale)) : 25;
-        days = Math.round(seasonG * 1.05) + Math.floor(Math.random() * tailMax); // 約1年（NPB: 150〜174試合 / 独立: 71〜82試合）
-        msg = `重傷・手術（前十字靭帯断裂等：全治約1年 / ${days}試合）`;
-      }
+      const picked = typeof pickInjuryFromCatalog === "function"
+        ? pickInjuryFromCatalog(player, "SEVERE", { isOffseason: false })
+        : { entry: { id: "sev_generic", name: "靭帯損傷・手術", isMajorSurgery: true, isTJ: Boolean(player.isPitcher), isShoulder: false, rehabBoostType: "" }, days: Math.round(seasonG * 1.1) };
+      const entry = picked.entry;
+      days = picked.days;
+      player.lastInjuryId = entry.id || "";
+      player.lastInjuryName = entry.name || "";
+      if (!Array.isArray(player.seasonInjuryNames)) player.seasonInjuryNames = [];
+      if (entry.name) player.seasonInjuryNames.push(entry.name);
+      player.postSevereProtectionUntilYear = (player.calendarYear || 2026) + 2;
+      const isMajorSurgery = Boolean(entry.isMajorSurgery);
+      msg = `${isMajorSurgery ? "重傷・手術" : "重傷"}（${entry.name}：全治${days}試合）`;
       const comebackThreshold = isJpIndie ? Math.round(70 * indScale) : 70;
       if (days >= comebackThreshold) {
         player.hadMajorInjuryForComeback = true;
         player.majorInjuryProYear = player.proYear || 1;
       }
-      // 大怪我の後遺症（1年以上の大手術は少し重め＋超低確率で深刻な後遺症）と投手手術時のリハビリ復活フラグ
+      if (player.isPitcher && entry.isTJ) {
+        player.tjSurgeryCount = (player.tjSurgeryCount || 0) + 1;
+      }
       let hitSevereSequela = false;
       if (isMajorSurgery) {
-        if (player.isPitcher) {
-          player.tjSurgeryCount = (player.tjSurgeryCount || 0) + 1;
-        }
-        let severeSeqProb = (player.isPitcher && (player.tjSurgeryCount || 0) >= 2) ? 0.18 : 0.035;
+        let severeSeqProb = 0.035;
+        if (entry.isShoulder) severeSeqProb = 0.12;
+        if (player.isPitcher && entry.isTJ && (player.tjSurgeryCount || 0) >= 2) severeSeqProb = 0.18;
         if ((player.age || 25) >= 33) severeSeqProb += 0.03;
         if ((player.age || 25) >= 36) severeSeqProb += 0.05;
         severeSeqProb = Math.min(0.30, severeSeqProb);
         hitSevereSequela = Math.random() < severeSeqProb;
       }
-      if (player.isPitcher) {
-        const s = player.stats;
-        const staDrop = isMajorSurgery ? (Math.random() < 0.70 ? 3 : 2) : (Math.random() < 0.70 ? 2 : 1);
-        const recDrop = isMajorSurgery ? 2 : 1;
-        s.stamina = Math.max(20, (s.stamina || 40) - staDrop);
-        s.recovery = Math.max(20, (s.recovery ?? 40) - recDrop);
-        if (hitSevereSequela) {
-          const velDrop = 3 + Math.floor(Math.random() * 3); // 3〜5
-          const brkDrop = 4 + Math.floor(Math.random() * 4); // 4〜7
-          const ctlDrop = 4 + Math.floor(Math.random() * 3); // 4〜6
-          const extraSta = 3;
-          s.velocity = Math.max(20, (s.velocity || 50) - velDrop);
-          s.breaking = Math.max(20, (s.breaking || 50) - brkDrop);
-          s.control = Math.max(20, (s.control || 50) - ctlDrop);
-          s.stamina = Math.max(20, (s.stamina || 40) - extraSta);
-          player.pendingTJRehabBonus = false;
-          msg += `【🚨深刻な後遺症: 球速-${velDrop}・変化-${brkDrop}・制球-${ctlDrop}・スタミナ-${staDrop + extraSta}・回復-${recDrop}】`;
-          if (typeof recordCareerHighlight === "function") {
-            recordCareerHighlight("🚨 大手術で深刻な後遺症が残り、選手生命の危機に直面。");
-          }
-        } else {
-          msg += `【後遺症: スタミナ-${staDrop}・回復-${recDrop}】`;
-          const tjBonusThreshold = isJpIndie ? Math.round(90 * indScale) : 90;
-          if (days >= tjBonusThreshold) {
-            player.pendingTJRehabBonus = true;
-          }
+      const effectStr = typeof applyInjuryStatEffects === "function"
+        ? applyInjuryStatEffects(player, entry, hitSevereSequela)
+        : "";
+      if (effectStr) msg += effectStr;
+      if (hitSevereSequela) {
+        player.pendingRehabBoostType = "";
+        player.pendingTJRehabBonus = false;
+        if (typeof recordCareerHighlight === "function") {
+          recordCareerHighlight(`🚨 ${entry.name}で深刻な後遺症が残り、選手生命の危機に直面。`);
         }
+      } else if (entry.rehabBoostType) {
+        player.pendingRehabBoostType = entry.rehabBoostType;
+        player.pendingTJRehabBonus = (entry.rehabBoostType === "TJ" || entry.rehabBoostType === "TJ_IB");
       } else {
-        const s = player.stats;
-        const spdDrop = isMajorSurgery ? (Math.random() < 0.70 ? 3 : 2) : (Math.random() < 0.70 ? 2 : 1);
-        const defDrop = isMajorSurgery ? 2 : 1;
-        s.speed = Math.max(20, (s.speed || 40) - spdDrop);
-        s.defense = Math.max(20, (s.defense || 40) - defDrop);
-        if (hitSevereSequela) {
-          const extraSpd = 4 + Math.floor(Math.random() * 3); // 4〜6
-          const extraDef = 3 + Math.floor(Math.random() * 3); // 3〜5
-          const pwrDrop = 3 + Math.floor(Math.random() * 3);  // 3〜5
-          s.speed = Math.max(20, (s.speed || 40) - extraSpd);
-          s.defense = Math.max(20, (s.defense || 40) - extraDef);
-          s.power = Math.max(20, (s.power || 40) - pwrDrop);
-          msg += `【🚨深刻な後遺症: 走力-${spdDrop + extraSpd}・守備-${defDrop + extraDef}・パワー-${pwrDrop}】`;
-          if (typeof recordCareerHighlight === "function") {
-            recordCareerHighlight("🚨 大手術で深刻な後遺症が残り、選手生命の危機に直面。");
-          }
-        } else {
-          msg += `【後遺症: 走力-${spdDrop}・守備-${defDrop}】`;
-        }
+        player.pendingRehabBoostType = "";
+        player.pendingTJRehabBonus = false;
       }
       if (Array.isArray(player._pendingPlaySeasonAlerts) && typeof queuePlaySeasonAlert === "function") {
         const alertTitle = hitSevereSequela ? "🚨 【選手生命の危機・深刻な後遺症】" : "🏥 【重傷離脱】";
         queuePlaySeasonAlert(alertTitle, `シーズン中に大きな故障が発生しました。\n${msg}`, "治療に専念する", { policyKey: "severe_injury", forceShow: true });
       }
       if (typeof recordSeasonHighlight === "function") {
-        recordSeasonHighlight(`大ケガで戦線離脱（全治${days}試合）`, { priority: "S", type: "injury" });
+        recordSeasonHighlight(`${entry.name}で戦線離脱（全治${days}試合）`, { priority: "S", type: "injury" });
       }
     }
     player.injuryGamesLeft = days;
@@ -753,6 +745,24 @@ function checkInjury(participationWeight = 1.0, options = {}) {
     const modRehabGames = isJpIndie ? Math.max(7, Math.round(15 * indScale)) : 15;
     player.pendingRehabGames = days >= majorRehabThreshold ? majorRehabGames : (days >= modRehabThreshold ? modRehabGames : 0);
     player.pendingRehabTier = days >= majorRehabThreshold ? "MAJOR" : (days >= modRehabThreshold ? "MODERATE" : "");
+    if (
+      typeof isTwoWayActive === "function"
+      && isTwoWayActive(player)
+      && typeof hasLeagueDhRule === "function"
+      && hasLeagueDhRule(player)
+      && days >= 45
+      && isTwoWayElbowShoulderInjury(player)
+    ) {
+      player._twoWayDhOnlyTriggerAt = Math.max(1, Math.floor(days / 2));
+      player._twoWayDhOnlyNotified = false;
+      player._twoWayDhOnlyDeclined = false;
+      player._twoWayDhOnlyRehabCut = 0;
+    } else {
+      player._twoWayDhOnlyTriggerAt = 0;
+      player._twoWayDhOnlyNotified = false;
+      player._twoWayDhOnlyDeclined = false;
+      player._twoWayDhOnlyRehabCut = 0;
+    }
     const ilNotice = assignMlbIlOnInjury(days);
     if (ilNotice) msg += ilNotice;
     if (severity !== "SEVERE") {
@@ -848,7 +858,7 @@ async function checkMlbSpringTraining(skipEvent = false) {
   if (typeof getMlbTeamProfile === "function") {
     const tmProfSt = getMlbTeamProfile(player.teamKey, player);
     if (tmProfSt.phase === "SELLER") makeRosterProb += 0.05;
-    else if (tmProfSt.phase === "BUYER") makeRosterProb -= 0.06;
+    else if (tmProfSt.phase === "BUYER") makeRosterProb -= 0.10;
   }
   if (!player.mlbHasReached40Man) {
     makeRosterProb *= avgStat >= 68 ? 0.85 : 0.65;
@@ -859,6 +869,10 @@ async function checkMlbSpringTraining(skipEvent = false) {
     makeRosterProb = 0;
   } else if (!player.mlbHasReached40Man && typeof isNpbUnprovenForMlb3A === "function" && isNpbUnprovenForMlb3A(player)) {
     makeRosterProb = 0;
+  } else if (!player.mlbHasReached40Man && (player.age || 25) <= 19) {
+    makeRosterProb = (avgStat >= 68 && greatCamp && curLevel === "3A")
+      ? Math.min(0.15, makeRosterProb * 0.35)
+      : 0;
   }
 
   if (Math.random() < makeRosterProb) {
@@ -972,7 +986,7 @@ async function checkNpbSpringCamp(skipEvent = false) {
   }
 
   const isP = Boolean(player.isPitcher);
-  const ovr = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 50;
+  const ovr = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 50);
   const rankInfo = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(player) : { tier: "C" };
   const rankTier = rankInfo.tier || "C";
   const age = player.age || 25;
@@ -1223,34 +1237,106 @@ function hasUnhealedModerateOrWorseInjury(p = player) {
 }
 
 function applyTJRehabBonusIfReady() {
-  if (!player || !player.pendingTJRehabBonus) return "";
+  if (!player) return "";
+  const boostType = player.pendingRehabBoostType || (player.pendingTJRehabBonus ? "TJ" : "");
+  player.pendingRehabBoostType = "";
   player.pendingTJRehabBonus = false;
-  if (player.isPitcher && Math.random() < 0.38) {
-    const s = player.stats;
-    const vUp = Math.random() < 0.55 ? 2 : 1;
-    const bUp = 1;
-    s.velocity = Math.min(100, (s.velocity || 50) + vUp);
-    s.breaking = Math.min(100, (s.breaking || 50) + bUp);
-    if (player.potentials) {
-      player.potentials.velocity = Math.max(player.potentials.velocity || 60, s.velocity);
-      player.potentials.breaking = Math.max(player.potentials.breaking || 60, s.breaking);
+  if (!boostType) return "";
+  const s = player.stats || {};
+  const age = player.age || 25;
+
+  if (boostType === "TJ" && player.isPitcher) {
+    if ((player.tjSurgeryCount || 1) >= 2 || age >= 31) return "";
+    const prob = age <= 26 ? 0.40 : 0.18;
+    if (Math.random() < prob) {
+      const vUp = age <= 26 ? (2 + Math.floor(Math.random() * 3)) : (1 + Math.floor(Math.random() * 2));
+      const bUp = age <= 26 ? (1 + Math.floor(Math.random() * 2)) : 0;
+      s.velocity = Math.min(100, (s.velocity || 50) + vUp);
+      if (bUp > 0) s.breaking = Math.min(100, (s.breaking || 50) + bUp);
+      if (player.potentials) {
+        player.potentials.velocity = Math.max(player.potentials.velocity || 60, s.velocity);
+        if (bUp > 0) player.potentials.breaking = Math.max(player.potentials.breaking || 60, s.breaking);
+      }
+      const statStr = bUp > 0 ? `球速+${vUp}・変化球+${bUp}` : `球速+${vUp}`;
+      recordCareerHighlight(`🔥 トミー・ジョン手術の長期リハビリで肉体改造に成功！（${statStr}）`);
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`TJ長期リハビリを経てパワーアップ復活（${statStr}）`, { priority: "S", type: "promotion" });
+      }
+      return `🔥 【TJリハビリ覚醒！】 長期リハビリ中の徹底した肉体強化とフォーム見直しが結実し、復活を果たしました！（${statStr}）`;
     }
-    recordCareerHighlight(`🔥 長期手術リハビリを経て復活！（球速+${vUp}・変化球+${bUp}）`);
-    if (typeof recordSeasonHighlight === "function") {
-      recordSeasonHighlight(`長期手術リハビリを経て復活（球速+${vUp}・変化+${bUp}）`, { priority: "S", type: "promotion" });
-    }
-    return `🔥 【手術リハビリ成功！】 長期リハビリ中に投球フォームを見直し、球威がパワーアップして復活しました！（球速+${vUp}・変化球+${bUp}）`;
+    return "";
   }
+
+  if (boostType === "TJ_IB" && player.isPitcher) {
+    if ((player.tjSurgeryCount || 1) >= 2 || age > 26) return "";
+    if (Math.random() < 0.25) {
+      const vUp = 1 + Math.floor(Math.random() * 2);
+      s.velocity = Math.min(100, (s.velocity || 50) + vUp);
+      if (player.potentials) player.potentials.velocity = Math.max(player.potentials.velocity || 60, s.velocity);
+      recordCareerHighlight(`🔥 肘靭帯補強リハビリを経て復活！（球速+${vUp}）`);
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`肘手術リハビリを経て復活（球速+${vUp}）`, { priority: "S", type: "promotion" });
+      }
+      return `🔥 【リハビリ成功！】 計画的な筋力強化とフォーム修正で出力が向上して復活しました！（球速+${vUp}）`;
+    }
+    return "";
+  }
+
+  if (boostType === "ELBOW_CLEAN" && player.isPitcher) {
+    if (Math.random() < 0.30) {
+      const pickVelo = Math.random() < 0.65;
+      const vUp = pickVelo ? (1 + Math.floor(Math.random() * 2)) : 0;
+      const bUp = pickVelo ? 0 : 1;
+      if (vUp > 0) {
+        s.velocity = Math.min(100, (s.velocity || 50) + vUp);
+        if (player.potentials) player.potentials.velocity = Math.max(player.potentials.velocity || 60, s.velocity);
+      }
+      if (bUp > 0) {
+        s.breaking = Math.min(100, (s.breaking || 50) + bUp);
+        if (player.potentials) player.potentials.breaking = Math.max(player.potentials.breaking || 60, s.breaking);
+      }
+      const statStr = vUp > 0 ? `球速+${vUp}` : `変化球+${bUp}`;
+      recordCareerHighlight(`✨ 肘クリーニング手術で痛みが消え、本来の出力を取り戻した！（${statStr}）`);
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`肘クリーニング明けで出力回復（${statStr}）`, { priority: "A", type: "promotion" });
+      }
+      return `✨ 【肘の痛み解消！】 遊離体・骨棘の除去により肘の可動域が改善し、本来のキレを取り戻しました！（${statStr}）`;
+    }
+    return "";
+  }
+
+  if (boostType === "ACL_BATTER" && !player.isPitcher) {
+    if (age <= 28 && Math.random() < 0.20) {
+      const pUp = 2 + Math.floor(Math.random() * 2);
+      s.power = Math.min(100, (s.power || 50) + pUp);
+      if (player.potentials) player.potentials.power = Math.max(player.potentials.power || 60, s.power);
+      recordCareerHighlight(`🔥 膝ACL長期リハビリ中の徹底的な下半身強化で長打力が覚醒！（パワー+${pUp}）`);
+      if (typeof recordSeasonHighlight === "function") {
+        recordSeasonHighlight(`ACL長期リハビリで下半身強化に成功（パワー+${pUp}）`, { priority: "S", type: "promotion" });
+      }
+      return `🔥 【リハビリ肉体改造！】 膝の長期リハビリ中に徹底したウエイト強化を行い、長打力がパワーアップして復活しました！（パワー+${pUp}）`;
+    }
+    return "";
+  }
+
   return "";
 }
 
 function startRehabAssignment(tier = "MODERATE") {
   if (!player) return "";
   const isMajor = tier === "MAJOR";
+  const isMlb = player.leagueMode === "MLB";
   const rScale = player.leagueMode === "JP_INDIE" ? (68 / 143) : 1.0;
-  const minG = Math.max(4, Math.round((isMajor ? 15 : 10) * rScale));
-  const maxG = Math.max(minG + 2, Math.round((isMajor ? 45 : 24) * rScale));
-  const baseG = Math.max(minG, Math.round((isMajor ? 28 : 15) * rScale));
+  // MLB CBA規定：ILマイナーリハビリ配属の上限は野手20日・投手30日
+  const minG = isMlb
+    ? (player.isPitcher ? (isMajor ? 12 : 8) : (isMajor ? 8 : 6))
+    : Math.max(4, Math.round((isMajor ? 15 : 10) * rScale));
+  const maxG = isMlb
+    ? (player.isPitcher ? 30 : 20)
+    : Math.max(minG + 2, Math.round((isMajor ? 45 : 24) * rScale));
+  const baseG = isMlb
+    ? (player.isPitcher ? (isMajor ? 20 : 14) : (isMajor ? 14 : 10))
+    : Math.max(minG, Math.round((isMajor ? 28 : 15) * rScale));
   player.rehabTier = isMajor ? "MAJOR" : "MODERATE";
   player.rehabMinGames = minG;
   player.rehabMaxGames = maxG;
@@ -1280,20 +1366,35 @@ function stepRehabAssignmentDay() {
   if (!player || (player.rehabGamesLeft || 0) <= 0) return "";
   player.rehabGamesElapsed = (player.rehabGamesElapsed || 0) + 1;
   const elapsed = player.rehabGamesElapsed;
+  const isMlbRehab = player.leagueMode === "MLB";
+  const isMajRehab = player.rehabTier === "MAJOR";
   const rScale = player.leagueMode === "JP_INDIE" ? (68 / 143) : 1.0;
-  const minG = player.rehabMinGames || Math.max(4, Math.round((player.rehabTier === "MAJOR" ? 15 : 10) * rScale));
-  const maxG = player.rehabMaxGames || Math.max(minG + 2, Math.round((player.rehabTier === "MAJOR" ? 45 : 24) * rScale));
-  const baseG = player.rehabBaseGames || Math.max(minG, Math.round((player.rehabTier === "MAJOR" ? 28 : 15) * rScale));
+  const minG = player.rehabMinGames || (isMlbRehab
+    ? (player.isPitcher ? (isMajRehab ? 12 : 8) : (isMajRehab ? 8 : 6))
+    : Math.max(4, Math.round((isMajRehab ? 15 : 10) * rScale)));
+  const rawMaxG = player.rehabMaxGames || (isMlbRehab
+    ? (player.isPitcher ? 30 : 20)
+    : Math.max(minG + 2, Math.round((isMajRehab ? 45 : 24) * rScale)));
+  // MLB CBA上限の厳格キャップ（投手最大30日・野手最大20日）
+  const maxG = isMlbRehab ? Math.min(player.isPitcher ? 30 : 20, rawMaxG) : rawMaxG;
+  const rawBaseG = player.rehabBaseGames || (isMlbRehab
+    ? (player.isPitcher ? (isMajRehab ? 20 : 14) : (isMajRehab ? 14 : 10))
+    : Math.max(minG, Math.round((isMajRehab ? 28 : 15) * rScale)));
+  const baseG = Math.min(maxG, rawBaseG);
 
   let targetG = baseG;
   const c2 = player.current2 || {};
   const st = player.rehabStartStats || {};
   let perfNote = "";
+  let reachedMlbPitchRehabCap = false;
 
   if (player.isPitcher) {
     const dIpOuts = Math.max(0, (c2.ipOuts || 0) - (st.ipOuts || 0));
     const dEr = Math.max(0, (c2.er || 0) - (st.er || 0));
     const dG = Math.max(0, (c2.g || 0) - (st.g || 0));
+    if (isMlbRehab && (player.pitcherRole || "SP") === "SP" && dG >= 5) {
+      reachedMlbPitchRehabCap = true;
+    }
     if (dIpOuts >= 9 || dG >= 3) {
       const era = dIpOuts > 0 ? (dEr * 27) / dIpOuts : 3.50;
       if (era <= 2.00) {
@@ -1337,8 +1438,8 @@ function stepRehabAssignmentDay() {
     }
   }
 
-  targetG = Math.max(minG, Math.min(maxG, targetG));
-  if (elapsed >= targetG || elapsed >= maxG) {
+  targetG = Math.max(Math.min(minG, maxG), Math.min(maxG, targetG));
+  if (elapsed >= targetG || elapsed >= maxG || reachedMlbPitchRehabCap) {
     player.rehabGamesLeft = 0;
     const rehabZone = player.leagueMode === "MLB" ? "3A" : "2軍";
     const noteSuffix = perfNote ? `（${perfNote}）` : "";
@@ -2064,7 +2165,7 @@ function getPitcherPerformanceUsageBoost(p = player) {
   const g1 = c1.g || 0;
   const ipOuts1 = c1.ipOuts || 0;
   const trust = typeof p.managerTrust === "number" ? p.managerTrust : 50;
-  const ovr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : 50;
+  const ovr = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(p) : (typeof getPlayerOvr === "function" ? getPlayerOvr(p) : 50);
 
   const evalPerfRates = (era, whip) => {
     if (isNaN(era)) return 0;
@@ -2180,6 +2281,18 @@ function determinePitcherAppearance() {
   const cmdDefMult = mStyle === "DEFENSE" ? 1.08 : 1.0;
   const avgStat = (s.velocity + s.control + s.stamina + s.breaking + rec + def) / 6;
   const styledAvgStat = ((s.velocity * stuffMult) + (s.control * cmdDefMult) + s.stamina + (s.breaking * stuffMult) + rec + (def * cmdDefMult)) / 6;
+  const isTwoWayNow = typeof isTwoWayActive === "function" && isTwoWayActive(player);
+  const pitchOvrForEval = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : Math.round(avgStat);
+  const effOvrForEval = isTwoWayNow && typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : pitchOvrForEval;
+  const isTwoWayVetSpDeclined = isTwoWayNow && role === "SP" && (player.age || 25) >= 35 && pitchOvrForEval < 42;
+  const avgStatForGate = (isTwoWayNow && !isTwoWayVetSpDeclined) ? Math.max(avgStat, effOvrForEval) : avgStat;
+  const twoWayBat1 = isTwoWayNow && typeof getTwoWayBatSeasonMetrics === "function" ? getTwoWayBatSeasonMetrics(player, player.batCurrent1) : null;
+  const hasTwoWayFirstTeamBat = Boolean(
+    twoWayBat1 && (
+      (twoWayBat1.pa >= 30 && twoWayBat1.ops >= 0.700)
+      || (twoWayBat1.batOvr >= 58 && twoWayBat1.pa >= 20 && twoWayBat1.ops >= 0.660)
+    )
+  );
 
   let evalScore = styledAvgStat
     + Math.max(0, s.velocity - 60) * 0.45 * stuffMult
@@ -2189,6 +2302,9 @@ function determinePitcherAppearance() {
   else {
     evalScore += Math.max(0, rec - 60) * 0.35;
     if (player.throws === "L") evalScore += 2.5; // 左のリリーフ希少性ボーナス
+  }
+  if (isTwoWayNow && !isTwoWayVetSpDeclined && effOvrForEval > pitchOvrForEval) {
+    evalScore += (effOvrForEval - pitchOvrForEval);
   }
 
   evalScore += (player.managerTrust - 50) * 0.25;
@@ -2220,13 +2336,13 @@ function determinePitcherAppearance() {
     evalScore += baseBonus * yearWeight;
   }
 
-  if (player.leagueMode !== "MLB" && amateur && amateur.backgroundHistory === "高卒" && avgStat < 58) {
+  if (player.leagueMode !== "MLB" && amateur && amateur.backgroundHistory === "高卒" && avgStatForGate < 58) {
     if (player.proYear === 1) evalScore -= 12;
     else if (player.proYear === 2) evalScore -= 6;
   }
 
   // 26〜29歳で1軍実績が薄く能力が伸び悩んでいる中堅投手は競争が厳しくなる
-  if (player.leagueMode !== "MLB" && (player.age || 20) >= 26 && (player.age || 20) <= 29 && avgStat < 55 && (player.career1?.ipOuts || 0) < 120 && (player.career1?.g || 0) < 35) {
+  if (player.leagueMode !== "MLB" && (player.age || 20) >= 26 && (player.age || 20) <= 29 && avgStatForGate < 55 && (player.career1?.ipOuts || 0) < 120 && (player.career1?.g || 0) < 35) {
     evalScore -= (player.age >= 28 ? 5 : 3);
   }
   if (player.leagueMode === "MLB" && typeof getMlbTeamProfile === "function") {
@@ -2288,6 +2404,10 @@ function determinePitcherAppearance() {
       }
     }
   }
+  if (hasTwoWayFirstTeamBat && !isTwoWayVetSpDeclined) {
+    pitcherStartCap = null;
+    pitcherSevereSlumpUnlock = false;
+  }
 
   const perfUsageBoost = getPitcherPerformanceUsageBoost(player);
   if (perfUsageBoost > 0) {
@@ -2310,7 +2430,18 @@ function determinePitcherAppearance() {
   if (player.leagueMode === "KBO" && (player.current1?.teamG || 0) >= 115 && evalScore >= 40) {
     firstTeamChance = Math.min(1.0, firstTeamChance + 0.18);
   }
+  if (hasTwoWayFirstTeamBat && (player.leagueMode !== "NPB" || player._npbIsFirstTeam)) {
+    firstTeamChance = Math.max(firstTeamChance, 0.92);
+  }
 
+  const isMlb5YrVetNow = player.leagueMode === "MLB"
+    && ((player.mlbServiceDays || 0) >= 860 || (player.mlbMajorSeasonsCount || 0) >= 5);
+  const isMlbVetProtectedMaj = isMlb5YrVetNow
+    && player.mlbRosterStatus !== "MINORS"
+    && player.mlbContractType !== "MINOR_INVITE"
+    && player.mlbContractType !== "SPLIT_CONTRACT"
+    && (Boolean(player.isMultiYearContract) || (player.contractYearsLeft || 0) >= 2 || (player.salary || 0) >= 100000);
+  let isMlbVetMajLowEval = false;
   let isFirstTeam = false;
   if (((player.rehabGamesLeft || 0) > 0) || player.leagueMode === "NPB_FARM_EXP" || (player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS") || (player.leagueMode !== "MLB" && player.isIkusei) || (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN")) {
     isFirstTeam = false;
@@ -2333,6 +2464,10 @@ function determinePitcherAppearance() {
       }
     }
     isFirstTeam = Boolean(player._npbIsFirstTeam);
+  } else if (isMlbVetProtectedMaj) {
+    // MLS 5年以上の複数年・大型メジャー契約ベテランは無断で3A登板させずメジャー枠に留める
+    isFirstTeam = true;
+    isMlbVetMajLowEval = evalScore < 48;
   } else {
     isFirstTeam = Math.random() < firstTeamChance;
   }
@@ -2345,10 +2480,13 @@ function determinePitcherAppearance() {
       const isMLB = player.leagueMode === "MLB";
       const isKBO = player.leagueMode === "KBO";
       const isCPBL = player.leagueMode === "CPBL";
-      const maxStarts = isMLB ? 34 : (isCPBL ? 24 : (isKBO ? 28 : 28));
+      const baseMaxStarts = isMLB ? 34 : (isCPBL ? 24 : (isKBO ? 28 : 28));
+      const maxStarts = isTwoWayVetSpDeclined
+        ? Math.min(baseMaxStarts, pitchOvrForEval < 36 ? 3 : 6)
+        : baseMaxStarts;
       if ((player.current1.gs || 0) >= maxStarts) return "REST_1";
-      // 連投防止：前回先発から最低5試合間隔（中4日相当）を空ける
-      const minSpGap = 5;
+      // 連投防止：前回先発から最低5試合間隔（中4日相当）を空ける（衰えた35歳以上二刀流SPは大幅制限）
+      const minSpGap = isTwoWayVetSpDeclined ? 18 : 5;
       const lastSpG = typeof player._lastSpStartGameIdx === "number" ? player._lastSpStartGameIdx : -10;
       if (lastSpG > 0 && lastSpG <= gameIdx && (gameIdx - lastSpG) < minSpGap) return "REST_1";
       const baseTiers = [
@@ -2389,8 +2527,17 @@ function determinePitcherAppearance() {
           extraStartChance += isMLB ? 0.0015 : 0.001;
         }
       }
+      if (isTwoWayVetSpDeclined) {
+        rotInterval = Math.max(rotInterval, 18);
+        rotKeepProb *= 0.22;
+        extraStartChance = 0;
+      } else if (isMlbVetMajLowEval) {
+        rotInterval = Math.max(rotInterval, evalScore < 42 ? 12 : 9);
+        rotKeepProb *= (evalScore < 42 ? 0.20 : 0.45);
+        extraStartChance = 0;
+      }
       const gapSinceLast = lastSpG > 0 ? (gameIdx - lastSpG) : 999;
-      if (!isMLB && !isCPBL && rotInterval === 6 && (effRecovery >= 72 || perfUsageBoost >= 0.65)) {
+      if (!isMLB && !isCPBL && !isTwoWayVetSpDeclined && !isMlbVetMajLowEval && rotInterval === 6 && (effRecovery >= 72 || perfUsageBoost >= 0.65)) {
         // NPB/KBOエース帯：前回先発からの実間隔基準で中6日＋時折の中5日を許容
         const isRegularDay = (lastSpG <= 0 ? (gameIdx % rotInterval === 1) : (gapSinceLast >= rotInterval)) && (Math.random() < rotKeepProb);
         const aceShortRestProb = gapSinceLast === 5
@@ -2421,6 +2568,9 @@ function determinePitcherAppearance() {
       else if (bpTier === "MOPUP") baseChance = 0.24;
 
       let chance = Math.max(0.20, Math.min(0.49, baseChance + (effRecovery - 45) * 0.0015 + perfReliefBoost)) * mlbScale;
+      if (isMlbVetMajLowEval) {
+        chance *= (evalScore < 42 ? 0.50 : 0.72);
+      }
       if (consecRp === 1) chance *= 0.76; // 連投時はやや控えめ
       if (consecRp === 2) {
         // 3連投は守護神・勝ちパターンのみ低確率で許容、それ以外は回避
@@ -3441,7 +3591,7 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const isJpIndieP = player.leagueMode === "JP_INDIE";
     const indPitKBoost = isJpIndieP ? (pitTierProf.tier === 1 ? 1.24 : (pitTierProf.tier === 2 ? 1.16 : 1.10)) : 1.0;
     const baseK = effectiveRole === "SP" ? 0.192 : 0.218;
-    const maxK = effectiveRole === "SP" ? (isJpIndieP ? 0.38 : 0.34) : (isJpIndieP ? 0.42 : 0.38);
+    const maxK = effectiveRole === "SP" ? (isJpIndieP ? 0.38 : 0.37) : (isJpIndieP ? 0.42 : 0.41);
     const slumpPitKind = player.seasonSlump ? player.seasonSlump.kind : "";
     const slumpKMod = slumpPitKind === "PIT_STUFF" ? 0.94 : (slumpPitKind === "INJURY_AFTEREFFECT" ? 0.97 : 1.0);
     const slumpBbMod = slumpPitKind === "PIT_COMMAND" ? 1.06 : 1.0;
@@ -3461,8 +3611,8 @@ function processPitcherGame(targetStats, role, isFarm = false, options = {}) {
     const bbProb = Math.max(isJpIndieP ? 0.025 : (isMajorLevel ? 0.042 : 0.048), Math.min(0.200, (0.094 - (effCtl - 50) * 0.00095 + lowCtlPenalty) * levelFactor * mlbBbAdj * pf.bb * formBbMod * slumpBbMod * sScoP.bbMult));
     const hbpProb = Math.max(0.003, 0.009 - effCtl * 0.0001);
     const leagueHrAdj = isMajorLevel ? 1.28 : (isKbo1 ? 1.20 : 1.0);
-    const hrProb = Math.max(isJpIndieP ? 0.005 : 0.011, Math.min(0.070, (0.0215 - (effVel * 0.45 + effCtl * 0.30 + effBrk * 0.25 - 50) * 0.00024) * levelFactor * leagueHrAdj * pf.hr * ballEnv * pitHrLevelMod * formHrMod * slumpHrMod * sVarP.pitHrMult * sScoP.hrMult));
-    const bipHitProb = Math.max(isJpIndieP ? 0.105 : 0.148, Math.min(0.285, (0.202 - (effVel + effBrk - 100) * 0.00050 - (def - 50) * 0.00022) * levelFactor * pf.single * ballEnv * formBipMod * slumpBipMod * sVarP.bipHitMult * sScoP.bipHitMult));
+    const hrProb = Math.max(isJpIndieP ? 0.005 : 0.0085, Math.min(0.070, (0.0215 - (effVel * 0.45 + effCtl * 0.30 + effBrk * 0.25 - 50) * 0.00024) * levelFactor * leagueHrAdj * pf.hr * ballEnv * pitHrLevelMod * formHrMod * slumpHrMod * sVarP.pitHrMult * sScoP.hrMult));
+    const bipHitProb = Math.max(isJpIndieP ? 0.105 : 0.135, Math.min(0.285, (0.202 - (effVel + effBrk - 100) * 0.00050 - (def - 50) * 0.00022) * levelFactor * pf.single * ballEnv * formBipMod * slumpBipMod * sVarP.bipHitMult * sScoP.bipHitMult));
 
     let innOuts = 0;
     let innH = 0, innHR = 0, innBB = 0, innHBP = 0, innSO = 0;
@@ -4182,7 +4332,7 @@ function getBatterLineupContext() {
 
 const BATTER_LEAGUE_ENV = {
   NPB: { bbBase: 0.082, hbpRate: 0.009, kBase: 0.210, hrScale: 1.00, babipBase: 0.296, doubleBase: 0.160 },
-  MLB: { bbBase: 0.090, hbpRate: 0.011, kBase: 0.222, hrScale: 1.15, babipBase: 0.298, doubleBase: 0.175 }
+  MLB: { bbBase: 0.086, hbpRate: 0.011, kBase: 0.230, hrScale: 1.38, babipBase: 0.294, doubleBase: 0.184 }
 };
 
 function clampBatterRate(v, min, max) {
@@ -4741,6 +4891,402 @@ function simulateDefense(inningRatio, targetStats = (typeof player !== "undefine
   return { isError, matchCS };
 }
 
+// ============================================================================
+// 二刀流：DH制判定（2027年セ・リーグDH制対応）＆ 独立打撃試合シミュレーション
+// ============================================================================
+const TWO_WAY_NPB_PACIFIC_KEYS = ["H", "F", "M", "E", "B", "L"];
+const TWO_WAY_NPB_CENTRAL_KEYS = ["YG", "T", "D", "DB", "C", "S"];
+
+function hasLeagueDhRule(p = player) {
+  if (!p) return true;
+  const lg = p.leagueMode || "NPB";
+  if (["MLB", "KBO", "CPBL", "JP_INDIE", "NPB_FARM_EXP"].includes(lg)) return true;
+  if (lg === "NPB") {
+    if (TWO_WAY_NPB_PACIFIC_KEYS.includes(p.teamKey)) return true;
+    if (TWO_WAY_NPB_CENTRAL_KEYS.includes(p.teamKey)) return (p.calendarYear || 2026) >= 2027;
+    if (typeof teamsData !== "undefined" && teamsData[p.teamKey] && teamsData[p.teamKey].league === "セ") {
+      return (p.calendarYear || 2026) >= 2027;
+    }
+    return true;
+  }
+  return true;
+}
+
+function getTwoWayEffectiveBatStats(isFarm = false) {
+  const raw = (player && player.batStats) ? player.batStats : { contact: 45, power: 45, eye: 45, speed: 45, arm: 55, defense: 45 };
+  const keys = ["contact", "power", "eye", "speed", "arm", "defense"];
+  const slumpMults = typeof getSeasonSlumpStatMultipliers === "function" ? getSeasonSlumpStatMultipliers(player) : null;
+  if (!player || player.leagueMode !== "MLB") {
+    let proAdapt = 1.0;
+    const isForeignNonMlb = typeof isForeignPlayerInLeague === "function"
+      ? isForeignPlayerInLeague(player, player.leagueMode)
+      : (player && player.nationality === "USA" && !player.hasNpbDomesticForeignExempt);
+    if (isForeignNonMlb) {
+      const p0 = ((raw.contact || 45) + (raw.eye || 45)) >= 125 ? 0.08 : 0.14;
+      const tAsia = Math.max(1, (player && player.asiaYearsCount) || 1);
+      proAdapt = Math.max(0.84, 1.0 - p0 * Math.exp(-0.95 * (tAsia - 1)));
+    } else if (((player && player.proYear) || 1) <= 5 && !(player && player.hasPlayedMLB)) {
+      const npbProf = (player && player.npbAdaptationProfile) || (typeof initNPBAdaptationProfile === "function" ? initNPBAdaptationProfile("高卒") : { P0: 0.12, k: 0.7 });
+      const tPro = Math.max(1, (player && player.proYear) || 1);
+      proAdapt = Math.max(0.80, 1.0 - npbProf.P0 * Math.exp(-npbProf.k * (tPro - 1)));
+    }
+    const rust = (player && player.npbReturnRustMult) ?? 1.0;
+    const out = {};
+    keys.forEach(k => {
+      const sMult = (slumpMults && slumpMults[k]) ? slumpMults[k] : 1.0;
+      out[k] = Math.max(15, (Number(raw[k]) || 45) * proAdapt * rust * sMult);
+    });
+    return out;
+  }
+
+  const prof = typeof initMLBAdaptationProfile === "function"
+    ? initMLBAdaptationProfile()
+    : { P0: 0.16, k: 0.85, maxCap: 0.98 };
+  const fallbackMajorYrs = (player.mlbServiceDays || 0) > 0
+    ? Math.max(1, Math.ceil((player.mlbServiceDays || 0) / 172))
+    : Math.max(1, player.mlbYearsCount || 1);
+  const t = isFarm
+    ? Math.max(1, player.mlbYearsCount || 1)
+    : Math.max(1, (typeof player.mlbMajorSeasonsCount === "number" && player.mlbMajorSeasonsCount > 0) ? player.mlbMajorSeasonsCount : fallbackMajorYrs);
+  const rawAdapt = 1.0 - prof.P0 * Math.exp(-prof.k * (t - 1));
+  const scoutPen = (!isFarm && t === 2) ? (player.mlbScoutingPenalty || 0) : 0;
+  const adapt = Math.max(0.72, Math.min(prof.maxCap, rawAdapt) - scoutPen);
+
+  if (isFarm) {
+    const farmAdapt = 1.0 - (1.0 - adapt) * 0.45;
+    const outFarm = {};
+    keys.forEach(k => {
+      const sMult = (slumpMults && slumpMults[k]) ? slumpMults[k] : 1.0;
+      outFarm[k] = Math.max(15, (Number(raw[k]) || 45) * farmAdapt * sMult);
+    });
+    return outFarm;
+  }
+
+  const mlbBatL = { contact: 0.94, power: 0.91, eye: 0.93, speed: 0.97, defense: 0.98, arm: 0.98 };
+  const outMlb = {};
+  keys.forEach(k => {
+    const sMult = (slumpMults && slumpMults[k]) ? slumpMults[k] : 1.0;
+    outMlb[k] = Math.max(15, (Number(raw[k]) || 45) * (mlbBatL[k] ?? 0.95) * adapt * sMult);
+  });
+  return outMlb;
+}
+
+function getTwoWayBatterLineupContext(targetBatStats, isFarm = false) {
+  if (isFarm) {
+    return { spot: 4, fivePaProb: 0.25, threePaProb: 0.10, rispProb: 0.30 };
+  }
+  const s = (player && player.batStats) || {};
+  const trust = (player && player.managerTrust) || 50;
+  const contact = Number(s.contact) || 50;
+  const power = Number(s.power) || 50;
+  const eye = Number(s.eye) || 50;
+  const speed = Number(s.speed) || 50;
+  const c1 = targetBatStats || {};
+  const ab1 = c1.ab || 0;
+  const teamG1 = Math.max(1, (player && player.current1 && player.current1.teamG) || c1.teamG || 1);
+  const r1 = ab1 >= 1 && typeof calcRates === "function" ? calcRates(c1) : { avg: "0", obp: "0", ops: "0" };
+  const avg1 = parseFloat(r1.avg) || 0;
+  const obp1 = parseFloat(r1.obp) || 0;
+  const ops1 = parseFloat(r1.ops) || 0;
+  const isMLB = player && player.leagueMode === "MLB";
+
+  if (ab1 >= 60 && avg1 < 0.190 && ops1 < (isMLB ? 0.750 : 0.720)) {
+    return { spot: 8, fivePaProb: 0.04, threePaProb: 0.68, rispProb: 0.21 };
+  }
+  const demoteFromCleanup = ab1 >= 60 && avg1 < 0.210 && ops1 < (isMLB ? 0.810 : 0.780);
+  const blockLeadoff = ab1 >= 60 && avg1 < 0.220 && obp1 < 0.310;
+  const breakoutLeadoff = ab1 >= 80 && !blockLeadoff && speed >= 62 && (avg1 >= 0.275 || obp1 >= 0.360) && (c1.hr || 0) < 18 && ops1 < 0.860;
+  const breakoutCleanup = ab1 >= 80 && !demoteFromCleanup && (ops1 >= 0.840 || (avg1 >= 0.250 && (c1.hr || 0) >= Math.max(12, Math.round(teamG1 * 0.16))));
+  const batScore = contact * 0.45 + power * 0.35 + eye * 0.20;
+
+  if (!blockLeadoff && ((speed >= 66 && (contact >= 56 || eye >= 60) && power < 70 && trust >= 52) || breakoutLeadoff)) {
+    return { spot: 1, fivePaProb: 0.46, threePaProb: 0.03, rispProb: 0.20 };
+  }
+  if (!demoteFromCleanup && (((batScore >= 60 && trust >= 50) || (power >= 68 && trust >= 48)) || breakoutCleanup)) {
+    return { spot: 4, fivePaProb: 0.28, threePaProb: 0.08, rispProb: 0.28 };
+  }
+  if ((batScore >= 50 && trust >= 42) || demoteFromCleanup) {
+    return { spot: 6, fivePaProb: 0.12, threePaProb: 0.28, rispProb: 0.24 };
+  }
+  return { spot: 8, fivePaProb: 0.04, threePaProb: 0.68, rispProb: 0.21 };
+}
+
+function processTwoWayBatterGame(targetBatStats, isFarm = false, options = {}) {
+  if (!player || !player.batStats || !targetBatStats || typeof targetBatStats !== "object") return false;
+  const useDh = Boolean(options && options.useDh);
+  const isPitchDay = Boolean(options && options.isPitchDay);
+  const resolvedMode = (options && typeof options.mode === "string")
+    ? options.mode
+    : (isFarm ? "FARM" : (isPitchDay ? "PITCH_1" : "REST_1"));
+
+  targetBatStats.g = (Number(targetBatStats.g) || 0) + 1;
+  const curTeamG = isFarm ? (player.current2?.teamG || 0) : (player.current1?.teamG || 0);
+  targetBatStats.teamG = Math.max(Number(targetBatStats.teamG) || 0, curTeamG, targetBatStats.g);
+
+  const s = getTwoWayEffectiveBatStats(isFarm);
+  const lineup = getTwoWayBatterLineupContext(targetBatStats, isFarm);
+
+  let atBatsToday = 4;
+  const paRoll = Math.random();
+  if (isPitchDay && !useDh) {
+    // 非DHリーグの先発登板日：降板タイミングを考慮しつつ打者として3〜5打席
+    if (paRoll < 0.07) atBatsToday = 5;
+    else if (paRoll < 0.52) atBatsToday = 3;
+    else atBatsToday = 4;
+  } else {
+    let fivePaProb = lineup.fivePaProb || 0;
+    let threePaProb = lineup.threePaProb || 0;
+    if (!isFarm && resolvedMode === "REST_1" && (((s.contact || 50) + (s.power || 50)) / 2) < 58) {
+      fivePaProb = Math.min(fivePaProb, 0.05);
+      threePaProb = Math.max(threePaProb, 0.45);
+    }
+    if (paRoll < fivePaProb) {
+      atBatsToday = 5;
+    } else if (paRoll < fivePaProb + threePaProb || ((player.managerTrust || 50) < 30 && Math.random() < 0.25)) {
+      atBatsToday = 3;
+    }
+  }
+
+  const rawCondMod = (conditionData[player.conditionIdx]?.mod ?? 1.0) + getSeasonTraitMod(player.current1?.teamG || 0);
+  const batsHand = player.bats || player.batHand || "R";
+  const condMod = (batsHand === "S" && rawCondMod < 1.0)
+    ? (1.0 - (1.0 - rawCondMod) * 0.75)
+    : rawCondMod;
+  const effCondBat = 1.0 + (condMod - 1.0) * 0.40;
+  const batWalkHandMod = batsHand === "L" ? 1.02 : 1.0;
+  const batHrHandMod = batsHand === "R" ? 1.02 : (batsHand === "L" ? 0.985 : 1.0);
+  const batBabipHandBonus = batsHand === "L" ? 0.008 : 0;
+
+  const isMLB = player.leagueMode === "MLB";
+  const ballEnv = !isFarm ? getLeagueBallEnvironment() : 1.0;
+  const mLvlBat = (isFarm && isMLB) ? getMlbMinorLevel(player) : "3A";
+  const batTierKey = isFarm ? (isMLB ? mLvlBat : (player.leagueMode || "NPB")) : (player.leagueMode || "NPB");
+  const batTierProf = getLeagueTierProfile(batTierKey);
+  const isNonMlbFarm = isFarm && !isMLB;
+  const useDirectEnv = !isFarm && (player.leagueMode === "NPB" || isMLB);
+  const tierWalkMod = useDirectEnv ? 1.0 : (batTierProf.batWalk * (isNonMlbFarm ? 1.08 : 1.0));
+  const tierSoMod = useDirectEnv ? 1.0 : (batTierProf.batSo * (isNonMlbFarm ? 0.88 : 1.0));
+  const tierBabipMod = useDirectEnv ? 1.0 : (batTierProf.batBabip * (isNonMlbFarm ? 1.06 : 1.0));
+  const tierHrMod = useDirectEnv ? 1.0 : (batTierProf.batHr * (isNonMlbFarm ? 1.06 : 1.0));
+  const pf = getMatchParkFactors(isFarm);
+
+  let contactFatigueMod = 1.0;
+  let twoWayKFatigueMod = 1.0;
+  let twoWayBabipFatigueDelta = 0;
+  if (!isFarm && resolvedMode !== "DH_ONLY") {
+    if (resolvedMode === "PITCH_1") {
+      contactFatigueMod = 0.94;
+      twoWayKFatigueMod = 1.10;
+      twoWayBabipFatigueDelta = -0.010;
+    } else if (resolvedMode === "REST_1" && (player.current1?.g || 0) >= 1) {
+      contactFatigueMod = 0.96;
+      twoWayKFatigueMod = 1.05;
+      twoWayBabipFatigueDelta = -0.006;
+    }
+  }
+  const effContact = (s.contact || 50) * contactFatigueMod;
+  const effPower = (s.power || 50);
+  const effEye = Number.isFinite(Number(s.eye)) ? Number(s.eye) : 50;
+  const effSpeed = s.speed || 50;
+
+  const leagueEnv = (!isFarm && isMLB) ? BATTER_LEAGUE_ENV.MLB : BATTER_LEAGUE_ENV.NPB;
+  const baseRates = calcBatterRates({ contact: effContact, power: effPower, eye: effEye }, leagueEnv);
+
+  const isJpIndieB = player.leagueMode === "JP_INDIE";
+  const maxWalkCap = isJpIndieB ? 0.260 : 0.220;
+  const maxBabipCap = isJpIndieB ? (batTierProf.tier === 1 ? 0.485 : 0.435) : Math.min(0.365, baseRates.babipNonHr + 0.030);
+  const effMaxBabipCap = isJpIndieB ? maxBabipCap : Math.min(0.372, baseRates.babipNonHr + 0.036);
+
+  const slumpBatKind = player.seasonSlump ? player.seasonSlump.kind : "";
+  const slumpBatKMod = slumpBatKind === "BAT_CONTACT" ? 1.05 : 1.0;
+  const slumpBatHrMod = slumpBatKind === "BAT_POWER" ? 0.88 : (slumpBatKind === "INJURY_AFTEREFFECT" ? 0.95 : 1.0);
+  const slumpBatBabipBonus = slumpBatKind === "BAT_CONTACT" ? -0.012 : (slumpBatKind === "INJURY_AFTEREFFECT" ? -0.005 : 0);
+  const sVarB = getEffectiveSeasonVariance(player);
+  const sScoB = getSeasonScoutingMods(player, isFarm);
+
+  const tryTwoWaySteal = () => {
+    const rawSpd = Number(player.batStats.speed) || 40;
+    const age = player.age || 25;
+    let attemptProb = 0;
+    if (effSpeed > 38) attemptProb = Math.pow(effSpeed - 38, 1.42) * 0.092;
+    if (isPitchDay) attemptProb *= 0.45;
+    if (isMLB) attemptProb *= 1.12;
+    if (age >= 33) attemptProb *= Math.max(0.55, 1.0 - (age - 32) * 0.06);
+    if (effPower >= 75) attemptProb *= (effSpeed >= 75 ? 1.0 : 0.78);
+    attemptProb = Math.min(isMLB ? 33.0 : 30.0, attemptProb);
+    if (Math.random() * 100 < attemptProb) {
+      const successRate = Math.min(86, Math.max(55, 55 + (rawSpd - 40) * 0.55));
+      if (Math.random() * 100 < successRate) {
+        targetBatStats.sb = (targetBatStats.sb || 0) + 1;
+        player.fanSupport = Math.min(100, (player.fanSupport || 50) + 0.12);
+      } else {
+        targetBatStats.batterCs = (targetBatStats.batterCs || 0) + 1;
+      }
+    }
+  };
+
+  for (let i = 0; i < atBatsToday; i++) {
+    const isRisp = Math.random() < (lineup.rispProb || 0.24);
+    const curOps = targetBatStats.ab >= 60 && typeof calcRates === "function" ? (parseFloat(calcRates(targetBatStats).ops) || 0) : 0;
+    const isCleanUpMarked = !isFarm && lineup.spot === 4 && (s.power >= 72 || curOps >= 0.850) && Math.random() < 0.28;
+    const markBB = isCleanUpMarked ? 1.24 : 1.0;
+    const markHR = isCleanUpMarked ? 0.90 : 1.0;
+
+    const walkProb = clampBatterRate(
+      baseRates.bbRate * effCondBat * tierWalkMod * pf.bb * markBB * batWalkHandMod * sScoB.bbMult,
+      0.025,
+      maxWalkCap
+    );
+    const hbpProb = baseRates.hbpRate;
+    const strikeoutProb = clampBatterRate(
+      (baseRates.kRate / effCondBat) * tierSoMod * slumpBatKMod * sScoB.kMult * twoWayKFatigueMod,
+      0.055,
+      0.450
+    );
+    const bipRate = Math.max(0.25, 1.0 - walkProb - hbpProb - strikeoutProb);
+    const effHrPerBip = clampBatterRate(
+      baseRates.hrPerBip * effCondBat * pf.hr * ballEnv * tierHrMod * markHR * batHrHandMod * slumpBatHrMod * sVarB.hrMult * sScoB.hrMult,
+      0.001,
+      isJpIndieB ? 0.280 : 0.240
+    );
+    const hrRate = Math.min(bipRate * 0.50, bipRate * effHrPerBip);
+    const nonHrBipRate = Math.max(0, bipRate - hrRate);
+    const effBabipNonHr = clampBatterRate(
+      baseRates.babipNonHr * effCondBat * pf.single * ballEnv * tierBabipMod + batBabipHandBonus + slumpBatBabipBonus + sVarB.babipDelta + sScoB.babipDelta + twoWayBabipFatigueDelta,
+      0.165,
+      effMaxBabipCap
+    );
+    const nonHrHitRate = nonHrBipRate * effBabipNonHr;
+
+    const roll = Math.random();
+    if (roll < walkProb) {
+      targetBatStats.bb = (targetBatStats.bb || 0) + 1;
+      if (isRisp && Math.random() < 0.025) {
+        targetBatStats.rbi = (targetBatStats.rbi || 0) + 1;
+      } else {
+        tryTwoWaySteal();
+      }
+      continue;
+    }
+    if (roll < walkProb + hbpProb) {
+      targetBatStats.hbp = (targetBatStats.hbp || 0) + 1;
+      if (isRisp && Math.random() < 0.025) {
+        targetBatStats.rbi = (targetBatStats.rbi || 0) + 1;
+      }
+      continue;
+    }
+    if (roll < walkProb + hbpProb + strikeoutProb) {
+      targetBatStats.ab = (targetBatStats.ab || 0) + 1;
+      if (isRisp) targetBatStats.rispAb = (targetBatStats.rispAb || 0) + 1;
+      targetBatStats.so = (targetBatStats.so || 0) + 1;
+      continue;
+    }
+    if (roll < walkProb + hbpProb + strikeoutProb + hrRate) {
+      targetBatStats.ab = (targetBatStats.ab || 0) + 1;
+      targetBatStats.h = (targetBatStats.h || 0) + 1;
+      if (isRisp) {
+        targetBatStats.rispAb = (targetBatStats.rispAb || 0) + 1;
+        targetBatStats.rispH = (targetBatStats.rispH || 0) + 1;
+      }
+      targetBatStats.hr = (targetBatStats.hr || 0) + 1;
+      targetBatStats.tb = (targetBatStats.tb || 0) + 4;
+      const onFirstProb = lineup.spot === 4 ? 0.20 : 0.14;
+      targetBatStats.rbi = (targetBatStats.rbi || 0) + rollRispHitRbi("HR", isRisp, onFirstProb);
+      if (!isFarm) {
+        player.managerTrust = Math.min(100, (player.managerTrust || 50) + 0.12);
+        player.fanSupport = Math.min(100, (player.fanSupport || 50) + 0.18);
+      }
+      continue;
+    }
+    if (roll < walkProb + hbpProb + strikeoutProb + hrRate + nonHrHitRate) {
+      targetBatStats.ab = (targetBatStats.ab || 0) + 1;
+      targetBatStats.h = (targetBatStats.h || 0) + 1;
+      if (isRisp) {
+        targetBatStats.rispAb = (targetBatStats.rispAb || 0) + 1;
+        targetBatStats.rispH = (targetBatStats.rispH || 0) + 1;
+      }
+      if (!isFarm) {
+        player.managerTrust = Math.min(100, (player.managerTrust || 50) + 0.04);
+        player.fanSupport = Math.min(100, (player.fanSupport || 50) + 0.03);
+      }
+      const xbhRoll = Math.random() * 100;
+      const tripleShare = Math.max(0.3, (effSpeed - 48) * 0.075 * pf.xbh * sVarB.xbhMult);
+      const doubleShare = clampBatterRate(baseRates.doubleRatio * pf.xbh * sVarB.xbhMult, 0.08, 0.35) * 100;
+      const onFirstProb = lineup.spot === 4 ? 0.20 : 0.14;
+      if (xbhRoll < tripleShare) {
+        targetBatStats.triple = (targetBatStats.triple || 0) + 1;
+        targetBatStats.tb = (targetBatStats.tb || 0) + 3;
+        targetBatStats.rbi = (targetBatStats.rbi || 0) + rollRispHitRbi("3B", isRisp, onFirstProb);
+      } else if (xbhRoll < tripleShare + doubleShare) {
+        targetBatStats.double = (targetBatStats.double || 0) + 1;
+        targetBatStats.tb = (targetBatStats.tb || 0) + 2;
+        targetBatStats.rbi = (targetBatStats.rbi || 0) + rollRispHitRbi("2B", isRisp, onFirstProb);
+      } else {
+        targetBatStats.tb = (targetBatStats.tb || 0) + 1;
+        targetBatStats.rbi = (targetBatStats.rbi || 0) + rollRispHitRbi("1B", isRisp);
+        tryTwoWaySteal();
+      }
+      continue;
+    }
+
+    const outRoll = Math.random() * 100;
+    const sfProb = clampBatterRate(3.4 + (effPower - 55) * 0.03, 2.2, 5.0);
+    if (isRisp && outRoll < sfProb) {
+      targetBatStats.sf = (targetBatStats.sf || 0) + 1;
+      targetBatStats.rbi = (targetBatStats.rbi || 0) + 1;
+      continue;
+    }
+    targetBatStats.ab = (targetBatStats.ab || 0) + 1;
+    if (isRisp) targetBatStats.rispAb = (targetBatStats.rispAb || 0) + 1;
+    const flyBallModifier = Math.max(0.65, 1.12 - Math.max(0, effPower - 50) * 0.007);
+    const gdpHandMod = batsHand === "L" ? 0.95 : 1.0;
+    const gdpProb = Math.max(1.0, (6.5 - (effSpeed * 0.055)) * flyBallModifier * gdpHandMod);
+    if (outRoll >= sfProb && outRoll < sfProb + gdpProb) {
+      targetBatStats.gdp = (targetBatStats.gdp || 0) + 1;
+    } else if (isRisp && outRoll >= 20 && outRoll < 22.8) {
+      targetBatStats.rbi = (targetBatStats.rbi || 0) + 1;
+    }
+  }
+
+  // ポジション出場数・守備処理（DH時は守備機会・UZR変動なし、非DH登板日はマウンド上のため野手守備なし）
+  if (useDh) {
+    targetBatStats.dhG = (Number.isFinite(Number(targetBatStats.dhG)) ? Number(targetBatStats.dhG) : 0) + 1;
+  } else if (!isPitchDay) {
+    const fieldPos = ["OF", "1B", "3B"].includes(player.batPosKey) ? player.batPosKey : "OF";
+    if (typeof recordBatterPosGame === "function") {
+      recordBatterPosGame(targetBatStats, fieldPos);
+    }
+    const cfg = DEFENSE_POSITION_CONFIG[fieldPos] || DEFENSE_POSITION_CONFIG.OF;
+    if (!Number.isFinite(Number(targetBatStats.e))) targetBatStats.e = 0;
+    if (!Number.isFinite(Number(targetBatStats.uzr))) targetBatStats.uzr = 0;
+    const defStat = clampDefenseStatValue(player.batStats.defense, 50);
+    let isError = false;
+    const errorProb = Math.max(0, (105 - defStat) * cfg.errScale);
+    if (Math.random() * 100 < errorProb) {
+      targetBatStats.e++;
+      isError = true;
+    }
+    const effDef = getEffectiveDefenseRating(player.batStats, fieldPos, "");
+    let annualBaseUzr = 0;
+    if (effDef >= 50) {
+      annualBaseUzr = (effDef - 50) * 0.38;
+    } else {
+      const defGap = 50 - effDef;
+      annualBaseUzr = -(defGap * 0.38 + Math.pow(defGap, 1.42) * 0.082);
+    }
+    const perGameBase = annualBaseUzr / DEFENSE_BASE_GAMES_NPB;
+    const avgErrProbPerGame = ((105 - 50) * cfg.errScale) / 100;
+    const errBaselineCredit = avgErrProbPerGame * DEFENSE_RAW_ERROR_PENALTY;
+    const errActualPenalty = isError ? DEFENSE_RAW_ERROR_PENALTY : 0;
+    const matchNoise = (Math.random() * 0.1) - 0.05;
+    const matchUzr = (perGameBase + errBaselineCredit - errActualPenalty + matchNoise) * cfg.uzrMult;
+    if (Number.isFinite(matchUzr)) {
+      targetBatStats.uzr += matchUzr;
+    }
+  }
+  return true;
+}
+
 /**
  * プレイヤーの現在の立場（投手/野手・1軍/2軍・シーズン中/終了時）に応じて発生可能なイベントプールを返す。
  */
@@ -4880,7 +5426,7 @@ async function processMonthChunk(skipEvent = false) {
     player._freshAsIkuseiBoostScore = 0;
     player._farmMonthlyMvpPromoBonus = 0;
     if (player.leagueMode === "NPB") {
-      const ovrOpen = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 50;
+      const ovrOpen = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 50);
       const bgOpen = (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory) ? String(amateur.backgroundHistory) : "";
       const isHsOpen = bgOpen === "高卒" || (bgOpen.includes("高卒") && !bgOpen.includes("大卒") && !bgOpen.includes("社会人") && !bgOpen.includes("独立"));
       if ((player.proYear || 1) === 1 && (isHsOpen || player.isIkusei) && ovrOpen < 50 && !player.isGenius && !player._npbIsFirstTeam) {
@@ -4980,10 +5526,108 @@ async function processMonthChunk(skipEvent = false) {
     }
     if (player.injuryGamesLeft > 0) {
       if (isP) player._rpConsecutiveGames = 0;
+      const isTwoWayDhEligibleNow = isP
+        && typeof isTwoWayActive === "function"
+        && isTwoWayActive(player)
+        && typeof hasLeagueDhRule === "function"
+        && hasLeagueDhRule(player);
+      if (
+        isTwoWayDhEligibleNow
+        && (player.twoWayDhOnlyGamesLeft || 0) <= 0
+        && (player._twoWayDhOnlyTriggerAt || 0) > 0
+        && player.injuryGamesLeft <= player._twoWayDhOnlyTriggerAt
+        && isTwoWayElbowShoulderInjury(player)
+      ) {
+        player._twoWayDhOnlyTriggerAt = 0;
+        let dhChoice = "dh_only";
+        if (!skipEvent && typeof triggerEvent === "function") {
+          const curInjLeft = player.injuryGamesLeft;
+          const shortInjLeft = Math.max(1, Math.floor(curInjLeft * 0.85));
+          dhChoice = await triggerEvent({
+            title: "🩹 【二刀流リハビリ方針】打者（DH）限定で1軍先行復帰しますか？",
+            phaseLabel: "二刀流リハビリ方針",
+            phaseIcon: "🩹",
+            tone: "teal",
+            summaryItems: [
+              { label: "残り治療期間", value: `約${curInjLeft}試合` },
+              { label: "完治専念時", value: `約${shortInjLeft}試合（短縮）`, tone: "positive" }
+            ],
+            text: "肘・肩のリハビリが折り返し地点を迎え、打撃（DH）であれば1軍での実戦出場が可能な段階まで回復しました。\n\n投手としてのリハビリを続けながらDH限定で先行復帰しますか？それとも、完治まで完全休養して投手リハビリに専念しますか？",
+            choices: [
+              {
+                label: "⚾ DH限定で1軍先行復帰する",
+                tone: "positive",
+                badges: [
+                  { text: "DH専任出場", cls: "badge-positive" },
+                  { text: "打撃疲労補正なし", cls: "badge-special" }
+                ],
+                note: "投手リハビリを続けながら、DH専任（疲労補正なし）で打席に立つ",
+                value: "dh_only"
+              },
+              {
+                label: "🏥 完治まで完全休養・リハビリに専念する",
+                tone: "neutral",
+                badges: [
+                  { text: "残り離脱約15%短縮", cls: "badge-positive" },
+                  { text: "リハビリ日数短縮", cls: "badge-special" }
+                ],
+                note: "DH出場を見送る代わりに投手リハビリへ集中し、完治・復帰時期を早める",
+                value: "full_rest"
+              }
+            ]
+          });
+        }
+        if (dhChoice === "full_rest") {
+          player.twoWayDhOnlyGamesLeft = 0;
+          player._twoWayDhOnlyDeclined = true;
+          player.injuryGamesLeft = Math.max(1, Math.floor(player.injuryGamesLeft * 0.85));
+          if ((player.pendingRehabGames || 0) > 0) {
+            const rehabCut = Math.min(3, Math.max(2, Math.round(player.pendingRehabGames * 0.15)));
+            player.pendingRehabGames = Math.max(1, player.pendingRehabGames - rehabCut);
+            player._twoWayDhOnlyRehabCut = rehabCut;
+          }
+          injuryLogArr.push("🏥 完治優先を選択し、完全休養で投手リハビリに専念（復帰時期が短縮）。");
+        } else {
+          player.twoWayDhOnlyGamesLeft = player.injuryGamesLeft;
+          player._twoWayDhOnlyDeclined = false;
+          if (!player._twoWayDhOnlyNotified) {
+            player._twoWayDhOnlyNotified = true;
+            injuryLogArr.push("🩹 投手リハビリ中だが、打者（DH）限定で1軍先行復帰！");
+            if (typeof recordSeasonHighlight === "function") {
+              recordSeasonHighlight("🩹 投手リハビリ中だが、打者（DH）限定で1軍先行復帰！", { priority: "S", type: "promotion" });
+            }
+          }
+        }
+      }
+      const isDhOnlyRecoveryToday = isTwoWayDhEligibleNow && (player.twoWayDhOnlyGamesLeft || 0) > 0;
       player.injuryGamesLeft--;
       player.seasonInjuryGames = (player.seasonInjuryGames || 0) + 1;
-      // NPB 故障者特例措置（負傷発生時点で1軍登録中だった場合は最大60日・シーズン上限145日以内でFA日数を救済加算）
-      if (player.leagueMode === "NPB" && !player.isIkusei && player._npbIsFirstTeam && !(player._nageMasshoLockGames > 0) && (player._seasonInjuryRehabRegDays || 0) < 60) {
+      if (isDhOnlyRecoveryToday) {
+        addFirstTeamRegDay(1);
+        if (!player.batCurrent1) player.batCurrent1 = createStatObject(false);
+        updateCondition();
+        processTwoWayBatterGame(player.batCurrent1, false, { useDh: true, isPitchDay: false, mode: "DH_ONLY" });
+        player.twoWayDhOnlyGamesLeft = Math.max(0, (player.twoWayDhOnlyGamesLeft || 0) - 1);
+        const prevInjLeft = player.injuryGamesLeft;
+        const prevInjSev = player.injurySeverity;
+        const prevPendRehab = player.pendingRehabGames;
+        const prevPendTier = player.pendingRehabTier;
+        const prevLastId = player.lastInjuryId;
+        const prevLastName = player.lastInjuryName;
+        const dhInjMsg = checkInjury(0.25, { overworkBoost: false });
+        if (dhInjMsg) {
+          injuryLogArr.push(dhInjMsg);
+          if ((player.injuryGamesLeft || 0) < prevInjLeft) {
+            player.injuryGamesLeft = prevInjLeft;
+            player.injurySeverity = prevInjSev;
+            player.pendingRehabGames = prevPendRehab;
+            player.pendingRehabTier = prevPendTier;
+            player.lastInjuryId = prevLastId;
+            player.lastInjuryName = prevLastName;
+          }
+        }
+      } else if (player.leagueMode === "NPB" && !player.isIkusei && player._npbIsFirstTeam && !(player._nageMasshoLockGames > 0) && (player._seasonInjuryRehabRegDays || 0) < 60) {
+        // NPB 故障者特例措置（負傷発生時点で1軍登録中だった場合は最大60日・シーズン上限145日以内でFA日数を救済加算）
         player._seasonInjuryRehabRegDays = (player._seasonInjuryRehabRegDays || 0) + 1;
         addFirstTeamRegDay(1);
       }
@@ -5001,8 +5645,27 @@ async function processMonthChunk(skipEvent = false) {
         if ((player.pendingRehabGames || 0) > 0) {
           player._pendingAftereffectCheck = { sev: prevInjSev, days: prevInjDays };
           const rStartMsg = startRehabAssignment(player.pendingRehabTier || (player.pendingRehabGames >= 20 ? "MAJOR" : "MODERATE"));
+          if ((player._twoWayDhOnlyRehabCut || 0) > 0 && (player.rehabGamesLeft || 0) > 1) {
+            player.rehabGamesLeft = Math.max(1, player.rehabGamesLeft - player._twoWayDhOnlyRehabCut);
+            player._twoWayDhOnlyRehabCut = 0;
+          }
           if (rStartMsg) injuryLogArr.push(rStartMsg);
+          if (isTwoWayDhEligibleNow && !player._twoWayDhOnlyDeclined && (player.rehabGamesLeft || 0) > 0 && isTwoWayElbowShoulderInjury(player)) {
+            player.twoWayDhOnlyGamesLeft = Math.max(player.twoWayDhOnlyGamesLeft || 0, player.rehabGamesLeft);
+            if (!player._twoWayDhOnlyNotified) {
+              player._twoWayDhOnlyNotified = true;
+              injuryLogArr.push("🩹 投手リハビリ中だが、打者（DH）限定で1軍先行復帰！");
+              if (typeof recordSeasonHighlight === "function") {
+                recordSeasonHighlight("🩹 投手リハビリ中だが、打者（DH）限定で1軍先行復帰！", { priority: "S", type: "promotion" });
+              }
+            }
+          }
         } else {
+          player.twoWayDhOnlyGamesLeft = 0;
+          player._twoWayDhOnlyTriggerAt = 0;
+          player._twoWayDhOnlyNotified = false;
+          player._twoWayDhOnlyDeclined = false;
+          player._twoWayDhOnlyRehabCut = 0;
           if (typeof recordSeasonHighlight === "function" && !tjMsg) {
             recordSeasonHighlight(
               prevInjSev === "SEVERE" ? "大ケガからの治療を終え実戦復帰" : "ケガが癒え実戦復帰",
@@ -5027,7 +5690,28 @@ async function processMonthChunk(skipEvent = false) {
     let injParticipationWeight = 1.0;
     let pitchedWithOverworkBoost = false;
     if (isP) {
+      const isTwoWayDhOnlyMode = typeof isTwoWayActive === "function"
+        && isTwoWayActive(player)
+        && typeof hasLeagueDhRule === "function"
+        && hasLeagueDhRule(player)
+        && (player.twoWayDhOnlyGamesLeft || 0) > 0;
+      if (isTwoWayDhOnlyMode) {
+        player._rpConsecutiveGames = 0;
+        addFirstTeamRegDay();
+        if (!player.batCurrent1) player.batCurrent1 = createStatObject(false);
+        processTwoWayBatterGame(player.batCurrent1, false, { useDh: true, isPitchDay: false, mode: "DH_ONLY" });
+        player.twoWayDhOnlyGamesLeft = Math.max(0, (player.twoWayDhOnlyGamesLeft || 0) - 1);
+        injParticipationWeight = 0.35;
+      } else {
       const pApp = determinePitcherAppearance();
+      const twoWayCanBatToday = typeof isTwoWayActive === "function"
+        && isTwoWayActive(player)
+        && (player.injuryGamesLeft || 0) <= 0
+        && (player.rehabGamesLeft || 0) <= 0;
+      if (twoWayCanBatToday) {
+        if (!player.batCurrent1) player.batCurrent1 = createStatObject(false);
+        if (!player.batCurrent2) player.batCurrent2 = createStatObject(false);
+      }
       if (pApp === "PITCH_1") {
         player._rpConsecutiveGames = (player._rpLastPitchTeamG === (player.current1.teamG - 1))
           ? ((player._rpConsecutiveGames || 0) + 1)
@@ -5068,6 +5752,20 @@ async function processMonthChunk(skipEvent = false) {
           }
         }
         injParticipationWeight = 1.0;
+        if (twoWayCanBatToday && didStartGame) {
+          const dhRuleToday = hasLeagueDhRule(player);
+          if (dhRuleToday) {
+            const recTw = player.stats?.recovery ?? 50;
+            const condPenTw = (player.conditionIdx || 2) >= 4 ? 0.14 : ((player.conditionIdx || 2) === 3 ? 0.05 : 0);
+            const recAdjTw = Math.max(-0.15, Math.min(0.08, (recTw - 55) * 0.004));
+            const pitchDayDhProb = Math.max(0.55, Math.min(0.90, 0.80 + recAdjTw - condPenTw));
+            if (Math.random() < pitchDayDhProb) {
+              processTwoWayBatterGame(player.batCurrent1, false, { useDh: true, isPitchDay: true, mode: "PITCH_1" });
+            }
+          } else {
+            processTwoWayBatterGame(player.batCurrent1, false, { useDh: false, isPitchDay: true, mode: "PITCH_1" });
+          }
+        }
       } else if (pApp === "PITCH_2") {
         player._rpConsecutiveGames = 0;
         dnpCount++;
@@ -5084,12 +5782,43 @@ async function processMonthChunk(skipEvent = false) {
         injParticipationWeight = mSchedOkP ? 1.0 : 0.1;
       } else if (pApp === "REST_1") {
         player._rpConsecutiveGames = 0;
-        if ((player._nageMasshoLockGames || 0) > 0) {
+        const isNageMasshoLockedToday = (player._nageMasshoLockGames || 0) > 0;
+        if (isNageMasshoLockedToday) {
           player._nageMasshoLockGames--;
         } else {
           addFirstTeamRegDay();
         }
         injParticipationWeight = 0.1;
+        if (twoWayCanBatToday && !isNageMasshoLockedToday) {
+          const useDhToday = hasLeagueDhRule(player);
+          const daysSinceSpStart = (player.current1.teamG || 0) - (player._lastSpStartGameIdx ?? -99);
+          const isDayAfterSpStart = daysSinceSpStart === 1;
+          const recTw = player.stats?.recovery ?? 50;
+          const condPenTw = (player.conditionIdx || 2) >= 4 ? 0.08 : 0;
+          const mBat = typeof getTwoWayBatSeasonMetrics === "function"
+            ? getTwoWayBatSeasonMetrics(player, player.batCurrent1)
+            : { pa: 0, ops: 0, batOvr: typeof getTwoWayBatOvr === "function" ? getTwoWayBatOvr(player) : 50 };
+          let rest1BatPlayProb;
+          if (mBat.batOvr >= 72 || (mBat.pa >= 40 && mBat.ops >= 0.800)) {
+            rest1BatPlayProb = 0.92;
+          } else if (mBat.batOvr >= 60 || (mBat.pa >= 40 && mBat.ops >= 0.700)) {
+            rest1BatPlayProb = 0.76;
+          } else {
+            rest1BatPlayProb = 0.34;
+          }
+          if (!useDhToday) {
+            rest1BatPlayProb *= 0.84;
+          }
+          const recDelta = Math.max(-0.04, Math.min(0.04, (recTw - 55) * 0.002));
+          let batAppearProb = isDayAfterSpStart
+            ? (rest1BatPlayProb * 0.62 + recDelta - condPenTw)
+            : (rest1BatPlayProb + recDelta - condPenTw);
+          batAppearProb = Math.max(0.14, Math.min(0.95, batAppearProb));
+          if (Math.random() < batAppearProb) {
+            processTwoWayBatterGame(player.batCurrent1, false, { useDh: useDhToday, isPitchDay: false, mode: "REST_1" });
+            injParticipationWeight = useDhToday ? 0.55 : 0.85;
+          }
+        }
       } else {
         player._rpConsecutiveGames = 0;
         isFarmDay = true;
@@ -5097,6 +5826,10 @@ async function processMonthChunk(skipEvent = false) {
           player.managerTrust = Math.max(10, player.managerTrust - 0.03);
         }
         injParticipationWeight = 0.1;
+        if (twoWayCanBatToday && Math.random() < 0.70) {
+          processTwoWayBatterGame(player.batCurrent2, true, { useDh: hasLeagueDhRule(player), isPitchDay: false, mode: "FARM" });
+        }
+      }
       }
     } else {
       const app = determineAppearance();
@@ -5228,11 +5961,19 @@ async function processMonthChunk(skipEvent = false) {
     if (isRehabDay && player.injuryGamesLeft === 0) {
       const rehabDoneMsg = stepRehabAssignmentDay();
       if (rehabDoneMsg) injuryLogArr.push(rehabDoneMsg);
-      if ((player.rehabGamesLeft || 0) === 0 && player._pendingAftereffectCheck) {
-        const aeInfo = player._pendingAftereffectCheck;
-        delete player._pendingAftereffectCheck;
-        const aeRehabMsg = tryTriggerInjuryAftereffectSlump(aeInfo.sev, aeInfo.days);
-        if (aeRehabMsg) injuryLogArr.push(aeRehabMsg);
+      if ((player.rehabGamesLeft || 0) === 0) {
+        if ((player.twoWayDhOnlyGamesLeft || 0) > 0) {
+          player.twoWayDhOnlyGamesLeft = 0;
+          player._twoWayDhOnlyNotified = false;
+        }
+        player._twoWayDhOnlyDeclined = false;
+        player._twoWayDhOnlyRehabCut = 0;
+        if (player._pendingAftereffectCheck) {
+          const aeInfo = player._pendingAftereffectCheck;
+          delete player._pendingAftereffectCheck;
+          const aeRehabMsg = tryTriggerInjuryAftereffectSlump(aeInfo.sev, aeInfo.days);
+          if (aeRehabMsg) injuryLogArr.push(aeRehabMsg);
+        }
       }
     }
     const res = checkGrowth(isFarmDay);
@@ -5259,7 +6000,7 @@ async function processMonthChunk(skipEvent = false) {
         { month: currentMonth, priority: "A", type: promotedNow ? "promotion" : "negative" }
       );
     }
-    if (typeof shouldToastInFastForward === "function" && shouldToastInFastForward("routine_roster_move") && typeof pushGameToast === "function") {
+    if ((player.injuryGamesLeft || 0) < 30 && typeof shouldToastInFastForward === "function" && shouldToastInFastForward("routine_roster_move") && typeof pushGameToast === "function") {
       pushGameToast(
         promotedNow ? "⬆️ 1軍昇格" : "⬇️ 2軍降格",
         promotedNow ? "1軍へ昇格し出場機会を掴みました。" : "2軍へ登録抹消・再調整となりました。"
@@ -5550,7 +6291,7 @@ async function processMonthChunk(skipEvent = false) {
 
   // 3軍・育成試合ステップ卒業判定（6〜7月頃またはOVR到達時）
   if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
-    const ovrSan = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 45;
+    const ovrSan = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 45);
     if (ovrSan >= 50 || currentMonth >= 7 || (currentMonth === 6 && (ovrSan >= 46 || Math.random() < 0.70))) {
       player.farmStep = "NI_GUN";
       player.managerTrust = Math.min(100, (player.managerTrust || 40) + 3);
@@ -5775,10 +6516,21 @@ async function processMonthChunk(skipEvent = false) {
         player.fanSupport = Math.min(100, player.fanSupport + 4);
         monthLog += `<span style="color: #0369a1; font-weight: bold;">🔥【セ・パ交流戦 優勝！】${getTeamInfo(player.teamKey).name}が交流戦${ilWins}勝${ilLosses}敗で交流戦制覇！（優勝ボーナス +300万円）</span><br>`;
       }
+      const eraIlChk = isP ? parseFloat(calcPitcherRates(c1Il).era) : NaN;
+      const isSpIl = isP && (player.pitcherRole || "SP") === "SP";
+      const isCpIl = isP && player.pitcherRole === "CP";
+      const isRpIl = isP && !isSpIl && !isCpIl;
       const isAwardEligibleIl = isP
-        ? ((c1Il.ipOuts || 0) >= 90 || ((c1Il.g || 0) >= 15 && (c1Il.ipOuts || 0) >= 42))
+        ? (isSpIl
+          ? (c1Il.ipOuts || 0) >= 90
+          : (isCpIl
+            ? ((c1Il.g || 0) >= 18 && (c1Il.sv || 0) >= 10 && !isNaN(eraIlChk) && eraIlChk <= 1.20)
+            : ((c1Il.g || 0) >= 22 && (c1Il.ipOuts || 0) >= 60 && (c1Il.hld || 0) >= 14 && !isNaN(eraIlChk) && eraIlChk <= 1.00)))
         : ((c1Il.ab || 0) >= 110 && (c1Il.g || 0) >= 35);
-      if (isAwardEligibleIl && ilPerfScore >= 3 && Math.random() < (isIlChamp ? 0.55 : 0.28)) {
+      const ilAwardProb = isRpIl
+        ? (isIlChamp ? 0.22 : 0.08)
+        : (isCpIl ? (isIlChamp ? 0.40 : 0.16) : (isIlChamp ? 0.55 : 0.28));
+      if (isAwardEligibleIl && ilPerfScore >= 3 && Math.random() < ilAwardProb) {
         const ilAwardName = isIlChamp ? "交流戦MVP" : "日本生命賞（交流戦優秀選手）";
         player.funds = getFunds() + (isIlChamp ? 200 : 100);
         player.fanSupport = Math.min(100, player.fanSupport + 6);
@@ -5806,18 +6558,20 @@ async function processMonthChunk(skipEvent = false) {
       const eraNum = parseFloat(pr.era);
       const isStarterAs = (player.pitcherRole || "SP") === "SP";
       const hsTotal = (c1.sv || 0) + (c1.hld || 0);
-      byPerformance = (!isNaN(eraNum) && ((c1.ipOuts >= 150 && (eraNum <= 2.90 || c1.w >= 7)) || (c1.g >= 22 && (c1.sv >= 13 || c1.hld >= 13 || eraNum <= 2.30))));
-      isFanVote = (c1.ipOuts >= 90 || c1.g >= 18) && !isNaN(eraNum) && eraNum <= 3.70 && fanSup >= 78;
+      byPerformance = (!isNaN(eraNum) && ((c1.ipOuts >= 150 && (eraNum <= 2.85 || c1.w >= 7)) || (c1.g >= 22 && (c1.sv >= 14 || c1.hld >= 14 || eraNum <= 2.20))));
+      const fanVoteQualP = (isStarterAs ? (c1.ipOuts >= 120 && eraNum <= 3.30) : (c1.g >= 20 && eraNum <= 2.80)) && !isNaN(eraNum) && fanSup >= 82;
+      isFanVote = fanVoteQualP && (byPerformance || Math.random() < (fanSup >= 92 ? 0.65 : 0.35));
       isPlayersVote = !isNaN(eraNum) && (
         isStarterAs
           ? (c1.ipOuts >= 150 && eraNum <= 2.50)
           : (c1.g >= 22 && eraNum <= 1.90 && hsTotal >= 15)
       );
-      byTrustPick = mgrTrust >= 70 && !isNaN(eraNum) && (
+      const trustQualP = mgrTrust >= 75 && !isNaN(eraNum) && (
         isStarterAs
-          ? (c1.ipOuts >= 120 && eraNum <= 3.50)
-          : (c1.g >= 20 && eraNum <= 3.00)
+          ? (c1.ipOuts >= 150 && eraNum <= 3.15)
+          : (c1.g >= 22 && eraNum <= 2.60)
       );
+      byTrustPick = trustQualP && Math.random() < 0.40;
     } else {
       const pa1 = c1.ab + c1.bb + c1.hbp + c1.sf;
       const avg1 = c1.ab > 0 ? c1.h / c1.ab : 0;
@@ -5826,9 +6580,11 @@ async function processMonthChunk(skipEvent = false) {
       const slg1 = c1.ab > 0 ? c1.tb / c1.ab : 0;
       const ops1 = obp1 + slg1;
       byPerformance = pa1 >= 180 && (avg1 >= 0.285 || c1.hr >= 14 || ops1 >= 0.820);
-      isFanVote = pa1 >= 150 && (avg1 >= 0.260 || c1.hr >= 10 || ops1 >= 0.720) && fanSup >= 78;
+      const fanVoteQualB = pa1 >= 165 && (avg1 >= 0.268 || c1.hr >= 11 || ops1 >= 0.750) && fanSup >= 82;
+      isFanVote = fanVoteQualB && (byPerformance || Math.random() < (fanSup >= 92 ? 0.65 : 0.35));
       isPlayersVote = pa1 >= 180 && (ops1 >= 0.860 || avg1 >= 0.305 || c1.hr >= 16);
-      byTrustPick = mgrTrust >= 70 && pa1 >= 150 && (avg1 >= 0.265 || ops1 >= 0.740 || c1.hr >= 10);
+      const trustQualB = mgrTrust >= 75 && pa1 >= 165 && (avg1 >= 0.275 || ops1 >= 0.770 || c1.hr >= 12);
+      byTrustPick = trustQualB && Math.random() < 0.40;
     }
     const isManagerPick = !isFanVote && !isPlayersVote && (byPerformance || byTrustPick);
     if (isFanVote || isPlayersVote || isManagerPick) {
@@ -5897,8 +6653,17 @@ async function processMonthChunk(skipEvent = false) {
   // 🌟 フレッシュオールスター（7月・NPB支配下＋育成通算5年目以内・1軍AS未選出・出場2回未満限定）
   if (player.leagueMode === "NPB" && !player.freshAllStarCheckedThisYear && currentMonth === 7) {
     player.freshAllStarCheckedThisYear = true;
+    const c1Fr = player.career1 || {};
+    const isEstablished1stTeamFr = (player.proYear || 1) >= 2 && (
+      (player.allStarCount || 0) >= 1
+      || (player.salary || 0) >= 4000
+      || (isP
+        ? ((c1Fr.g || 0) >= 60 || (c1Fr.ipOuts || 0) >= 450)
+        : ((c1Fr.g || 0) >= 150 || (c1Fr.ab || 0) >= 400))
+    );
     const isFreshEligibleAgeYear = (player.proYear || 1) <= 5
       && !player.selectedAllStarThisYear
+      && !isEstablished1stTeamFr
       && (player.freshAllStarCount || 0) < 2
       && (player.injuryGamesLeft || 0) === 0;
     if (isFreshEligibleAgeYear) {
@@ -6615,12 +7380,16 @@ async function checkAsianLeagueForeignSlotMidSeason(prevTeamG, skipEvent = false
     // CPBL育成洋將の831大限（8月31日最終登録期限）判定
     const curTeamNameIk = getTeamInfo(player.teamKey).name;
     const c2Ik = player.current2 || {};
-    const ovrIk = getPlayerOvr(player);
+    const ovrIk = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : getPlayerOvr(player);
     let canPromoAt831 = ovrIk >= 55;
     if (!canPromoAt831) {
       if (player.isPitcher) {
         const era2 = parseFloat(calcPitcherRates(c2Ik).era);
         canPromoAt831 = (c2Ik.ipOuts || 0) >= 60 && !isNaN(era2) && era2 <= 3.10;
+        if (!canPromoAt831 && typeof isTwoWayActive === "function" && isTwoWayActive(player) && typeof getTwoWayBatSeasonMetrics === "function") {
+          const bat2Ik = getTwoWayBatSeasonMetrics(player, player.batCurrent2 || {});
+          canPromoAt831 = bat2Ik.ab >= 60 && bat2Ik.ops >= 0.780;
+        }
       } else {
         const ops2 = parseFloat(calcRates(c2Ik).ops) || 0;
         canPromoAt831 = (c2Ik.ab || 0) >= 60 && ops2 >= 0.780;
@@ -6957,8 +7726,12 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
       || recentBestMlbWar >= 1.8
       || ((player.managerTrust || 50) >= 72 && (player.fanSupport || 50) >= 65)
     );
-    const canOptionNow = typeof canOptionMlbPlayerToMinors === "function" && canOptionMlbPlayerToMinors(player);
-    const wouldTriggerDfa = !canOptionNow || (isGuaranteedMlb && (player.mlbIsVeteranFA || curSalMlb >= 60000));
+    const isMlb5YrVet = (player.mlbServiceDays || 0) >= 860 || (player.mlbMajorSeasonsCount || 0) >= 5;
+    const isMlbMajorContract = player.mlbContractType !== "MINOR_INVITE" && player.mlbContractType !== "SPLIT_CONTRACT";
+    const isMlb5YrVetProtected = isMlb5YrVet && isMlbMajorContract
+      && (Boolean(player.isMultiYearContract) || remYearsMlb >= 2 || curSalMlb >= 100000);
+    const canOptionNow = !isMlb5YrVet && typeof canOptionMlbPlayerToMinors === "function" && canOptionMlbPlayerToMinors(player);
+    const wouldTriggerDfa = !canOptionNow || isMlb5YrVetProtected || (isGuaranteedMlb && (player.mlbIsVeteranFA || curSalMlb >= 60000));
 
     // 巨額の残債を捨ててでも枠を空ける複数年契約バイアウト判定（単年契約・MLB挑戦1年目・直近好成績の単年不振は対象外）
     let isVeteranBuyoutDfa = false;
@@ -6984,6 +7757,10 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
       }
     }
 
+    // ウェーバー獲得直後の新天地では前球団の不振成績だけで翌月即再DFAせず、約28試合の評価期間を与える
+    if (player._mlbWaiverClaimGraceTeamG && curTeamG < player._mlbWaiverClaimGraceTeamG) {
+      return "";
+    }
     // 超大型契約の初年度（年俸8億円以上・残2年以上）は通常不振DFAから保護
     if (isGuaranteedMlb && curSalMlb >= 80000 && remYearsMlb >= 2 && (player.mlbYearsCount || 1) <= 1) {
       return "";
@@ -7205,8 +7982,24 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
         return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🔙 【ルール5返還】</b><br>${curRule5Name}の26人枠から外れ、規定により旧球団${origName}傘下3Aへ返還されました。</div>`;
       }
 
+      // ②-a サービスタイム5年以上（またはメジャー5季以上）の複数年／年俸10億円以上メジャー契約ベテラン：
+      // 通常の不振による自動オプション降格を行わず、極度の不振・長期低迷時のみ既存DFAルートへ流す（それ以外はメジャー枠に留める）
+      if (isMlb5YrVetProtected) {
+        const isExtremeVetSlump = isSevereSlumpHighSal
+          || (consecutiveMlbSlump && triggerSlump)
+          || (isBenchRosterCrunch && (pushReasonType === "MULTIYEAR_SLUMP_BUYOUT" || pushReasonType === "VETERAN_SLUMP_FINAL"));
+        if (isExtremeVetSlump) {
+          const multiYearGate = remYearsMlb >= 2 ? 0.22 : 0.72;
+          if (Math.random() < multiYearGate) {
+            const vetDfaReason = remYearsMlb >= 2 ? "MULTIYEAR_SLUMP_BUYOUT" : "VETERAN_SLUMP_FINAL";
+            return await handleMlbMidSeasonDFA(srvYears, { reasonType: vetDfaReason });
+          }
+        }
+        return "";
+      }
+
       // ② サービスタイム5年以上＋オプション残あり：本人のマイナー降格同意が必要（オプション切れは直接降格不可→④の即DFAへ）
-      if (typeof hasMlbMinorDemotionConsentRight === "function" && hasMlbMinorDemotionConsentRight(player)
+      if (((typeof hasMlbMinorDemotionConsentRight === "function" && hasMlbMinorDemotionConsentRight(player)) || isMlb5YrVet)
         && typeof canOptionMlbPlayerToMinors === "function" && canOptionMlbPlayerToMinors(player)) {
         const consentDemote = await showConfirmModal(
           "🛡️ 【MLB】マイナー降格拒否権の行使判断（サービスタイム5年以上）",
@@ -7242,7 +8035,7 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
       }
 
       // ③-b 通常マイナーオプションによる3A降格（年5回上限・1シーズン最大1回消費・40人枠維持）
-      if (typeof canOptionMlbPlayerToMinors === "function" && canOptionMlbPlayerToMinors(player)) {
+      if (!isMlb5YrVet && typeof canOptionMlbPlayerToMinors === "function" && canOptionMlbPlayerToMinors(player)) {
         player._mlbOptionDemotionsThisSeason = (player._mlbOptionDemotionsThisSeason || 0) + 1;
         consumeMlbOptionOncePerSeason(player);
         player.mlbRosterStatus = "MINORS";
@@ -7403,7 +8196,7 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           ? (lvlStats.g >= 16 && lvlStats.ipOuts >= 48 && lvlEra >= 6.10)
           : (lvlStats.ipOuts >= 90 && lvlEra >= 6.20));
       } else {
-        promoteTo2A = lvlStats.ab >= 130 && (lvlOps >= 0.765 || (isDefOrSpeedSpec && lvlOps >= 0.710) || (hasGoodDefEval && lvlOps >= 0.680) || (isTopProspect && lvlOps >= 0.730));
+        promoteTo2A = lvlStats.ab >= 190 && (lvlOps >= 0.765 || (isDefOrSpeedSpec && lvlOps >= 0.710) || (hasGoodDefEval && lvlOps >= 0.680) || (isTopProspect && lvlOps >= 0.730));
         demoteToR = !player.mlbHasReached40Man && (player.mlbYearsCount || 1) <= 3 && lvlStats.ab >= 120 && lvlOps < 0.540;
       }
       if (promoteTo2A) {
@@ -7456,8 +8249,8 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           ? (lvlStats.g >= 14 && lvlStats.ipOuts >= 42 && lvlEra >= 5.20)
           : (lvlStats.ipOuts >= 75 && lvlEra >= 5.30);
       } else {
-        jumpToMajor = avgAbilityM >= 65 && lvlStats.ab >= 160 && lvlOps >= 0.980;
-        promoteTo3A = avgAbilityM >= 55 && lvlStats.ab >= 160 && lvlOps >= 0.700 && (lvlOps >= 0.815 || ((isDefOrSpeedSpec || hasStrongDefSpd) && lvlOps >= 0.755));
+        jumpToMajor = avgAbilityM >= 65 && lvlStats.ab >= 210 && lvlOps >= 0.980;
+        promoteTo3A = avgAbilityM >= 55 && lvlStats.ab >= 220 && lvlOps >= 0.700 && (lvlOps >= 0.815 || ((isDefOrSpeedSpec || hasStrongDefSpd) && lvlOps >= 0.755));
         demoteTo1A = lvlStats.ab >= 100 && lvlOps < 0.610;
       }
       if (!player.mlbHasReached40Man) {
@@ -7575,8 +8368,13 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           || (lvlStats.ipOuts >= 90 && lvlEra <= 2.30 && avgAbilityM >= 62)
           || (lvlStats.ipOuts >= 90 && lvlEra <= 3.30 && avgAbilityM >= 68);
       } else {
-        isDominating3A = (lvlStats.ab >= 160 && lvlOps >= 0.900 && avgAbilityM >= 58)
-          || (lvlStats.ab >= 110 && ((lvlOps >= 0.900 && avgAbilityM >= 62) || (lvlOps >= 0.840 && avgAbilityM >= 68) || (lvlOps >= 0.800 && avgAbilityM >= 58 && ((c2.uzr || 0) >= 4.0 || (c2.sb || 0) >= 20 || isDefOrSpeedSpec))));
+        isDominating3A = (lvlStats.ab >= 200 && lvlOps >= 0.900 && avgAbilityM >= 58)
+          || (lvlStats.ab >= 150 && ((lvlOps >= 0.900 && avgAbilityM >= 62) || (lvlOps >= 0.840 && avgAbilityM >= 68) || (lvlOps >= 0.800 && avgAbilityM >= 58 && ((c2.uzr || 0) >= 4.0 || (c2.sb || 0) >= 20 || isDefOrSpeedSpec))));
+      }
+      if ((player.age || 25) <= 19) {
+        isDominating3A = avgAbilityM >= 68 && (player.isPitcher
+          ? (lvlStats.ipOuts >= 105 && lvlEra <= 2.10)
+          : (lvlStats.ab >= 160 && lvlOps >= 0.940));
       }
       isEmergencyCallup3A = false;
       if (isDominating3A) {
@@ -7586,8 +8384,8 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           : ((lvlStats.ab >= 150 && lvlOps >= 0.880) || ((c2.hr || 0) >= 22 && lvlOps >= 0.850));
         const highOvrSlotBonus = avgAbilityM >= 68 ? 0.24 : (avgAbilityM >= 64 ? 0.12 : 0);
         const openSlotProb = Math.min(0.88, (isSuperStats3A
-          ? (tmProfNon40.phase === "SELLER" ? 0.62 : (tmProfNon40.phase === "BUYER" ? 0.34 : 0.48))
-          : (tmProfNon40.phase === "SELLER" ? 0.45 : (tmProfNon40.phase === "BUYER" ? 0.18 : 0.30))) + highOvrSlotBonus);
+          ? (tmProfNon40.phase === "SELLER" ? 0.62 : (tmProfNon40.phase === "BUYER" ? 0.24 : 0.48))
+          : (tmProfNon40.phase === "SELLER" ? 0.45 : (tmProfNon40.phase === "BUYER" ? 0.10 : 0.30))) + highOvrSlotBonus);
         if (Math.random() >= openSlotProb) {
           isDominating3A = false;
         }
@@ -7654,11 +8452,14 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
     const curTeamG3A = c1.teamG || 0;
     if (player.mlbHasReached40Man && player.mlbContractType !== "MAJOR_GUARANTEED" && curTeamG3A >= 45 && !isDominating3A) {
       const optsLeft3A = getMlbOptionsLeft(player);
-      const isBubble3A = optsLeft3A === 0 || avgAbilityM < 56 || (player.age || 25) >= 26;
-      const push3AProb = isBubble3A ? (optsLeft3A === 0 ? 0.28 : 0.16) : 0.04;
-      if (Math.random() < push3AProb) {
-        const pushReason3A = Math.random() < 0.45 ? "IL_RETURN" : "ROSTER_ADD";
-        return await handleMlbMidSeasonDFA(getMlbServiceYears(player), { reasonType: pushReason3A });
+      const isProtectedYoung40 = (player.age || 25) <= 24 && optsLeft3A >= 1 && avgAbilityM >= 58;
+      if (!isProtectedYoung40) {
+        const isBubble3A = optsLeft3A === 0 || avgAbilityM < 55 || (player.age || 25) >= 26;
+        const push3AProb = isBubble3A ? (optsLeft3A === 0 ? 0.14 : 0.06) : 0.015;
+        if (Math.random() < push3AProb) {
+          const pushReason3A = Math.random() < 0.45 ? "IL_RETURN" : "ROSTER_ADD";
+          return await handleMlbMidSeasonDFA(getMlbServiceYears(player), { reasonType: pushReason3A });
+        }
       }
     }
     const minorCut3A = await handleMlbMinorReleaseCheck("3A", lvlStats, lvlOps, lvlEra, avgAbilityM, skipEvent);
@@ -7740,11 +8541,11 @@ async function handleMlbMinorReleaseCheck(curLevel, lvlStats, lvlOps, lvlEra, av
 
   let cutProb = 0;
   const isPoorLvl = player.isPitcher
-    ? (isUpperMinor ? (lvlStats.ipOuts >= 40 && !isNaN(lvlEra) && lvlEra >= 4.90) : (lvlStats.ipOuts >= 45 && !isNaN(lvlEra) && lvlEra >= 5.10))
-    : (isUpperMinor ? (lvlStats.ab >= 65 && lvlOps < 0.650) : (lvlStats.ab >= 75 && lvlOps < 0.630));
+    ? (isUpperMinor ? (lvlStats.ipOuts >= 75 && !isNaN(lvlEra) && lvlEra >= 4.90) : (lvlStats.ipOuts >= 45 && !isNaN(lvlEra) && lvlEra >= 5.10))
+    : (isUpperMinor ? (lvlStats.ab >= 120 && lvlOps < 0.650) : (lvlStats.ab >= 75 && lvlOps < 0.630));
   const isSeverePoorLvl = isUpperMinor && (player.isPitcher
-    ? (lvlStats.ipOuts >= 40 && !isNaN(lvlEra) && lvlEra >= 5.80)
-    : (lvlStats.ab >= 65 && lvlOps < 0.580));
+    ? (lvlStats.ipOuts >= 75 && !isNaN(lvlEra) && lvlEra >= 5.80)
+    : (lvlStats.ab >= 120 && lvlOps < 0.580));
 
   if (isLowerMinor) {
     if (isStagnant) cutProb += 0.24;
@@ -7757,9 +8558,16 @@ async function handleMlbMinorReleaseCheck(curLevel, lvlStats, lvlOps, lvlEra, av
   if (phaseKey === "SPRING_CUT" && (player.mlbConsecutiveMinorYears || 0) >= 2 && !isUpperMinor) cutProb += 0.10;
   // 7月ドラフト後はR/1Aで新人の枠空け押し出しが激化
   if (phaseKey === "JULY_DRAFT_CUT" && (curLevel === "R" || curLevel === "1A")) cutProb += 0.14;
-  // 契約金・ドラフト順位（下位・UDFAは見切りが早く、上位1〜2巡目は一定保護）
-  if (player.mlbDraftRound == null || player.mlbDraftRound >= 5) cutProb += 0.10;
-  else if (player.mlbDraftRound <= 2 && mlbYrs <= 3) cutProb -= 0.14;
+  // 契約金・ドラフト順位（下位・UDFA・低評価留学は見切りが早く、上位1〜2巡目および高額国際FA若手は一定保護）
+  const isBonusIntlProspect = player.mlbDraftRound == null && !player.mlbIsLowStudyRoute
+    && (Boolean(player.startAge16Latam) || isHsOrLatam || (player.nationality && player.nationality !== "USA"));
+  const isProtectedTopOrIntl = (player.mlbDraftRound != null && player.mlbDraftRound <= 2 && mlbYrs <= (isCollegeDraft ? 3 : 4))
+    || (isBonusIntlProspect && mlbYrs <= 4);
+  if (isProtectedTopOrIntl) {
+    cutProb -= 0.14;
+  } else if (player.mlbDraftRound == null || player.mlbDraftRound >= 5) {
+    cutProb += 0.10;
+  }
   // 致命的な弱点・守備位置限定・故障稼働率低下
   if (player.isPitcher && (player.stats?.control || 50) < 42) cutProb += 0.10;
   if (!player.isPitcher && ((player.stats?.eye || 50) < 40 || ((player.posKey === "1B" || player.posKey === "DH") && (player.stats?.power || 50) < 58))) cutProb += 0.10;
@@ -7775,6 +8583,9 @@ async function handleMlbMinorReleaseCheck(curLevel, lvlStats, lvlOps, lvlEra, av
 
   // ルーキー〜1A（およびDSL）の若手（停滞ライン未満）は通常育成保護
   if (isLowerMinor && !isStagnant && !isPoorLvl && mlbYrs <= (isCollegeDraft ? 2 : 3)) cutProb *= 0.25;
+  // 2A・3Aの若手有望株および上位ドラフト・国際FA初期育成期間は降格・再調整を優先し即リリースを抑止
+  if (isUpperMinor && age <= 22 && mlbYrs <= (isCollegeDraft ? 3 : 4) && avgAbilityM >= 52) cutProb *= 0.20;
+  if (isProtectedTopOrIntl && mlbYrs <= (isCollegeDraft ? 2 : 3) && avgAbilityM >= 48 && !isSeverelyStagnant) cutProb *= 0.25;
   if (isOffPeakCheck) cutProb *= 0.35;
 
   if (cutProb <= 0.08 || Math.random() >= Math.min(0.78, cutProb)) return "";
@@ -7889,6 +8700,7 @@ async function checkMlbSeptemberCallup(prevTeamG, skipEvent = false) {
   }
 
   if (!isYoungProspect && !(hasHigh3APerf && (player.age || 25) <= 28)) return "";
+  if (!player.mlbHasReached40Man && (player.age || 25) <= 19 && !(hasHigh3APerf && avgStat >= 68)) return "";
   if (!qualified) return "";
 
   let callupProb = curLevel === "3A" ? (!player.mlbHasReached40Man ? 0.12 : 0.30) : 0.10;
@@ -8094,180 +8906,109 @@ async function handleMlbMidSeasonDFA(srvYears, opts = {}) {
   const isAfterTradeDeadline = !isOffseasonDfa && curTeamGDfa > 108;
   const isAfterPsDeadline = !isOffseasonDfa && curTeamGDfa >= 135;
 
-  const dfaChoices = [
-    {
-      label: isAfterTradeDeadline
-        ? "📡 他球団の獲得（ウェーバー・クレーム）を待つ"
-        : "📡 他球団のオファー（ウェイバー/トレード）を待つ",
-      value: "waiver"
-    }
-  ];
-  if (reasonType === "REFUSAL" || isAfterTradeDeadline) {
-    dfaChoices.push({ label: `⬇️ 3A降格（アウトライト）を受け入れて${curTeamName}に残留する`, value: "accept_3a" });
-  }
-  const releaseChoiceLabel = (typeof hasNpbDraftOrPlayHistory === "function" && hasNpbDraftOrPlayHistory(player))
-    ? "🚪 自由契約を選び、NPB復帰・他リーグ移籍を探す"
-    : "🚪 自由契約を選び、海外挑戦・他リーグ移籍を探す";
-  dfaChoices.push({ label: releaseChoiceLabel, value: "release" });
-  dfaChoices.push({ label: "⚾ ユニフォームを脱ぎ、現役を引退する", value: "retire" });
-
   const deadlineNoteDfa = isAfterTradeDeadline
     ? (isAfterPsDeadline
       ? "\n※トレードデッドライン終了後かつ8月31日以降のため、他球団移籍は「ウェーバー・クレーム」のみ可能で、移籍先の今季ポストシーズン出場資格は対象外となります。"
       : "\n※トレードデッドライン（7月末）終了後のためトレード移籍はできませんが、ウェーバー・クレームによる他球団移籍は可能です。")
     : "";
   if (typeof updateUI === "function") updateUI();
-  const dfaChoice = await triggerEvent({
-    title: "🚨 【MLB】即DFA通告（40人枠外し）",
-    policyKey: "mlb_roster_rules",
-    forceShow: true,
-    text: `${dfaLead}\n【状況】${refusalBasis}${deadlineNoteDfa}\n今後の去就を選択してください。`,
-    choices: dfaChoices
-  });
 
-  if (dfaChoice === "accept_3a") {
-    player.mlbRosterStatus = "MINORS";
-    player.mlbHasReached40Man = false;
-    player.mlbMinorLevel = "3A";
-    player.mlbYearsAtCurrentLevel = 1;
+  // MLB規約通り、DFA通告後は7日間のウェーバー公示／トレード交渉期間を内部で自動判定し、結果を1モーダルで提示する
+  const keys = getStatKeys(player.isPitcher);
+  const avgStat = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
+  const trackBonus = Math.min(0.18, ((player.mlbTitlesCount || 0) * 0.07) + ((player.totalTitles || 0) * 0.025));
+  const agePenalty = Math.max(0, (player.age || 25) - 31) * 0.055;
+  const curSalDfa = player.salary || 0;
+  const salaryMarketAdj = curSalDfa <= 25000
+    ? 0.10
+    : (curSalDfa >= 150000 ? -0.45 : (curSalDfa >= 80000 ? -0.30 : (curSalDfa >= 50000 ? -0.15 : 0)));
+  const isUntradeableBadContract = curSalDfa >= 150000 && (player.contractYearsLeft || 0) >= 2;
+  const isWashedVet = (player.age || 25) >= 34 && avgStat <= 50;
+  let claimProb = isUntradeableBadContract
+    ? 0
+    : Math.max(0.05, Math.min(0.75, 0.28 + (avgStat - 55) * 0.022 + trackBonus + salaryMarketAdj - agePenalty));
+  if (isWashedVet) {
+    claimProb = Math.min(claimProb, 0.12);
+  }
+
+  // Case 1: 7日間のウェーバー期間中に他球団がクレーム／トレード獲得
+  if (Math.random() < claimProb) {
+    const mlbKeys = Object.keys(mlbTeamsData).filter(k => k !== player.teamKey);
+    const curLgWaiver = (mlbTeamsData[player.teamKey] && mlbTeamsData[player.teamKey].league) || null;
+    const isCheapYoungClaim = curSalDfa <= 35000 && (player.age || 25) <= 29;
+    const isExpensiveVetClaim = curSalDfa >= 50000 || (player.age || 25) >= 30;
+    const weightedTeams = mlbKeys.map(k => {
+      const prof = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(k, player) : null;
+      const ph = (prof && prof.phase) || "BALANCED";
+      let w = 1.0;
+      if (isCheapYoungClaim) {
+        w = ph === "SELLER" ? 5.0 : (ph === "BALANCED" ? 2.2 : 0.8);
+      } else if (isExpensiveVetClaim) {
+        w = ph === "BUYER" ? 3.5 : (ph === "BALANCED" ? 2.0 : 0.6);
+      } else {
+        w = ph === "SELLER" ? 3.0 : (ph === "BALANCED" ? 2.2 : 1.2);
+      }
+      if (!isOffseasonDfa && curLgWaiver && mlbTeamsData[k] && mlbTeamsData[k].league === curLgWaiver) {
+        w *= 1.4;
+      }
+      return { key: k, weight: w };
+    });
+    const totalW = weightedTeams.reduce((s, t) => s + t.weight, 0);
+    let rW = Math.random() * totalW;
+    let newTeamKey = weightedTeams[0].key;
+    for (const wt of weightedTeams) {
+      rW -= wt.weight;
+      if (rW <= 0) { newTeamKey = wt.key; break; }
+    }
+    const newTeamName = mlbTeamsData[newTeamKey].name;
+    const waiverMoveLabel = isAfterTradeDeadline ? "ウェーバー・クレーム" : "ウェーバー移籍";
+
+    recordMidSeasonTransferStint(player.teamKey, player.leagueMode, waiverMoveLabel);
+    player.teamKey = newTeamKey;
+    player.tradedMidSeasonThisYear = true;
+    player.mlbSameTeamYears = 0;
+    if (isAfterPsDeadline) {
+      player._mlbPsExcludedThisYear = true;
+    }
+    player._mlbWaiverClaimsThisYear = (player._mlbWaiverClaimsThisYear || 0) + 1;
+    player._mlbWaiverClaimGraceTeamG = (player.current1?.teamG || 0) + 28;
+    recordPlayerTeamMove(false, false);
+    player.mlbRosterStatus = "MAJOR";
+    if ((player.mlbMajorSeasonsCount || 0) === 0) player.mlbMajorSeasonsCount = 1;
+    player.mlbHasReached40Man = true;
     player.isRule5PickThisYear = false;
-    player.mlbOutrightedCount = (player.mlbOutrightedCount || 0) + 1;
-    if (player.mlbContractType !== "MAJOR_GUARANTEED") {
-      player.mlbContractType = "MINOR_INVITE";
-    }
+    player.mlbMajorSalary = Math.max(12000, player.mlbMajorSalary || player.salary || 12000);
     if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
-    player.managerTrust = Math.max(22, (player.managerTrust || 50) - 16);
-    const msg = `マイナー降格（アウトライト）を受け入れ、40人枠を外れて${curTeamName}傘下3Aで再昇格を目指すことになりました。`;
-    return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🚨 【DFA→3A降格受諾（アウトライト）】</b><br>${msg}</div>`;
-  }
+    player.salary = Math.max(12000, player.salary || player.mlbMajorSalary);
+    player.rivalRating = generateRivalRating(true);
+    player.managerTrust = 54;
+    if (typeof updateUI === "function") updateUI();
 
-  if (dfaChoice === "retire") {
-    player.isRetired = true;
-    return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🎤 【DFA→現役引退】</b><br>${curTeamName}からのDFA通告を受け、現役引退を決断しました。</div>`;
-  }
-
-  let releaseEntryReason = dfaChoice === "release" ? "USER_RELEASE" : "DIRECT_RELEASE";
-
-  if (dfaChoice === "waiver") {
-    const keys = getStatKeys(player.isPitcher);
-    const avgStat = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
-    const trackBonus = Math.min(0.20, ((player.mlbTitlesCount || 0) * 0.08) + ((player.totalTitles || 0) * 0.03));
-    const agePenalty = Math.max(0, player.age - 34) * 0.05;
-    const curSalDfa = player.salary || 0;
-    const salaryMarketAdj = curSalDfa <= 25000 ? 0.24 : (curSalDfa >= 150000 ? -0.45 : (curSalDfa >= 80000 ? -0.30 : 0));
-    const isUntradeableBadContract = curSalDfa >= 150000 && (player.contractYearsLeft || 0) >= 2;
-    const claimProb = isUntradeableBadContract
-      ? 0
-      : Math.max(0.08, Math.min(0.88, 0.44 + (avgStat - 55) * 0.022 + trackBonus + salaryMarketAdj - agePenalty));
-
-    if (Math.random() < claimProb) {
-      const mlbKeys = Object.keys(mlbTeamsData).filter(k => k !== player.teamKey);
-      const newTeamKey = mlbKeys[Math.floor(Math.random() * mlbKeys.length)];
-      const newTeamName = mlbTeamsData[newTeamKey].name;
-      const waiverMoveLabel = isAfterTradeDeadline ? "ウェーバー・クレーム" : "ウェーバー移籍";
-
-      recordMidSeasonTransferStint(player.teamKey, player.leagueMode, waiverMoveLabel);
-      player.teamKey = newTeamKey;
-      player.tradedMidSeasonThisYear = true;
-      player.mlbSameTeamYears = 0;
-      if (isAfterPsDeadline) {
-        player._mlbPsExcludedThisYear = true;
-      }
-      player._mlbWaiverClaimsThisYear = (player._mlbWaiverClaimsThisYear || 0) + 1;
-      recordPlayerTeamMove(false, false);
-      player.mlbRosterStatus = "MAJOR";
-      if ((player.mlbMajorSeasonsCount || 0) === 0) player.mlbMajorSeasonsCount = 1;
-      player.mlbHasReached40Man = true;
-      player.isRule5PickThisYear = false;
-      player.mlbMajorSalary = Math.max(12000, player.mlbMajorSalary || player.salary || 12000);
-      if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
-      player.salary = Math.max(12000, player.salary || player.mlbMajorSalary);
-      player.rivalRating = generateRivalRating(true);
-      player.managerTrust = 54;
-      if (typeof updateUI === "function") updateUI();
-
-      const isJourneyman = player._mlbWaiverClaimsThisYear >= 2;
-      const psNoteClaim = isAfterPsDeadline ? "\n※8月31日以降の移籍のため、今季のポストシーズン出場資格はありません。" : "";
-      const claimMsg = isJourneyman
-        ? `再びウェイバー公示されたあなたを【${newTeamName}】が${isAfterTradeDeadline ? "ウェーバー・クレームで" : "クレーム"}獲得！1シーズンで複数球団を渡り歩くジャーニーマンとして新天地へ合流します。${psNoteClaim}`
-        : (isAfterTradeDeadline
-          ? `ウェイバー公示中、戦力補強を急ぐ【${newTeamName}】がウェーバー・クレームで獲得しました！\nメジャー40人枠を維持したまま新天地へ移籍します！${psNoteClaim}`
-          : `ウェイバー公示中、戦力補強を急ぐ【${newTeamName}】から獲得オファー（クレーム／トレード）が届きました！\nメジャー40人枠を維持したまま新天地へ移籍します！`);
-      recordCareerHighlight(isJourneyman
-        ? `🧳 1季で複数球団を渡り歩く${waiverMoveLabel}（今季${player._mlbWaiverClaimsThisYear}球団目・${newTeamName}）。`
-        : `📡 ${curTeamName}からDFA通告後、${waiverMoveLabel}経由でMLB ${newTeamName}へ電撃移籍。`);
-      if (typeof recordSeasonHighlight === "function") {
-        recordSeasonHighlight(`DFA・${waiverMoveLabel}で${newTeamName}へ移籍`, { priority: "S", type: "promotion" });
-      }
-      await showAlertModal(
-        isJourneyman
-          ? `🧳 ジャーニーマン移籍（今季${player._mlbWaiverClaimsThisYear}球団目）：${newTeamName}`
-          : `🎉 ${isAfterTradeDeadline ? "ウェーバー・クレーム獲得成立" : "ウェイバー獲得成立"}：${newTeamName}`,
-        claimMsg,
-        "新天地で再起する！",
-        { policyKey: "mlb_roster_rules", forceShow: true }
-      );
-      return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>${isJourneyman ? `🧳 【DFA→${waiverMoveLabel}たらい回し移籍】` : `📡 【DFA→${waiverMoveLabel}】`}</b><br>${curTeamName}でのDFA公示を経て、MLB【${newTeamName}】が獲得しました！${isAfterPsDeadline ? "（8月31日以降移籍のためPS出場資格外）" : ""}</div>`;
+    const isJourneyman = player._mlbWaiverClaimsThisYear >= 2;
+    const psNoteClaim = isAfterPsDeadline ? "\n※8月31日以降の移籍のため、今季のポストシーズン出場資格はありません。" : "";
+    const claimDetail = isJourneyman
+      ? `7日間のウェーバー公示中、再び【${newTeamName}】が${isAfterTradeDeadline ? "ウェーバー・クレームで" : "クレーム"}獲得！1シーズンで複数球団を渡り歩くジャーニーマンとして新天地へ合流します。${psNoteClaim}`
+      : (isAfterTradeDeadline
+        ? `7日間のウェーバー公示中、戦力補強を急ぐ【${newTeamName}】がウェーバー・クレームで獲得しました！\nメジャー40人枠を維持したまま新天地へ移籍します！${psNoteClaim}`
+        : `7日間のウェーバー公示中、戦力補強を急ぐ【${newTeamName}】から獲得オファー（クレーム／トレード）が届きました！\nメジャー40人枠を維持したまま新天地へ移籍します！`);
+    recordCareerHighlight(isJourneyman
+      ? `🧳 1季で複数球団を渡り歩く${waiverMoveLabel}（今季${player._mlbWaiverClaimsThisYear}球団目・${newTeamName}）。`
+      : `📡 ${curTeamName}からDFA通告後、${waiverMoveLabel}経由でMLB ${newTeamName}へ電撃移籍。`);
+    if (typeof recordSeasonHighlight === "function") {
+      recordSeasonHighlight(`DFA・${waiverMoveLabel}で${newTeamName}へ移籍`, { priority: "S", type: "promotion" });
     }
-
-    // 年俸が高すぎるベテランや能力低下で3Aに残す必要がないと球団が判断した場合は解雇（リリース）
-    const shouldDirectRelease = (curSalDfa >= 50000 && (player.age || 25) >= 30) || ((player.age || 25) >= 34 && avgStat < 50);
-    if (shouldDirectRelease) {
-      await showAlertModal(
-        "🚪 ウェイバー不成立 → 自由契約（リリース）",
-        `年俸や年齢・チーム編成面の兼ね合いから他球団は獲得を見送り、${curTeamName}も3Aへ残さず自由契約（リリース）とする決断を下しました。`,
-        "今後の進路を選ぶ",
-        { policyKey: "mlb_roster_rules", forceShow: true }
-      );
-    } else {
-      const outrightNote = (srvYears >= 3 || (player.mlbOutrightedCount || 0) >= 1)
-        ? "\n※キャリア上アウトライト拒否によるFA選択も可能です。"
-        : "";
-      const originLgClr = typeof getOriginLeagueMode === "function" ? getOriginLeagueMode(player) : "NPB";
-      const hcClr = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
-      const clearTargetDesc = hcClr === "KR"
-        ? "KBO復帰・他リーグ移籍"
-        : (hcClr === "TW"
-          ? "CPBL復帰・他リーグ移籍"
-          : (hcClr === "US"
-            ? ((originLgClr !== "MLB") ? `元所属リーグ（${originLgClr}）復帰・アジア球界移籍` : "アジア球界・米独立L移籍")
-            : "NPB復帰・他リーグ移籍"));
-      const postWaiverChoice = await triggerEvent({
-        title: "📭 ウェイバー不成立（クリア・ウェイバー）",
-        text: `ウェイバー公示期間中に他球団からの獲得オファーはありませんでした（クリア・ウェイバー）。\n\n40人枠を外れて${curTeamName}傘下3Aに残留（アウトライト）するか、自由契約（リリース）を選んで${clearTargetDesc}を探すか、あるいは現役を引退するかを選択してください。${outrightNote}`,
-        choices: [
-          { label: `⬇️ アウトライト（40人枠外・3Aマイナー契約）を受け入れて残留する`, value: "accept_3a" },
-          { label: `🚪 自由契約（リリース）を選び、${clearTargetDesc}を探す`, value: "release" },
-          { label: "⚾ ユニフォームを脱ぎ、現役を引退する", value: "retire" }
-        ]
-      });
-
-      if (postWaiverChoice === "accept_3a") {
-        player.mlbRosterStatus = "MINORS";
-        player.mlbHasReached40Man = false;
-        player.mlbMinorLevel = "3A";
-        player.mlbYearsAtCurrentLevel = 1;
-        player.isRule5PickThisYear = false;
-        player.mlbOutrightedCount = (player.mlbOutrightedCount || 0) + 1;
-        if (player.mlbContractType !== "MAJOR_GUARANTEED") {
-          player.mlbContractType = "MINOR_INVITE";
-        }
-        if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
-        player.managerTrust = Math.max(20, (player.managerTrust || 50) - 18);
-        const msg = `ウェイバーを通過（アウトライト）し、40人枠を外れて${curTeamName}傘下3Aマイナーで再起を図ることになりました。`;
-        return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🚨 【DFA→アウトライト・3A残留】</b><br>${msg}</div>`;
-      }
-
-      if (postWaiverChoice === "retire") {
-        player.isRetired = true;
-        return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🎤 【DFA→ウェイバー不成立・現役引退】</b><br>${curTeamName}からのDFAおよびウェイバー不成立を経て、現役引退を決断しました。</div>`;
-      }
-      releaseEntryReason = "WAIVER_RELEASE";
-    }
+    await showAlertModal(
+      isJourneyman
+        ? `🧳 【DFA→ジャーニーマン移籍】${newTeamName}（今季${player._mlbWaiverClaimsThisYear}球団目）`
+        : `🎉 【DFA→${isAfterTradeDeadline ? "ウェーバー・クレーム獲得" : "ウェイバー移籍成立"}】${newTeamName}`,
+      `${dfaLead}\n【状況】${refusalBasis}${deadlineNoteDfa}\n\n${claimDetail}`,
+      "新天地で再起する！",
+      { policyKey: "mlb_roster_rules", forceShow: true }
+    );
+    return `<div style="background:#ebf8ff; color:#2b6cb0; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #3182ce;"><b>${isJourneyman ? `🧳 【DFA→${waiverMoveLabel}たらい回し移籍】` : `📡 【DFA→${waiverMoveLabel}】`}</b><br>${curTeamName}でのDFA公示を経て、MLB【${newTeamName}】が獲得しました！${isAfterPsDeadline ? "（8月31日以降移籍のためPS出場資格外）" : ""}</div>`;
   }
 
-  // 自由契約を選んで母国リーグ・元所属リーグ・アジア球界等への移籍または現役引退
-  const hcDfa = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
+  // 自由契約時の移籍先ボタン文言を事前生成
   const homeLgDfa = typeof getHomeLeagueMode === "function" ? getHomeLeagueMode(player) : "NPB";
   const originLgDfa = typeof getOriginLeagueMode === "function" ? getOriginLeagueMode(player) : homeLgDfa;
   const hasNpbDfa = typeof hasNpbDraftOrPlayHistory === "function" && hasNpbDraftOrPlayHistory(player);
@@ -8289,28 +9030,133 @@ async function handleMlbMidSeasonDFA(srvYears, opts = {}) {
       : (homeLgDfa === "MLB"
         ? (originLgDfa !== "MLB" ? `元所属リーグ（${originLgDfa}）復帰やアジア球界・米独立Lでの再起` : "アジア球界への助っ人移籍・米独立Lでの再起")
         : (hasNpbDfa ? "母国・日本球界（NPB）への復帰オファー" : "母国・日本球界（NPB）への入団ルート")));
-  const releaseLeadText = releaseEntryReason === "DIRECT_RELEASE"
-    ? `${curTeamName}から自由契約（リリース）となりました。\n${dfaDescTarget}を探すか、このまま現役を引退するかを選択してください。`
-    : `${curTeamName}を自由契約（リリース）となり、現役続行に向けた新天地・復帰先の探索へ進みます。\n${dfaDescTarget}を探すか、やはり現役を引退するかを選択してください。`;
-  const releaseAction = await triggerEvent({
-    title: "🚪 DFA・自由契約（リリース）後の進路確認",
-    text: releaseLeadText,
-    choices: [
-      { label: dfaReturnBtnLabel, value: "npb" },
-      { label: "⚾ ユニフォームを脱ぎ、現役を引退する", value: "retire" }
-    ]
+
+  // 残余保証年俸（相殺方式）の計算ヘルパー
+  const remBuyoutYears = isOffseasonDfa
+    ? Math.max(0, Math.floor(Number(player.contractYearsLeft) || 0))
+    : Math.max(0, Math.floor(Number(player.contractYearsLeft) || 0) - 1);
+  const baseBuyoutAnnual = Math.max(0, Number(player.contractAnnualSalary) || Number(player.mlbMajorSalary) || Number(player.salary) || 0);
+  const hasGuaranteedMultiYearBuyout = player.mlbContractType === "MAJOR_GUARANTEED" && remBuyoutYears >= 1 && baseBuyoutAnnual > 0;
+  const applyMlbGuaranteedBuyoutOffset = () => {
+    if (!hasGuaranteedMultiYearBuyout) return false;
+    player.mlbBuyoutGuaranteedYears = Math.max(Number(player.mlbBuyoutGuaranteedYears) || 0, remBuyoutYears);
+    player.mlbBuyoutGuaranteedAnnual = Math.max(Number(player.mlbBuyoutGuaranteedAnnual) || 0, baseBuyoutAnnual);
+    player._mlbBuyoutStartYear = (player.calendarYear || 2025) + 1;
+    player.contractYearsLeft = 0;
+    player.contractAnnualSalary = 0;
+    player.isMultiYearContract = false;
+    player.hasMlbClubOption = false;
+    player.mlbClubOptionSalary = 0;
+    player.mlbClubOptionBuyout = 0;
+    return true;
+  };
+  const clearReleasedContractTerms = () => {
+    player.contractYearsLeft = 0;
+    player.contractAnnualSalary = 0;
+    player.isMultiYearContract = false;
+    player.hasMlbClubOption = false;
+    player.mlbClubOptionSalary = 0;
+    player.mlbClubOptionBuyout = 0;
+  };
+
+  // Case 2: ウェーバー不成立 → 年俸・年齢・能力により球団が直接リリース（自由契約）
+  const shouldDirectRelease = (curSalDfa >= 50000 && (player.age || 25) >= 30) || ((player.age || 25) >= 34 && avgStat < 50);
+  if (shouldDirectRelease) {
+    const buyoutApplied = applyMlbGuaranteedBuyoutOffset();
+    if (!buyoutApplied) clearReleasedContractTerms();
+    const buyoutNote = buyoutApplied
+      ? `\n💼 残余保証契約（残り${remBuyoutYears}年・年${formatMoney(baseBuyoutAnnual)}円）はMLB相殺規定により保証されます（新球団年俸との差額を旧球団が補填、引退時は残額精算）。`
+      : "";
+    const releaseAction = await triggerEvent({
+      title: "🚨 【MLB】DFA → 自由契約（リリース）",
+      policyKey: "mlb_roster_rules",
+      forceShow: true,
+      text: `${dfaLead}\n【状況】${refusalBasis}${deadlineNoteDfa}\n\n7日間のウェーバー公示期間中に他球団からの獲得はなく、年俸や年齢・チーム編成面の兼ね合いから${curTeamName}も3Aへ残さず自由契約（リリース）とする決断を下しました。${buyoutNote}\n\n${dfaDescTarget}を探すか、このまま現役を引退するかを選択してください。`,
+      choices: [
+        { label: dfaReturnBtnLabel, value: "npb" },
+        { label: "⚾ ユニフォームを脱ぎ、現役を引退する", value: "retire" }
+      ]
+    });
+
+    if (releaseAction === "npb") {
+      const useAsianDirectDfa = (homeLgDfa === "KBO" || homeLgDfa === "CPBL") && !hasNpbDfa;
+      const retLogDfa = useAsianDirectDfa
+        ? await returnToHomeAsianLeagueFromMLB(true, { midSeasonTeamG: player.current1?.teamG || 0 })
+        : await returnToNPBFromMLB(true, { midSeasonTeamG: player.current1?.teamG || 0 });
+      return `<div style="background:#f0fff4; color:#276749; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>🚨 【DFA→自由契約・移籍/復帰】</b><br>${retLogDfa}</div>`;
+    }
+
+    player.isRetired = true;
+    return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🎤 【DFA→現役引退】</b><br>${curTeamName}からのDFA通告および自由契約を経て、現役引退を決断しました。</div>`;
+  }
+
+  // Case 3: ウェーバー不成立（クリア・ウェイバー）→ CBA規約に基づくアウトライト／拒否権分岐（1モーダル）
+  const outrightCountBefore = player.mlbOutrightedCount || 0;
+  const canRefuseOutright = (srvYears >= 3) || (outrightCountBefore >= 1);
+  const keepsSalaryOnRefusal = srvYears >= 5;
+  let outrightRuleNote = "";
+  if (!canRefuseOutright) {
+    outrightRuleNote = "\n※MLBサービスタイム3年未満かつ初回アウトライトのため、MLB規約（CBA）上アウトライト拒否によるFA選択はできません。";
+  } else if (keepsSalaryOnRefusal) {
+    outrightRuleNote = hasGuaranteedMultiYearBuyout
+      ? `\n※MLBサービスタイム5年以上のため、アウトライトを拒否して自由契約を選んでも残余保証契約（残り${remBuyoutYears}年・年${formatMoney(baseBuyoutAnnual)}円）は相殺規定のもと保証されます。`
+      : "\n※MLBサービスタイム5年以上のため、アウトライトを拒否して自由契約（FA）を選択できます。";
+  } else if (srvYears >= 3) {
+    outrightRuleNote = hasGuaranteedMultiYearBuyout
+      ? "\n※MLBサービスタイム3年以上5年未満のためアウトライトを拒否して自由契約を選択できますが、規約上、残余保証年俸の権利は放棄となります。"
+      : "\n※MLBサービスタイム3年以上のため、アウトライトを拒否して自由契約（FA）を選択できます。";
+  } else {
+    outrightRuleNote = "\n※キャリア2回目以降のアウトライトのため、MLB規約により拒否して自由契約（FA）を選択できます。";
+  }
+
+  const clearChoices = [
+    { label: `⬇️ アウトライト（40人枠外・3Aマイナー契約）を受け入れて${curTeamName}傘下3Aに残留する`, value: "accept_3a" }
+  ];
+  if (canRefuseOutright) {
+    clearChoices.push({ label: `🚪 アウトライトを拒否して自由契約を選び、${dfaReturnBtnLabel}`, value: "npb" });
+  }
+  clearChoices.push({ label: "⚾ ユニフォームを脱ぎ、現役を引退する", value: "retire" });
+
+  const postWaiverChoice = await triggerEvent({
+    title: "📭 【MLB】DFA → クリア・ウェイバー（他球団獲得なし）",
+    policyKey: "mlb_roster_rules",
+    forceShow: true,
+    text: `${dfaLead}\n【状況】${refusalBasis}${deadlineNoteDfa}\n\n7日間のウェーバー公示期間中に他球団からの獲得オファーはありませんでした（クリア・ウェイバー）。${outrightRuleNote}\n今後の去就を選択してください。`,
+    choices: clearChoices
   });
 
-  if (releaseAction === "npb") {
+  if (postWaiverChoice === "accept_3a") {
+    player.mlbRosterStatus = "MINORS";
+    player.mlbHasReached40Man = false;
+    player.mlbMinorLevel = "3A";
+    player.mlbYearsAtCurrentLevel = 1;
+    player.isRule5PickThisYear = false;
+    player.mlbOutrightedCount = outrightCountBefore + 1;
+    if (player.mlbContractType !== "MAJOR_GUARANTEED") {
+      player.mlbContractType = "MINOR_INVITE";
+    }
+    if (typeof updateMLBSplitEffectiveSalary === "function") updateMLBSplitEffectiveSalary();
+    player.managerTrust = Math.max(20, (player.managerTrust || 50) - 18);
+    const msg = `7日間のウェーバーを通過（アウトライト）し、40人枠を外れて${curTeamName}傘下3Aマイナーで再起を図ることになりました。`;
+    return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🚨 【DFA→アウトライト・3A残留】</b><br>${msg}</div>`;
+  }
+
+  if (postWaiverChoice === "npb") {
+    if (keepsSalaryOnRefusal) {
+      const buyoutApplied = applyMlbGuaranteedBuyoutOffset();
+      if (!buyoutApplied) clearReleasedContractTerms();
+    } else {
+      clearReleasedContractTerms();
+    }
     const useAsianDirectDfa = (homeLgDfa === "KBO" || homeLgDfa === "CPBL") && !hasNpbDfa;
     const retLogDfa = useAsianDirectDfa
       ? await returnToHomeAsianLeagueFromMLB(true, { midSeasonTeamG: player.current1?.teamG || 0 })
       : await returnToNPBFromMLB(true, { midSeasonTeamG: player.current1?.teamG || 0 });
-    return `<div style="background:#f0fff4; color:#276749; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>🚨 【DFA→自由契約・移籍/復帰】</b><br>${retLogDfa}</div>`;
+    return `<div style="background:#f0fff4; color:#276749; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>🚨 【DFA→アウトライト拒否・移籍/復帰】</b><br>${retLogDfa}</div>`;
   }
 
   player.isRetired = true;
-  return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🎤 【DFA→現役引退】</b><br>${curTeamName}からのDFA通告を受け、自由契約を経て現役引退を決断しました。</div>`;
+  return `<div style="background:#fff5f5; color:#c53030; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #c53030;"><b>🎤 【DFA→ウェイバー不成立・現役引退】</b><br>${curTeamName}からのDFAおよびウェイバー不成立を経て、現役引退を決断しました。</div>`;
 }
 
 function rollOutcomeAndApplyDeltas(baseDeltas, isPitcher, mode = "CONVERT") {

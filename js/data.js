@@ -1320,8 +1320,8 @@ const conditionData = [
 
 const injuryResilienceData = {
   A: { rank: "A", label: "鉄人(超頑丈)", mult: 0.45, heavyMod: 0.6, bg: "#0d9488", color: "white" },
-  B: { rank: "B", label: "丈夫",         mult: 0.75, heavyMod: 0.85, bg: "#2563eb", color: "white" },
-  C: { rank: "C", label: "普通",         mult: 1.00, heavyMod: 1.0, bg: "#64748b", color: "white" },
+  B: { rank: "B", label: "丈夫",         mult: 0.68, heavyMod: 0.72, bg: "#2563eb", color: "white" },
+  C: { rank: "C", label: "普通",         mult: 0.90, heavyMod: 0.86, bg: "#64748b", color: "white" },
   D: { rank: "D", label: "やや脆い",     mult: 1.45, heavyMod: 1.2, bg: "#d97706", color: "white" },
   E: { rank: "E", label: "ガラス体質",   mult: 2.00, heavyMod: 1.45, bg: "#dc2626", color: "white" }
 };
@@ -6120,4 +6120,226 @@ function getNpb12TeamMasterList() {
 
 function getNpb12TeamsByLeague(leagueCode) {
   return NPB12_TEAMS_MASTER.filter(item => item.league === leagueCode).map(item => ({ ...item }));
+}
+// =========================================================
+// 実証データ準拠 怪我カタログ & 部位別能力適用ヘルパー
+// =========================================================
+const INJURY_CATALOG = {
+  pitcher: {
+    LIGHT: [
+      { id: "p_blister", name: "指のマメ・爪割れ", weight: 35, minGames: 5, maxGames: 10 },
+      { id: "p_back_mild", name: "軽度腰痛・腰部張り", weight: 30, minGames: 7, maxGames: 14, underPitchBonus: 1.5 },
+      { id: "p_hamstring_g1", name: "ハムストリング軽度肉離れ", weight: 20, minGames: 6, maxGames: 12 },
+      { id: "p_contusion", name: "打撲・足首捻挫", weight: 15, minGames: 5, maxGames: 12 }
+    ],
+    MODERATE: [
+      { id: "p_forearm", name: "前腕屈筋群の張り", weight: 35, minGames: 20, maxGames: 40, highVeloBonus: 1.4, setsConservativeRisk: true },
+      { id: "p_oblique", name: "腹斜筋（脇腹）肉離れ", weight: 30, minGames: 25, maxGames: 35 },
+      { id: "p_lat_mild", name: "広背筋（Lat）肉離れ", weight: 20, minGames: 45, maxGames: 65, highVeloBonus: 1.3 },
+      { id: "p_pars", name: "腰椎分離症", weight: 15, minGames: 40, maxGames: 55 }
+    ],
+    SEVERE: [
+      {
+        id: "p_elbow_clean", name: "肘クリーニング手術（骨棘・遊離体除去）", weight: 30, offseasonWeight: 35,
+        minGames: 55, maxGames: 90, offMinGames: 40, offMaxGames: 70,
+        isMajorSurgery: false, isTJ: false, isShoulder: false, rehabBoostType: "ELBOW_CLEAN",
+        baseDrops: { stamina: [1, 1] }, severeExtraDrops: null
+      },
+      {
+        id: "p_tj_standard", name: "トミー・ジョン手術（UCL再建術）", weight: 28, offseasonWeight: 32,
+        seasonRatioRange: [1.30, 1.55], offRatioRange: [1.02, 1.18],
+        highVeloBonus: 1.5, consRiskBonus: 1.5,
+        isMajorSurgery: true, isTJ: true, isShoulder: false, rehabBoostType: "TJ",
+        baseDrops: { stamina: [2, 3], recovery: [1, 2] },
+        severeExtraDrops: { velocity: [3, 5], breaking: [3, 6], control: [3, 5], stamina: [2, 3] }
+      },
+      {
+        id: "p_tj_ib", name: "トミー・ジョン手術（インターナルブレース併用）", weight: 12, offseasonWeight: 13,
+        minGames: 90, maxGames: 120, offMinGames: 75, offMaxGames: 105,
+        highVeloBonus: 1.3, consRiskBonus: 1.3,
+        isMajorSurgery: true, isTJ: true, isShoulder: false, rehabBoostType: "TJ_IB",
+        baseDrops: { stamina: [1, 2], recovery: [1, 1] },
+        severeExtraDrops: { velocity: [2, 4], breaking: [2, 4], control: [2, 4] }
+      },
+      {
+        id: "p_shoulder_slap", name: "肩関節唇修復手術（SLAP）", weight: 14, offseasonWeight: 14,
+        seasonRatioRange: [1.05, 1.35], offRatioRange: [1.00, 1.20],
+        isMajorSurgery: true, isTJ: false, isShoulder: true, rehabBoostType: "",
+        baseDrops: { velocity: [2, 4], control: [2, 3], stamina: [2, 3], recovery: [1, 2] },
+        severeExtraDrops: { velocity: [3, 5], control: [3, 5], breaking: [3, 5], stamina: [2, 3] }
+      },
+      {
+        id: "p_rotator_cuff", name: "肩腱板断裂修復手術", weight: 8, offseasonWeight: 6,
+        seasonRatioRange: [1.10, 1.40], offRatioRange: [1.05, 1.25],
+        age30Bonus: 1.5,
+        isMajorSurgery: true, isTJ: false, isShoulder: true, rehabBoostType: "",
+        baseDrops: { velocity: [3, 6], control: [2, 4], stamina: [3, 4], recovery: [2, 2] },
+        severeExtraDrops: { velocity: [4, 6], control: [3, 5], breaking: [3, 5], stamina: [2, 4] }
+      },
+      {
+        id: "p_tos", name: "胸郭出口症候群（TOS）手術", weight: 5, offseasonWeight: 0,
+        minGames: 110, maxGames: 150, offMinGames: 95, offMaxGames: 130,
+        isMajorSurgery: true, isTJ: false, isShoulder: true, rehabBoostType: "",
+        baseDrops: { velocity: [3, 5], control: [2, 4], recovery: [1, 2] },
+        severeExtraDrops: { velocity: [3, 5], control: [3, 5], breaking: [2, 4] }
+      },
+      {
+        id: "p_achilles", name: "アキレス腱断裂修復手術", weight: 3, offseasonWeight: 0,
+        minGames: 145, maxGames: 175, offMinGames: 115, offMaxGames: 145,
+        age30Bonus: 1.4,
+        isMajorSurgery: true, isTJ: false, isShoulder: false, rehabBoostType: "",
+        baseDrops: { stamina: [3, 4], recovery: [3, 4], defense: [2, 3] },
+        severeExtraDrops: { velocity: [2, 3], control: [2, 3], stamina: [2, 3] }
+      }
+    ]
+  },
+  batter: {
+    LIGHT: [
+      { id: "b_contusion", name: "死球打撲・足首捻挫", weight: 35, minGames: 5, maxGames: 12 },
+      { id: "b_hamstring_g1", name: "ハムストリング軽度肉離れ", weight: 30, minGames: 6, maxGames: 12, highSpeedBonus: 1.4 },
+      { id: "b_back_mild", name: "軽度腰痛・腰部張り", weight: 25, minGames: 7, maxGames: 14 },
+      { id: "b_concussion", name: "脳震盪", weight: 10, minGames: 7, maxGames: 15, catcherBonus: 2.0 }
+    ],
+    MODERATE: [
+      { id: "b_hamstring_g2", name: "ハムストリング中度肉離れ", weight: 35, minGames: 20, maxGames: 38, highSpeedBonus: 1.4 },
+      { id: "b_oblique", name: "腹斜筋（脇腹）肉離れ", weight: 30, minGames: 18, maxGames: 25, highPowerBonus: 1.3 },
+      { id: "b_hamate", name: "有鈎骨骨折（摘出術）", weight: 20, minGames: 35, maxGames: 45, highPowerBonus: 1.3 },
+      { id: "b_pars", name: "腰椎分離症", weight: 15, minGames: 40, maxGames: 55 }
+    ],
+    SEVERE: [
+      {
+        id: "b_meniscus", name: "膝半月板縫合手術", weight: 35, offseasonWeight: 40,
+        minGames: 80, maxGames: 115, offMinGames: 50, offMaxGames: 80,
+        catcherBonus: 1.6,
+        isMajorSurgery: false, isTJ: false, isShoulder: false, rehabBoostType: "",
+        baseDrops: { speed: [1, 2], defense: [1, 2] }, severeExtraDrops: null
+      },
+      {
+        id: "b_acl", name: "膝前十字靭帯（ACL）再建手術", weight: 25, offseasonWeight: 30,
+        seasonRatioRange: [1.00, 1.20], offRatioRange: [0.72, 0.90],
+        highSpeedBonus: 1.3,
+        isMajorSurgery: true, isTJ: false, isShoulder: false, rehabBoostType: "ACL_BATTER",
+        baseDrops: { speed: [3, 5], defense: [2, 3] },
+        severeExtraDrops: { speed: [3, 5], defense: [2, 4], power: [2, 3] }
+      },
+      {
+        id: "b_shoulder_slap", name: "肩関節唇修復手術", weight: 20, offseasonWeight: 20,
+        minGames: 90, maxGames: 125, offMinGames: 65, offMaxGames: 95,
+        isMajorSurgery: false, isTJ: false, isShoulder: true, rehabBoostType: "",
+        baseDrops: { arm: [2, 4] }, severeExtraDrops: null
+      },
+      {
+        id: "b_achilles", name: "アキレス腱断裂修復手術", weight: 15, offseasonWeight: 10,
+        minGames: 150, maxGames: 180, offMinGames: 110, offMaxGames: 140,
+        age30Bonus: 1.5,
+        isMajorSurgery: true, isTJ: false, isShoulder: false, rehabBoostType: "",
+        baseDrops: { speed: [5, 8], defense: [3, 5] },
+        severeExtraDrops: { speed: [3, 5], defense: [2, 4], power: [2, 3] }
+      },
+      {
+        id: "b_ucl_batter", name: "肘内側側副靭帯再建手術（野手TJ）", weight: 5, offseasonWeight: 0,
+        minGames: 90, maxGames: 120, offMinGames: 70, offMaxGames: 95,
+        isMajorSurgery: false, isTJ: true, isShoulder: false, rehabBoostType: "",
+        baseDrops: { arm: [1, 2] }, severeExtraDrops: null
+      }
+    ]
+  }
+};
+
+function pickInjuryFromCatalog(p, severity, options = {}) {
+  const isPitcher = Boolean(p && p.isPitcher);
+  const sevKey = (severity === "LIGHT" || severity === "MODERATE" || severity === "SEVERE") ? severity : "LIGHT";
+  const isOffseason = Boolean(options.isOffseason);
+  const list = (INJURY_CATALOG[isPitcher ? "pitcher" : "batter"] && INJURY_CATALOG[isPitcher ? "pitcher" : "batter"][sevKey]) || [];
+  if (!list.length) {
+    return { entry: { id: "generic", name: "故障", isMajorSurgery: false, isTJ: false, isShoulder: false, rehabBoostType: "" }, days: 10 };
+  }
+  const s = (p && p.stats) || {};
+  const age = (p && p.age) || 25;
+  const posKey = (p && p.posKey) || "";
+  const isConsRisk = Boolean(p && p._conservativeTherapyRisk);
+  const highWorkload = Boolean(p && ((p._rpFatigueInjuryMult || 1) > 1.1 || (p._workloadFatigueInjuryMult || 1) > 1.1));
+
+  const weighted = list.map(entry => {
+    let w = isOffseason && typeof entry.offseasonWeight === "number" ? entry.offseasonWeight : (entry.weight || 1);
+    if (w <= 0) return { entry, w: 0 };
+    if (entry.underPitchBonus && isPitcher && p && p.pitchForm === "UNDER") w *= entry.underPitchBonus;
+    if (entry.highVeloBonus && isPitcher && ((s.velocity || 0) >= 75 || highWorkload)) w *= entry.highVeloBonus;
+    if (entry.consRiskBonus && isConsRisk) w *= entry.consRiskBonus;
+    if (entry.highSpeedBonus && !isPitcher && (s.speed || 0) >= 75) w *= entry.highSpeedBonus;
+    if (entry.highPowerBonus && !isPitcher && (s.power || 0) >= 75) w *= entry.highPowerBonus;
+    if (entry.catcherBonus && !isPitcher && posKey === "C") w *= entry.catcherBonus;
+    if (entry.age30Bonus && age >= 30) w *= entry.age30Bonus;
+    return { entry, w };
+  }).filter(x => x.w > 0);
+
+  const totalW = weighted.reduce((acc, x) => acc + x.w, 0);
+  let r = Math.random() * totalW;
+  let picked = weighted[weighted.length - 1].entry;
+  for (const item of weighted) {
+    r -= item.w;
+    if (r <= 0) {
+      picked = item.entry;
+      break;
+    }
+  }
+
+  const seasonG = typeof getSeasonGames === "function" ? getSeasonGames() : 143;
+  const isJpIndie = Boolean(p && p.leagueMode === "JP_INDIE");
+  const indScale = isJpIndie ? (68 / 143) : 1.0;
+  let rawDays = 10;
+  if (isOffseason && Array.isArray(picked.offRatioRange)) {
+    const [lo, hi] = picked.offRatioRange;
+    rawDays = Math.round(seasonG * (lo + Math.random() * (hi - lo)));
+  } else if (!isOffseason && Array.isArray(picked.seasonRatioRange)) {
+    const [lo, hi] = picked.seasonRatioRange;
+    rawDays = Math.round(seasonG * (lo + Math.random() * (hi - lo)));
+  } else if (isOffseason && typeof picked.offMinGames === "number" && typeof picked.offMaxGames === "number") {
+    rawDays = picked.offMinGames + Math.floor(Math.random() * (picked.offMaxGames - picked.offMinGames + 1));
+    if (isJpIndie) rawDays = Math.max(12, Math.round(rawDays * indScale));
+  } else {
+    const lo = picked.minGames || 5;
+    const hi = picked.maxGames || lo;
+    rawDays = lo + Math.floor(Math.random() * (hi - lo + 1));
+    if (isJpIndie) rawDays = Math.max(sevKey === "LIGHT" ? 1 : 7, Math.round(rawDays * indScale));
+  }
+  return { entry: picked, days: Math.max(1, rawDays) };
+}
+
+function applyInjuryStatEffects(p, entry, hitSevereSequela = false) {
+  if (!p || !p.stats || !entry || !entry.baseDrops) return "";
+  const labels = {
+    velocity: "球速", control: "制球", breaking: "変化", stamina: "スタミナ", recovery: "回復",
+    contact: "ミート", power: "パワー", eye: "選球眼", speed: "走力", defense: "守備", arm: "肩力"
+  };
+  const totals = {};
+  const rollRange = (range) => {
+    const lo = range[0], hi = range[1];
+    return lo + Math.floor(Math.random() * (hi - lo + 1));
+  };
+  for (const [k, range] of Object.entries(entry.baseDrops)) {
+    const d = rollRange(range);
+    if (d > 0) totals[k] = (totals[k] || 0) + d;
+  }
+  if (hitSevereSequela && entry.severeExtraDrops) {
+    for (const [k, range] of Object.entries(entry.severeExtraDrops)) {
+      const d = rollRange(range);
+      if (d > 0) totals[k] = (totals[k] || 0) + d;
+    }
+  }
+  const parts = [];
+  for (const [k, drop] of Object.entries(totals)) {
+    if (typeof p.stats[k] === "number" || k in p.stats) {
+      const cur = typeof p.stats[k] === "number" ? p.stats[k] : 40;
+      const next = Math.max(20, cur - drop);
+      const actualDrop = cur - next;
+      p.stats[k] = next;
+      if (actualDrop > 0) {
+        parts.push(`${labels[k] || k}-${actualDrop}`);
+      }
+    }
+  }
+  if (!parts.length) return "";
+  const prefix = hitSevereSequela ? "🚨深刻な後遺症: " : "後遺症: ";
+  return `【${prefix}${parts.join("・")}】`;
 }

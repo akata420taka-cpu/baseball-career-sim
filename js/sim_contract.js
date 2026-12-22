@@ -1,4 +1,4 @@
-function calcSingleSeasonEvaluation(c, c2, titles, teamRank = 4, isMLB = false) {
+function calcSingleSeasonEvaluation(c, c2, titles, teamRank = 4, isMLB = false, batStats1Override = undefined) {
   let evaluation = 0;
 
   if (player.isPitcher) {
@@ -53,6 +53,39 @@ function calcSingleSeasonEvaluation(c, c2, titles, teamRank = 4, isMLB = false) 
       evaluation *= (0.88 + (player.fanSupport / 400));
       if (teamRank === 1) evaluation *= 1.10;
       if (isRegIP && evaluation < 4500) evaluation = 4500;
+    }
+
+    if (typeof isTwoWayActive === "function" && isTwoWayActive(player)) {
+      const batC = batStats1Override !== undefined ? batStats1Override : (player.batCurrent1 || null);
+      if (batC) {
+        const twBat = typeof getTwoWayBatSeasonMetrics === "function"
+          ? getTwoWayBatSeasonMetrics(player, batC)
+          : {
+              g: batC.g || 0,
+              pa: (batC.ab || 0) + (batC.bb || 0) + (batC.hbp || 0) + (batC.sf || 0),
+              h: batC.h || 0,
+              hr: batC.hr || 0,
+              rbi: batC.rbi || 0,
+              sb: batC.sb || 0,
+              ops: ((batC.ab || 0) > 0 && typeof calcRates === "function") ? (parseFloat(calcRates(batC).ops) || 0) : 0
+            };
+        if (twBat.pa >= 15 && twBat.g >= 5) {
+          let batEval = (twBat.g * 28) + (twBat.pa * 10) + (twBat.h * 40) + (twBat.hr * 260) + (twBat.rbi * 85) + (twBat.sb * 75);
+          if (twBat.pa >= 100) {
+            const opsWeight = twBat.pa >= 200 ? 22000 : 12000;
+            if (twBat.ops >= 0.700) {
+              batEval += (twBat.ops - 0.700) * opsWeight;
+            } else {
+              batEval -= (0.700 - twBat.ops) * (opsWeight * 0.5);
+            }
+          }
+          batEval = Math.max(0, batEval);
+          if (twBat.pa >= (isMLB ? 400 : 350)) batEval += 2000;
+          batEval *= (0.88 + (player.fanSupport / 400));
+          if (teamRank === 1) batEval *= 1.10;
+          evaluation += batEval;
+        }
+      }
     }
   } else {
     const pa = c.ab + c.bb + (c.hbp || 0) + (c.sf || 0);
@@ -164,11 +197,11 @@ function calcMlbMarketAnnualSalary(seasonStats1, titles = []) {
   let evaluation = evalCur;
   if (prev1 && prev2) {
     evaluation = evalCur * 0.65
-      + calcSingleSeasonEvaluation(prev1.stats1, prev1.stats2, prev1.titles, 4, true) * 0.22 * histMlbWeight(prev1)
-      + calcSingleSeasonEvaluation(prev2.stats1, prev2.stats2, prev2.titles, 4, true) * 0.13 * histMlbWeight(prev2);
+      + calcSingleSeasonEvaluation(prev1.stats1, prev1.stats2, prev1.titles, 4, true, prev1.batStats1 || null) * 0.22 * histMlbWeight(prev1)
+      + calcSingleSeasonEvaluation(prev2.stats1, prev2.stats2, prev2.titles, 4, true, prev2.batStats1 || null) * 0.13 * histMlbWeight(prev2);
   } else if (prev1) {
     evaluation = evalCur * 0.72
-      + calcSingleSeasonEvaluation(prev1.stats1, prev1.stats2, prev1.titles, 4, true) * 0.28 * histMlbWeight(prev1);
+      + calcSingleSeasonEvaluation(prev1.stats1, prev1.stats2, prev1.titles, 4, true, prev1.batStats1 || null) * 0.28 * histMlbWeight(prev1);
   }
   // 直近MLBシーズンで明確に不振／マイナー降格終了の場合は、高OVRによる過剰査定を抑えプルーブイット水準へ寄せる
   let isMlbRecentSlump = Boolean(player && player.leagueMode === "MLB" && player.mlbRosterStatus === "MINORS");
@@ -279,6 +312,57 @@ function calcBatterDefenseMarketBonus(playerObj, stats1, fullGames = 120) {
   return (skillBonus + uzrBonus) * batFloorMult;
 }
 
+function calcBatterSeasonMarketValue(playerObj, batStats, opts = {}) {
+  const s = batStats || {};
+  const isTwoWay = Boolean(opts && opts.isTwoWay);
+  const g = s.g || 0;
+  const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
+  const ops = parseFloat(calcRates(s).ops) || 0.500;
+  const hr = s.hr || 0;
+  const rbi = s.rbi || 0;
+  const sb = s.sb || 0;
+  const defStat = isTwoWay
+    ? ((playerObj.batStats && playerObj.batStats.defense) || 50)
+    : ((playerObj.stats && playerObj.stats.defense) || 50);
+  const defBonus = isTwoWay ? 0 : calcBatterDefenseMarketBonus(playerObj, s, 120);
+  const effPosKey = isTwoWay ? (playerObj.batPosKey || "DH") : playerObj.posKey;
+  let value = 600;
+
+  if (pa < 50) {
+    value = 480 + g * 5 + pa * 10 + sb * 45 + defBonus;
+    if (g >= 55 && (sb >= 10 || (s.uzr || 0) >= 2.0 || defStat >= 75)) {
+      value += (g - 50) * 10;
+    }
+    if (pa >= 20 && ops < 0.560 && sb < 12 && (s.uzr || 0) < 3.0 && defStat < 75) {
+      value *= Math.max(0.62, 1.0 - (0.560 - ops) * 2.0);
+    }
+  } else {
+    const opsScore = Math.max(0, (ops - 0.650) * 19000);
+    const paRatio = Math.min(1.35, pa / 443);
+    const gRatio = Math.min(1.20, g / 120);
+    let workloadMult = paRatio * 0.82 + gRatio * 0.18;
+    if (pa < 250 || g < 75) workloadMult *= 0.65;
+    else if (pa < 360 || g < 95) workloadMult *= 0.80;
+    const countingBonus = hr * 135 + rbi * 38 + sb * 34 + g * 2.5 + pa * 2.2;
+    value = (opsScore + countingBonus) * workloadMult;
+    if (pa >= 443) {
+      value += Math.max(0, g - 120) * 12 + (pa - 443) * 6;
+    }
+    if (ops < 0.640 && sb < 15 && (s.uzr || 0) < 3.5 && defStat < 75) {
+      value *= Math.max(0.58, 1.0 - (0.640 - ops) * 1.8);
+    }
+    if (!isTwoWay && effPosKey === "DH" && ops < 0.720) {
+      value *= 0.70;
+    }
+
+    if (effPosKey === "C" && pa >= 250) value *= 1.16;
+    else if ((effPosKey === "SS" || effPosKey === "2B") && pa >= 350) value *= 1.06;
+
+    value += defBonus * 0.62;
+  }
+  return value;
+}
+
 function evaluateSingleSeasonMarketValue(playerObj, stats1, titles = []) {
   const s = stats1 || {};
   const isP = Boolean(playerObj.isPitcher);
@@ -288,47 +372,7 @@ function evaluateSingleSeasonMarketValue(playerObj, stats1, titles = []) {
   let value = 600;
 
   if (!isP) {
-    const g = s.g || 0;
-    const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
-    const ops = parseFloat(calcRates(s).ops) || 0.500;
-    const hr = s.hr || 0;
-    const rbi = s.rbi || 0;
-    const sb = s.sb || 0;
-    const defStat = (playerObj.stats && playerObj.stats.defense) || 50;
-    const defBonus = calcBatterDefenseMarketBonus(playerObj, s, 120);
-
-    if (pa < 50) {
-      value = 480 + g * 5 + pa * 10 + sb * 45 + defBonus;
-      if (g >= 55 && (sb >= 10 || (s.uzr || 0) >= 2.0 || defStat >= 75)) {
-        value += (g - 50) * 10;
-      }
-      if (pa >= 20 && ops < 0.560 && sb < 12 && (s.uzr || 0) < 3.0 && defStat < 75) {
-        value *= Math.max(0.62, 1.0 - (0.560 - ops) * 2.0);
-      }
-    } else {
-      const opsScore = Math.max(0, (ops - 0.650) * 19000);
-      const paRatio = Math.min(1.35, pa / 443);
-      const gRatio = Math.min(1.20, g / 120);
-      let workloadMult = paRatio * 0.82 + gRatio * 0.18;
-      if (pa < 250 || g < 75) workloadMult *= 0.65;
-      else if (pa < 360 || g < 95) workloadMult *= 0.80;
-      const countingBonus = hr * 135 + rbi * 38 + sb * 34 + g * 2.5 + pa * 2.2;
-      value = (opsScore + countingBonus) * workloadMult;
-      if (pa >= 443) {
-        value += Math.max(0, g - 120) * 12 + (pa - 443) * 6;
-      }
-      if (ops < 0.640 && sb < 15 && (s.uzr || 0) < 3.5 && defStat < 75) {
-        value *= Math.max(0.58, 1.0 - (0.640 - ops) * 1.8);
-      }
-      if (playerObj.posKey === "DH" && ops < 0.720) {
-        value *= 0.70;
-      }
-
-      if (playerObj.posKey === "C" && pa >= 250) value *= 1.16;
-      else if ((playerObj.posKey === "SS" || playerObj.posKey === "2B") && pa >= 350) value *= 1.06;
-
-      value += defBonus * 0.62;
-    }
+    value = calcBatterSeasonMarketValue(playerObj, s, { isTwoWay: false });
   } else {
     const ip = (s.ipOuts || 0) / 3;
     const pr = calcPitcherRates(s);
@@ -372,6 +416,42 @@ function evaluateSingleSeasonMarketValue(playerObj, stats1, titles = []) {
         if (g >= 60) value += 1800;
         const rpCeiling = titlesCount > 0 ? 60000 : 48000;
         value = Math.min(value, rpCeiling);
+      }
+    }
+
+    if (typeof isTwoWayActive === "function" && isTwoWayActive(playerObj)) {
+      const batS = playerObj.batCurrent1 || {};
+      const batMetrics = typeof getTwoWayBatSeasonMetrics === "function"
+        ? getTwoWayBatSeasonMetrics(playerObj, batS)
+        : { g: batS.g || 0, pa: (batS.ab || 0) + (batS.bb || 0) + (batS.hbp || 0) + (batS.sf || 0) };
+      if (batMetrics.pa >= 15 && batMetrics.g >= 5) {
+        const pitchValue = value;
+        const batValue = calcBatterSeasonMarketValue(playerObj, batS, { isTwoWay: true });
+        const highVal = Math.max(pitchValue, batValue);
+        const lowVal = Math.min(pitchValue, batValue);
+        value = highVal + lowVal * 0.65;
+        if (ip >= 100 && batMetrics.pa >= 300) {
+          const twWarCalc = typeof calculateHistoryRecordWAR === "function"
+            ? calculateHistoryRecordWAR({
+                leagueMode: playerObj.leagueMode || "NPB",
+                posName: playerObj.posName,
+                posKey: playerObj.posKey,
+                stats1: s,
+                batStats1: batS,
+                batPosKey: playerObj.batPosKey || "DH"
+              }, playerObj)
+            : null;
+          const combinedWar = (twWarCalc && typeof twWarCalc.war === "number")
+            ? twWarCalc.war
+            : (typeof getSeasonTotalWAR === "function"
+                ? getSeasonTotalWAR(playerObj, playerObj.calendarYear, playerObj.leagueMode, s)
+                : 0);
+          if (combinedWar >= 9.0) {
+            value *= 1.35;
+          } else if (combinedWar >= 7.0) {
+            value *= 1.25;
+          }
+        }
       }
     }
   }
@@ -915,7 +995,7 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       const isSpVetR = (playerObj.pitcherRole || "SP") === "SP";
       isVetMainstayActiveR = isSpVetR
         ? ((ipVetR >= 95 || gVetR >= 16) && (isNaN(eraVetR) || eraVetR <= 4.10))
-        : (gVetR >= 35 && (isNaN(eraVetR) || eraVetR <= 3.85));
+        : (gVetR >= 35 && (isNaN(eraVetR) || eraVetR <= 3.85) && (((c1VetR.hld || 0) + (c1VetR.sv || 0)) >= 12 || w0 >= 1.2));
       isVetPartialActiveR = !isVetMainstayActiveR && (isSpVetR ? (ipVetR >= 50 || gVetR >= 10) : (gVetR >= 20 || ipVetR >= 22));
     } else {
       const gVetR = c1VetR.g || 0;
@@ -971,6 +1051,38 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
   let rawProposed = Math.round(prevSalary * (1 - marketWeight) + marketValue * marketWeight);
   if (earlyPlan.salaryFloor > 0 && !(justExpiredMultiYear && marketValue < prevSalary * 0.72)) {
     rawProposed = Math.max(rawProposed, earlyPlan.salaryFloor);
+  }
+
+  // NPB/KBO/CPBLローカル：前年WAR貯金による単年大失速時の昇給をブロック
+  if (!isAnyForeignRenewal && !hasMajorAward && titlesCount === 0 && prevSalary >= 3000 && rawProposed > prevSalary) {
+    const prevYrWar = typeof getSeasonTotalWAR === "function"
+      ? getSeasonTotalWAR(playerObj, (playerObj.calendarYear || 2026) - 1, targetLgR)
+      : null;
+    let isSingleSeasonSlumpBlock = false;
+    let isSevereSingleSlump = false;
+    if (playerObj.isPitcher) {
+      const slumpEra = parseFloat(calcPitcherRates(c1VetR).era);
+      const slumpW = c1VetR.w || 0;
+      const slumpL = c1VetR.l || 0;
+      const isSpSlump = (playerObj.pitcherRole || "SP") === "SP";
+      const isStarterSlump = isSpSlump && w0 < 0.8 && ((!isNaN(slumpEra) && slumpEra >= 4.20) || (slumpL - slumpW >= 6));
+      const isRelieverSlump = !isSpSlump && w0 < 0.3 && ((!isNaN(slumpEra) && slumpEra >= 4.20) || (c1VetR.g || 0) < 25);
+      const isYoYDropP = typeof prevYrWar === "number" && (w0 - prevYrWar) <= -1.5 && w0 < 1.0;
+      isSingleSeasonSlumpBlock = isStarterSlump || isRelieverSlump || isYoYDropP;
+      isSevereSingleSlump = w0 <= 0.4 || (slumpL - slumpW >= 7) || (!isNaN(slumpEra) && slumpEra >= 4.50);
+    } else {
+      const slumpPa = (c1VetR.ab || 0) + (c1VetR.bb || 0) + (c1VetR.hbp || 0) + (c1VetR.sf || 0);
+      const slumpOps = parseFloat(calcRates(c1VetR).ops) || 0;
+      const isBatterSlump = w0 < 0.5 && slumpPa >= 150 && slumpOps < 0.670;
+      const isYoYDropB = typeof prevYrWar === "number" && (w0 - prevYrWar) <= -1.8 && w0 < 1.0;
+      isSingleSeasonSlumpBlock = isBatterSlump || isYoYDropB;
+      isSevereSingleSlump = w0 <= 0.4 || slumpOps < 0.630;
+    }
+    if (isSingleSeasonSlumpBlock) {
+      rawProposed = isSevereSingleSlump
+        ? Math.round(prevSalary * (0.88 + Math.random() * 0.06))
+        : Math.round(prevSalary * (0.94 + Math.random() * 0.06));
+    }
   }
 
   if (rawProposed > prevSalary) {
@@ -1072,8 +1184,8 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
   // - CPBLローカル（CPBL規約）：最大30%減（0.70）厳守
   // - 外国人枠（NPB/KBO/CPBL）：減額制限対象外
   const npbReductionFloor = prevSalary > 10000
-    ? Math.max(7500, Math.round((prevSalary * 0.60) / 100) * 100)
-    : Math.round((prevSalary * 0.75) / 100) * 100;
+    ? Math.max(7500, Math.ceil((prevSalary * 0.60) / 100) * 100)
+    : Math.ceil((prevSalary * 0.75) / 100) * 100;
   const limitRate = isAnyForeignRenewal
     ? 0
     : (isKboLeague ? 0.55 : (isCpblLeague ? 0.70 : (prevSalary > 10000 ? 0.60 : 0.75)));
@@ -1237,8 +1349,9 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
       const isSingleYearAceInjuryGuard = isLongInjuryClear && !justExpiredMultiYear && age <= 32 && prevYearHadMajorAward;
       const isSingleYearStarInjurySoften = isLongInjuryClear && !justExpiredMultiYear && age <= 32 && !prevYearHadMajorAward && (prevYearHadTitle || prevYearWarVal >= 3.5);
       const isVet150mSlump = prevSalary >= 15000 && age >= 32 && (isSevereSlumpOrLowAppNpb || marketValue < legalFloor * 0.85);
-      const isBigEvalDrop = prevSalary >= 3000 && marketValue < legalFloor * 0.82 && rawProposed <= legalFloor;
-      const isEligibleOverLimit = !isSingleYearAceInjuryGuard && (isVet150mSlump || (isLongInjuryClear && prevSalary >= 5000 && marketValue < legalFloor * 0.90) || isBigEvalDrop) && prevSalary >= 3000;
+      // 現実のNPBでは減額制限超え提示は1億円超や複数年明け・大幅下落の高年俸層が中心（3000〜5000万台への頻発を抑制）
+      const isBigEvalDrop = prevSalary >= 7000 && marketValue < legalFloor * (prevSalary > 10000 ? 0.82 : 0.72) && rawProposed <= legalFloor;
+      const isEligibleOverLimit = !isSingleYearAceInjuryGuard && (isVet150mSlump || (isLongInjuryClear && prevSalary >= 6000 && marketValue < legalFloor * 0.88) || isBigEvalDrop) && prevSalary >= 6000;
       if (isEligibleOverLimit) {
         const curCalYr = curCalYrChk;
         const cache = playerObj._offseasonOverLimitCutCache;
@@ -1246,12 +1359,14 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
           canTriggerOverLimitCut = Boolean(cache.triggered);
           overLimitCutRatio = cache.cutRatio || 0.55;
         } else {
-          let overProb = 0.36;
+          let overProb = prevSalary > 10000 ? 0.36 : 0.18;
           if (isVet150mSlump) overProb += 0.12;
           if (isLongInjuryClear) overProb += 0.05;
-          if (justExpiredMultiYear) overProb += 0.05;
+          if (justExpiredMultiYear) overProb += 0.06;
           if (marketValue < legalFloor * 0.55) overProb += 0.05;
-          overProb = Math.max(0.35, Math.min(0.55, overProb));
+          overProb = prevSalary > 10000
+            ? Math.max(0.35, Math.min(0.55, overProb))
+            : Math.max(0.12, Math.min(0.30, overProb));
           if (isSingleYearStarInjurySoften) overProb *= 0.45;
           const triggered = Math.random() < overProb;
           const severityRatio = Math.max(0, Math.min(1, 1 - (marketValue / Math.max(1, legalFloor))));
@@ -1372,7 +1487,8 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
     && finalSalary >= 20000;
   const isRelieverMulti = Boolean(playerObj.isPitcher && (playerObj.pitcherRole || "SP") !== "SP");
   const hasMajorInjuryRiskMulti = Boolean(playerObj.hadMajorInjuryForComeback || playerObj._offseasonSurgeryApplied || playerObj.hasSevereInjurySequela);
-  if (allowMultiYear && finalSalary >= prevSalary && (age <= 37 || isLegend38MultiOk) && !(isAnyForeignRenewal && age >= 35) && !playerObj.hasSevereInjurySequela) {
+  const isVetMultiQualified = age < 35 || ((w0 >= 1.2 || isSolidGoodSeason || titlesCount >= 1 || hasMajorAward) && marketValue >= prevSalary * 0.65);
+  if (allowMultiYear && finalSalary >= prevSalary && isVetMultiQualified && (age <= 37 || isLegend38MultiOk) && !(isAnyForeignRenewal && age >= 35) && !playerObj.hasSevereInjurySequela) {
     let offerYears = age <= 30 ? 3 : 2;
     const isFranchiseFaceUltra = !isAnyForeignRenewal && !isRelieverMulti && !hasMajorInjuryRiskMulti
       && age >= 27 && age <= 31
@@ -1519,6 +1635,17 @@ function calculateMLBContractUpdate(playerObj, seasonStats1) {
       statusLabel: `MLBマイナー(${mLvl} / ${tag40})契約（昇格時は最低保証1億2,000万円〜）`
     };
   }
+  if ((playerObj.contractYearsLeft || 0) > 0 && playerObj.isMultiYearContract) {
+    const curAnn = playerObj.contractAnnualSalary || playerObj.salary || 12000;
+    const defAnn = Math.max(0, Number(playerObj.mlbDeferredAnnualAmount) || 0);
+    const defNote = defAnn > 0 ? ` / 🏦後払い年${formatMoney(defAnn)}円` : "";
+    const coNote = playerObj.hasMlbClubOption ? ` / 📋球団OP付(${formatMoney(playerObj.mlbClubOptionSalary || 0)}円)` : "";
+    return {
+      newSalary: curAnn,
+      isMinorSalary: false,
+      statusLabel: `MLB複数年契約中（残${playerObj.contractYearsLeft}年${defNote}${coNote}）`
+    };
+  }
 
   if ((playerObj.mlbUnder25Rule || playerObj.mlbDraftRound != null || !playerObj.mlbIsVeteranFA) && srvDays < 1032) {
     const isSuper2 = Boolean(playerObj.isMlbSuperTwo || isMlbSuperTwoQualified(playerObj));
@@ -1536,17 +1663,28 @@ function calculateMLBContractUpdate(playerObj, seasonStats1) {
     const s1 = seasonStats1 || playerObj.current1 || {};
     const wWAR = getWeightedRecentWAR(playerObj, "MLB", s1, []);
     const isRelieverArb = isP && (playerObj.pitcherRole || "SP") !== "SP";
-    const arbWarUnit = isRelieverArb ? 85000 : 95000;
-    const marketVal = Math.max(15000, Math.round(Math.max(0.2, wWAR) * arbWarUnit));
+    const arbWarUnit = isRelieverArb ? 95000 : 110000;
+    const relieverCountBonus = isRelieverArb ? ((s1.sv || 0) * 3500 + (s1.hld || 0) * 1200) : 0;
+    const hasRegArbWorkload = isP ? (!isRelieverArb && (s1.ipOuts || 0) >= 420) : ((s1.g || 0) >= 120);
+    const regWorkloadBonus = hasRegArbWorkload ? 30000 : 0;
+    const marketVal = Math.max(15000, Math.round(Math.max(0.2, wWAR) * arbWarUnit) + relieverCountBonus + regWorkloadBonus);
     const arbRatio = isSuper2
       ? (arbStep === 1 ? 0.15 : (arbStep === 2 ? 0.30 : (arbStep === 3 ? 0.50 : 0.72)))
       : (arbStep === 1 ? 0.22 : (arbStep === 2 ? 0.42 : 0.68));
     const arbStepCap = isSuper2
       ? (arbStep === 1 ? 130000 : (arbStep === 2 ? 220000 : (arbStep === 3 ? 350000 : 500000)))
       : (arbStep === 1 ? 180000 : (arbStep === 2 ? 310000 : 500000));
+    const hasArbPlayingFloor = isP
+      ? ((s1.g || 0) >= 20 || (s1.ipOuts || 0) >= 90)
+      : ((s1.g || 0) >= 50);
+    const arbStepFloor = hasArbPlayingFloor
+      ? (isSuper2
+        ? (arbStep === 1 ? 15000 : (arbStep === 2 ? 24000 : (arbStep === 3 ? 34000 : 42000)))
+        : (arbStep === 1 ? 18000 : (arbStep === 2 ? 28000 : 40000)))
+      : 12000;
     const cutFloor20 = Math.max(12000, Math.round(prevBase * 0.80));
     const rawTargetArb = Math.round((marketVal * arbRatio) / 500) * 500;
-    const nextArbSal = Math.min(arbStepCap, Math.max(12000, cutFloor20, rawTargetArb));
+    const nextArbSal = Math.min(arbStepCap, Math.max(12000, arbStepFloor, cutFloor20, rawTargetArb));
     const arbNote = wWAR >= 4.5 ? "主力・タイトル級大昇給" : (wWAR >= 2.5 ? "主力定着・昇給" : (nextArbSal <= cutFloor20 && rawTargetArb < prevBase ? "20%減額下限適用" : "堅実査定"));
 
     return {
@@ -2569,7 +2707,8 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
     ? Math.min(finance.maxCap || 60000, hasRecentTitles ? 30000 : 24000)
     : Math.max(finance.maxCap || 60000, 62000);
   const curSalStay = Math.max(1000, player.salary || 1000);
-  const stayMarketBase = isRelieverOnly ? (renewal.marketValue || renewal.newSalary) * 0.85 : (renewal.marketValue || renewal.newSalary);
+  const stayMarketVal = renewal.marketValue || renewal.newSalary;
+  const stayMarketBase = isRelieverOnly ? stayMarketVal * 0.85 : stayMarketVal;
   const marketStayTarget = Math.round((stayMarketBase * Math.max(1.00, rankStayMult + 0.04)) / 100) * 100;
   const baseStayTarget = Math.round((renewal.newSalary * Math.max(1.02, rankStayMult)) / 100) * 100;
   const stayJumpCapMult = stayAge >= 38 ? 1.20 : (stayAge >= 35 ? 1.35 : (stayAge >= 33 ? 1.55 : 1.85));
@@ -2581,7 +2720,8 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
     singleStayCeiling,
     Math.max(renewal.newSalary, Math.min(stayJumpCap, Math.round((blendedStaySal * 0.92) / 100) * 100))
   );
-  const singleSal = Math.max(renewal.newSalary, rawSingleStay);
+  const isStayVetDeclining = stayAge >= 35 && stayMarketVal < curSalStay * 0.65 && !hasRecentTitles;
+  const singleSal = isStayVetDeclining ? renewal.newSalary : Math.max(renewal.newSalary, rawSingleStay);
   const singleOffer = {
     years: 1,
     annualSalary: singleSal,
@@ -2593,7 +2733,9 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   const pRankStay = typeof getPlayerRankInfo === "function" ? getPlayerRankInfo(player) : { tier: "B" };
   const hasMajorInjuryRiskStay = Boolean(player.hadMajorInjuryForComeback || player._offseasonSurgeryApplied || player.hasSevereInjurySequela);
   const allowStayMultiAge = age <= 37 || (age === 38 && (hasRecentTitles || avgAbility >= 64) && singleSal >= 20000);
-  if (allowStayMultiAge && !player.hasSevereInjurySequela && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
+  const stayW0 = typeof getSeasonTotalWAR === "function" ? getSeasonTotalWAR(player, player.calendarYear || null, player.leagueMode || "NPB", c) : 0;
+  const isStayVetMultiQualified = age < 35 || ((stayW0 >= 1.2 || hasRecentTitles || avgAbility >= 62) && stayMarketVal >= curSalStay * 0.65);
+  if (allowStayMultiAge && isStayVetMultiQualified && !player.hasSevereInjurySequela && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
     const perfLevel = hasRecentTitles ? 3 : (avgAbility >= 62 ? 2 : 1);
     let maxCapYrs = faRankInfo.faRank === "A"
       ? 5

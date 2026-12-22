@@ -87,7 +87,7 @@ function evaluateSeasonMvpAward(titles, seasonWAR, isPitcher) {
     const hasHistoricBClassFeat = majorTitleCount >= 2
       || seasonWAR >= 9.2
       || (isPitcher && (c1Ref.w || 0) >= 20)
-      || (!isPitcher && (c1Ref.hr || 0) >= 45);
+      || (!isPitcher && Math.max(c1Ref.hr || 0, player.batCurrent1?.hr || 0) >= 45);
     const isBClassHero = teamRank >= 4 && seasonWAR >= 8.2 && hasHistoricBClassFeat;
     if (isBClassHero) {
       mvpProb = Math.min(0.75, 0.40 + Math.max(0, seasonWAR - 8.2) * 0.14);
@@ -229,8 +229,76 @@ function evaluateTitles() {
       }
     }
 
-    // 投手MVP（現代WAR基準）
-    evaluateSeasonMvpAward(titles, seasonPitWAR, true);
+    // 二刀流の1軍打撃タイトル判定（首位打者・本塁打王・打点王・盗塁王・ベストナイン(DH)）
+    const isTwoWayAwards = typeof isTwoWayActive === "function" && isTwoWayActive(player) && player.batCurrent1;
+    const batC1 = isTwoWayAwards ? player.batCurrent1 : null;
+    const batPA = batC1 ? ((batC1.ab || 0) + (batC1.bb || 0) + (batC1.hbp || 0) + (batC1.sf || 0)) : 0;
+    const hasTwoWayBatAwardQual = Boolean(isTwoWayAwards && (batPA >= 300 || (batC1.hr || 0) >= 25));
+    if (hasTwoWayBatAwardQual) {
+      const regPATw = isMLB ? 502 : (isKBO ? 446 : (isCPBL ? 372 : 443));
+      const isRegPATw = batPA >= regPATw;
+      const avgEnvMultTw = 1 + (env - 1) * 0.35;
+      const hrRbiEnvMultTw = 1 + (env - 1) * 0.80;
+      const topAVGTw = (isMLB ? (0.305 + Math.random() * 0.035) : (isKBO ? (0.328 + Math.random() * 0.032) : (isCPBL ? (0.315 + Math.random() * 0.030) : (0.310 + Math.random() * 0.035)))) * avgEnvMultTw;
+      const topHRTw  = Math.floor((isMLB ? (40 + Math.random() * 14) : (isKBO ? (33 + Math.random() * 13) : (isCPBL ? (20 + Math.random() * 8) : (30 + Math.random() * 15)))) * hrRbiEnvMultTw);
+      const topRBITw = Math.floor((isMLB ? (108 + Math.random() * 28) : (isKBO ? (105 + Math.random() * 27) : (isCPBL ? (78 + Math.random() * 20) : (90 + Math.random() * 30)))) * hrRbiEnvMultTw);
+      const topSBTw  = isMLB ? Math.floor(38 + Math.random() * 20) : (isKBO ? Math.floor(34 + Math.random() * 15) : (isCPBL ? Math.floor(24 + Math.random() * 12) : Math.floor(30 + Math.random() * 15)));
+
+      const twAVG = (batC1.ab || 0) > 0 ? ((batC1.h || 0) / batC1.ab) : 0;
+      const twDenomOBP = (batC1.ab || 0) + (batC1.bb || 0) + (batC1.hbp || 0) + (batC1.sf || 0);
+      const twOBP = twDenomOBP > 0 ? (((batC1.h || 0) + (batC1.bb || 0) + (batC1.hbp || 0)) / twDenomOBP) : 0;
+      const twSLG = (batC1.ab || 0) > 0 ? ((batC1.tb || 0) / batC1.ab) : 0;
+      const twOPS = twOBP + twSLG;
+      const shortfallPATw = Math.max(0, regPATw - batPA);
+      const shortfallAVGTw = (!isRegPATw && batPA > 0 && ((batC1.ab || 0) + shortfallPATw) > 0)
+        ? ((batC1.h || 0) / ((batC1.ab || 0) + shortfallPATw))
+        : 0;
+
+      const twBatTitles = [];
+      if ((isRegPATw && twAVG >= topAVGTw) || (!isRegPATw && shortfallAVGTw >= topAVGTw)) twBatTitles.push({ name: `首位打者${suffix}`, class: "t-bat" });
+      if ((batC1.hr || 0) >= topHRTw && (batC1.hr || 0) > 0) twBatTitles.push({ name: `本塁打王${suffix}`, class: "t-bat" });
+      if ((batC1.rbi || 0) >= topRBITw && (batC1.rbi || 0) > 0) twBatTitles.push({ name: `打点王${suffix}`, class: "t-bat" });
+      if ((batC1.sb || 0) >= topSBTw && (batC1.sb || 0) > 0) twBatTitles.push({ name: `盗塁王${suffix}`, class: "t-run" });
+
+      if (isMLB && twBatTitles.length > 0) {
+        player.mlbTitlesCount = (player.mlbTitlesCount || 0) + twBatTitles.length;
+      }
+      twBatTitles.forEach(t => {
+        if (!titles.some(ex => ex && ex.name === t.name)) titles.push(t);
+      });
+
+      const isTwDhLeague = typeof hasLeagueDhRule === "function" ? hasLeagueDhRule(player) : true;
+      const twDhGames = Number(batC1.dhG) || 0;
+      if (isTwDhLeague || twDhGames >= Math.round(getSeasonGames() * 0.30)) {
+        const lgOpsBaseTw = (typeof WAR_LEAGUE_CONSTANTS !== "undefined" && WAR_LEAGUE_CONSTANTS[player.leagueMode]?.lgOPS)
+          ? WAR_LEAGUE_CONSTANTS[player.leagueMode].lgOPS
+          : 0.675;
+        const b9EnvShiftTw = isMLB
+          ? (env - 1) * 0.40
+          : (lgOpsBaseTw - 0.665) * 0.75 + (env - 1) * 0.40;
+        const dhThreshTw = (isMLB ? 0.875 : 0.820) + b9EnvShiftTw;
+        const runB9BonusTw = isMLB
+          ? Math.min(0.030, (batC1.sb || 0) * 0.0009)
+          : Math.min(0.075, (batC1.sb || 0) * 0.0020);
+        const dhScoreTw = twOPS + runB9BonusTw * 0.6;
+        const twTeamRank = player.lastTeamRank || 3;
+        const twFanAdj = ((player.fanSupport || 50) - 50) * 0.002;
+        const twRankAdj = !isMLB ? (twTeamRank === 1 ? 0.08 : (twTeamRank === 2 ? 0.03 : 0)) : 0;
+        const ssBaseTw = isMLB ? 0.46 : 0.58;
+        const ssMaxTw = isMLB ? 0.86 : 0.94;
+        const dhProbTw = Math.max(0.28, Math.min(ssMaxTw, ssBaseTw + Math.min(0.26, Math.max(0, dhScoreTw - dhThreshTw) * 1.3) + twFanAdj + twRankAdj));
+        const eligibleDhB9Tw = isRegPATw || (batPA >= Math.round(regPATw * 0.85) && dhScoreTw >= dhThreshTw + 0.030);
+        if (eligibleDhB9Tw && dhScoreTw >= dhThreshTw && Math.random() < dhProbTw) {
+          const b9DhLabel = isMLB ? "SS(DH)" : (isKBO ? "GG(DH/KBO)" : (isCPBL ? "最佳十人(DH)" : "B9(DH)"));
+          if (!titles.some(t => t && t.name === b9DhLabel)) {
+            titles.push({ name: b9DhLabel, class: "t-awd" });
+          }
+        }
+      }
+    }
+
+    // 投手MVP（現代WAR基準：二刀流で打撃実績ありの場合は合算WAR＋投打タイトルでMVP選考）
+    evaluateSeasonMvpAward(titles, seasonPitWAR, !hasTwoWayBatAwardQual);
 
     // ゴールデングラブ賞（先発投手中心：規定投球回または先発率70%以上）
     const isStarterForGG = isRegIP || ((c1.gs || 0) >= 15 && (c1.g || 0) > 0 && ((c1.gs || 0) / c1.g) >= 0.70);
@@ -239,7 +307,7 @@ function evaluateTitles() {
     }
 
     // 投手ベストナイン（KBOはGGに統合、CPBLは最佳十人／現実はほぼ先発独占・リリーフは超歴史的例外のみ）
-    const pTitleCount = titles.filter(t => !t.name.startsWith("GG") && !t.name.startsWith("金手套") && !t.name.startsWith("新人王")).length;
+    const pTitleCount = titles.filter(t => !t.name.startsWith("GG") && !t.name.startsWith("金手套") && !t.name.startsWith("新人王") && !t.name.startsWith("B9") && !t.name.startsWith("SS") && !t.name.startsWith("最佳十人") && !t.name.startsWith("首位打者") && !t.name.startsWith("本塁打王") && !t.name.startsWith("打点王") && !t.name.startsWith("盗塁王")).length;
     const hasMajorPitchAward = titles.some(t => t.name === "沢村賞" || t.name === "サイ・ヤング賞");
     const pTeamRank = player.lastTeamRank || 3;
     const pRankB9Adj = !isMLB ? (pTeamRank === 1 ? 0.08 : (pTeamRank === 2 ? 0.03 : 0)) : 0;
@@ -318,7 +386,7 @@ function evaluateTitles() {
         leagueMode: player.leagueMode || "NPB",
         teamKey: player.teamKey,
         teamName: player.teamName,
-        firstTeamPlayed: Boolean(player.current1 && (player.current1.g || 0) > 0),
+        firstTeamPlayed: Boolean((player.current1 && (player.current1.g || 0) > 0) || (batC1 && (batC1.g || 0) > 0)),
         seasonTitles: officialTitlesP
       });
     }

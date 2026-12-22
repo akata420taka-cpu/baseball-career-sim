@@ -454,7 +454,7 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
     const intlStartLevel = isLowEvalStudy
       ? ((startAge >= 20 && avgStat >= 58 && pt >= 68) ? "2A" : ((avgStat >= 55 || pt >= 65) ? "1A" : "R"))
       : (startAge <= 19
-        ? ((pt >= 94 && avgStat >= 62) ? "2A" : ((pt < 90 && avgStat < 58) ? "R" : "1A"))
+        ? (((pt < 90 && avgStat < 58) || (startAge <= 18 && avgStat < 62)) ? "R" : "1A")
         : ((pt >= 93 && avgStat >= 64) ? "3A" : "2A"));
     const minorSal = intlStartLevel === "R" ? 300 : (intlStartLevel === "1A" ? 400 : (intlStartLevel === "2A" ? 480 : 560));
     const majorSal = 12000;
@@ -639,7 +639,7 @@ async function enterDirectMLB(bgLabel, startAge, options = {}) {
     slotTag = slotMult >= 1.03 ? "オーバースロット上乗せ" : (slotMult <= 0.96 ? "アンダースロット" : "スロット満額水準");
 
     isUnder25Rule = true; // MLBドラフト指名選手は年齢に関わらずサービスタイム6年まで球団保有権（ルーキー契約）対象
-    startMinorLevel = (round === 1 && avgStat >= 64) ? "2A" : ((round >= 5 && avgStat < 55) ? "R" : "1A");
+    startMinorLevel = (effAge >= 20 && round === 1 && avgStat >= 64) ? "2A" : ((round >= 5 && avgStat < 55) ? "R" : "1A");
     minorSal = startMinorLevel === "R" ? 300 : (startMinorLevel === "1A" ? 400 : (startMinorLevel === "2A" ? 480 : 560));
     majorSal = 12000;
 

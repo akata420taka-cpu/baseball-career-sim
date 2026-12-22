@@ -1079,6 +1079,14 @@
           </select>
         </div>
 
+        <div id="inputTwoWayWrap" class="form-group" style="margin-bottom: 12px; display: none; background:#fffbeb; border:1px solid #fcd34d; border-left:4px solid #d97706; border-radius:8px; padding:8px 12px;">
+          <label for="inputTwoWay" style="display:flex; align-items:center; gap:7px; margin:0; cursor:pointer; font-size:13px; font-weight:800; color:#78350f;">
+            <input type="checkbox" id="inputTwoWay" disabled onchange="if (typeof renderCreatePreview === 'function') renderCreatePreview();" style="width:auto; margin:0; cursor:pointer;">
+            <span>⚡ 二刀流で挑戦する（先発投手＋DH／野手）</span>
+          </label>
+          <div style="font-size:11.5px; color:#64748b; margin-top:3px; line-height:1.4;">※投手選択時のみ有効。打撃能力も同時に育成・出場します（疲労・怪我リスク増）</div>
+        </div>
+
         <div id="pitchFormGroup" class="form-group" style="margin-bottom: 16px; display: none; background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #2563eb; border-radius:8px; padding:10px 12px;">
           <label for="inputPitchForm" style="margin-bottom: 6px;">🌀 投げ方（投球フォーム）</label>
           <div id="pitchFormQuickCards" class="type-card-grid"></div>
@@ -1680,8 +1688,9 @@
       </div>
 
       <div id="tablePitcher2" class="stat-table-wrap" style="display: none;">
-        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
           <h3 style="margin:0;">2軍（ファーム） 年度別・通算成績（投手）</h3>
+          <span id="twoWaySubTabSlotP2" style="display:none;"></span>
         </div>
         <div class="minor-level-filter-bar" style="display:none; gap:6px; margin-bottom:8px; flex-wrap:wrap; align-items:center;">
           <span style="font-size:12px; font-weight:bold; color:#4a5568;">マイナー階級表示:</span>
@@ -1753,6 +1762,177 @@
             </tr>
           </tbody>
           <tbody id="pLeagueSplitBody2" style="display: none;"></tbody>
+        </table>
+      </div>
+
+      <div id="tableTwoWayBat1" class="stat-table-wrap" style="display: none;">
+        <h3>1軍 年度別・通算成績（野手・二刀流）</h3>
+        <div id="twBatPosGamesSummary" class="pos-games-summary" style="display:none;"></div>
+        <table>
+          <thead>
+            <tr>
+              <th>年度</th>
+              <th>年齢</th>
+              <th>球団</th>
+              <th>年俸</th>
+              <th>出場 / 打席 (肩書)</th>
+              <th>打数</th>
+              <th>安打</th>
+              <th>二塁</th>
+              <th>三塁</th>
+              <th>本塁</th>
+              <th>打点</th>
+              <th>四球</th>
+              <th>死球</th>
+              <th>三振</th>
+              <th>併殺</th>
+              <th>盗塁</th>
+              <th>打率</th>
+              <th>得点圏</th>
+              <th>出塁率</th>
+              <th>長打率</th>
+              <th>OPS</th>
+              <th>失策</th>
+              <th>守備点</th>
+              <th title="捕手のみ">阻止率</th>
+              <th>WAR</th>
+              <th style="width: 110px;">タイトル</th>
+            </tr>
+          </thead>
+          <tbody id="twBatHistoryTableBody1"></tbody>
+          <tbody>
+            <tr class="current-row">
+              <td id="twBatStatYear1">2026</td>
+              <td id="twBatStatAge1">18</td>
+              <td id="twBatStatTeam1">-</td>
+              <td id="twBatStatSalary1" class="money-text">1000万</td>
+              <td id="twBatStatGPPA1">-</td>
+              <td id="twBatStatAB1">0</td>
+              <td id="twBatStatH1">0</td>
+              <td id="twBatStat2B1">0</td>
+              <td id="twBatStat3B1">0</td>
+              <td id="twBatStatHR1">0</td>
+              <td id="twBatStatRBI1">0</td>
+              <td id="twBatStatBB1">0</td>
+              <td id="twBatStatHBP1">0</td>
+              <td id="twBatStatSO1">0</td>
+              <td id="twBatStatGDP1">0</td>
+              <td id="twBatStatSB1">0</td>
+              <td id="twBatStatAVG1">.000</td>
+              <td id="twBatStatRISP1">.000</td>
+              <td id="twBatStatOBP1">.000</td>
+              <td id="twBatStatSLG1">.000</td>
+              <td id="twBatStatOPS1">.000</td>
+              <td id="twBatStatE1">0</td>
+              <td id="twBatStatUZR1">0.0</td>
+              <td id="twBatStatCSPCT1">-</td>
+              <td id="twBatStatWAR1">-</td>
+              <td id="twBatStatTitles1">-</td>
+            </tr>
+            <tr class="career-row">
+              <td colspan="3">生涯獲得 /通算</td>
+              <td id="twBatCareerTotalSalary" class="money-text" style="color: #b7791f;">0万</td>
+              <td id="twBatCareerGPPA1">-</td>
+              <td id="twBatCareerAB1">0</td>
+              <td id="twBatCareerH1">0</td>
+              <td id="twBatCareer2B1">0</td>
+              <td id="twBatCareer3B1">0</td>
+              <td id="twBatCareerHR1">0</td>
+              <td id="twBatCareerRBI1">0</td>
+              <td id="twBatCareerBB1">0</td>
+              <td id="twBatCareerHBP1">0</td>
+              <td id="twBatCareerSO1">0</td>
+              <td id="twBatCareerGDP1">0</td>
+              <td id="twBatCareerSB1">0</td>
+              <td id="twBatCareerAVG1">.000</td>
+              <td id="twBatCareerRISP1">.000</td>
+              <td id="twBatCareerOBP1">.000</td>
+              <td id="twBatCareerSLG1">.000</td>
+              <td id="twBatCareerOPS1">.000</td>
+              <td id="twBatCareerE1">0</td>
+              <td id="twBatCareerUZR1">0.0</td>
+              <td id="twBatCareerCSPCT1">-</td>
+              <td id="twBatCareerWAR1" style="font-weight:bold; color:#1e40af;">0.0</td>
+              <td id="twBatCareerTitlesCount">計 0個</td>
+            </tr>
+          </tbody>
+          <tbody id="twBatLeagueSplitBody1" style="display: none;"></tbody>
+        </table>
+      </div>
+
+      <div id="tableTwoWayBat2" class="stat-table-wrap" style="display: none;">
+        <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+          <h3 style="margin:0;">2軍（ファーム） 年度別・通算成績（野手・二刀流）</h3>
+          <span id="twoWaySubTabSlotBat2" style="display:none;"></span>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>年度</th>
+              <th>年齢</th>
+              <th>球団</th>
+              <th>試合</th>
+              <th>打数</th>
+              <th>安打</th>
+              <th>二塁</th>
+              <th>三塁</th>
+              <th>本塁</th>
+              <th>打点</th>
+              <th>四死球</th>
+              <th>三振</th>
+              <th>盗塁</th>
+              <th>打率</th>
+              <th>得点圏</th>
+              <th>出塁率</th>
+              <th>長打率</th>
+              <th>OPS</th>
+              <th style="width: 90px;">タイトル</th>
+            </tr>
+          </thead>
+          <tbody id="twBatHistoryTableBody2"></tbody>
+          <tbody>
+            <tr class="current-row">
+              <td id="twBatStatYear2">2026</td>
+              <td id="twBatStatAge2">18</td>
+              <td id="twBatStatTeam2">-</td>
+              <td id="twBatStatG2">0試合</td>
+              <td id="twBatStatAB2">0</td>
+              <td id="twBatStatH2">0</td>
+              <td id="twBatStat2B2">0</td>
+              <td id="twBatStat3B2">0</td>
+              <td id="twBatStatHR2">0</td>
+              <td id="twBatStatRBI2">0</td>
+              <td id="twBatStatBB2">0</td>
+              <td id="twBatStatSO2">0</td>
+              <td id="twBatStatSB2">0</td>
+              <td id="twBatStatAVG2">.000</td>
+              <td id="twBatStatRISP2">.000</td>
+              <td id="twBatStatOBP2">.000</td>
+              <td id="twBatStatSLG2">.000</td>
+              <td id="twBatStatOPS2">.000</td>
+              <td id="twBatStatTitles2">-</td>
+            </tr>
+            <tr class="career-row">
+              <td colspan="3">ファーム通算</td>
+              <td id="twBatCareerG2">0試合</td>
+              <td id="twBatCareerAB2">0</td>
+              <td id="twBatCareerH2">0</td>
+              <td id="twBatCareer2B2">0</td>
+              <td id="twBatCareer3B2">0</td>
+              <td id="twBatCareerHR2">0</td>
+              <td id="twBatCareerRBI2">0</td>
+              <td id="twBatCareerBB2">0</td>
+              <td id="twBatCareerSO2">0</td>
+              <td id="twBatCareerSB2">0</td>
+              <td id="twBatCareerAVG2">.000</td>
+              <td id="twBatCareerRISP2">.000</td>
+              <td id="twBatCareerOBP2">.000</td>
+              <td id="twBatCareerSLG2">.000</td>
+              <td id="twBatCareerOPS2">.000</td>
+              <td id="twBatCareerFarmTitlesCount">計 0個</td>
+            </tr>
+          </tbody>
+          <tbody id="twBatLeagueSplitBody2" style="display: none;"></tbody>
         </table>
       </div>
 

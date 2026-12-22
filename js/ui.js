@@ -2494,7 +2494,8 @@ function renderCreatePreview() {
 
   if (titleEl) {
     const wSuffix = (wInfo && wKey !== "none") ? ` × ${wInfo.name}` : "";
-    titleEl.innerText = `${pInfo.name} × ${tInfo.name}${wSuffix}`;
+    const twOn = isP && Boolean(document.getElementById("inputTwoWay")?.checked);
+    titleEl.innerText = `${pInfo.name} × ${tInfo.name}${wSuffix}${twOn ? "（⚡二刀流）" : ""}`;
   }
 
   const keys = getStatKeys(isP);
@@ -2911,6 +2912,7 @@ function initCreateScreenCards() {
   const posSelect = document.getElementById("inputPosition");
   const pData = posSelect ? posData[posSelect.value] : null;
   const isP = Boolean(pData && pData.isPitcher);
+  syncCreateTwoWayToggle(isP);
   renderCreateTypeCards(isP);
   renderCreateWeaknessCards(isP);
   syncRandomTargetsPanelState();
@@ -3024,6 +3026,20 @@ function randomizeCreatePlayer() {
   saveCurrentStartSettings();
 }
 
+function syncCreateTwoWayToggle(isPitcher) {
+  const wrap = document.getElementById("inputTwoWayWrap");
+  const chk = document.getElementById("inputTwoWay");
+  if (!wrap || !chk) return;
+  if (isPitcher) {
+    wrap.style.display = "block";
+    chk.disabled = false;
+  } else {
+    wrap.style.display = "none";
+    chk.checked = false;
+    chk.disabled = true;
+  }
+}
+
 function onPositionSelectChange() {
   const posSelect = document.getElementById("inputPosition");
   const typeSelect = document.getElementById("inputType");
@@ -3062,6 +3078,7 @@ function onPositionSelectChange() {
   if (pfGroup) {
     pfGroup.style.display = isP ? "block" : "none";
   }
+  syncCreateTwoWayToggle(isP);
   renderCreatePosCards();
   renderCreatePitchFormCards();
   renderCreateTypeCards(isP);
@@ -3539,6 +3556,10 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
       const pr2 = calcPitcherRates(stats2);
       html += `${majorLabel}登板なし（${minorLabel}: <b>${stats2.g}登板</b> / ${stats2.w}勝${stats2.l}敗 ${stats2.sv}S / ${formatInnings(stats2.ipOuts)}回 ${stats2.so}奪三振 / 防御率 <b>${pr2.era}</b>）`;
     }
+    if (player.batCurrent1 && (player.batCurrent1.g || 0) > 0) {
+      const twBrSum = calcRates(player.batCurrent1);
+      html += `<div style="margin-top:5px; font-size:13px; color:#1e3a8a;">⚡ <b>二刀流（1軍打撃）：</b><b>${player.batCurrent1.g}試合</b> 打率<b>${twBrSum.avg}</b> <b>${player.batCurrent1.hr || 0}本</b> <b>${player.batCurrent1.rbi || 0}打点</b> OPS<b>${twBrSum.ops}</b></div>`;
+    }
   } else {
     const r1 = calcRates(stats1);
     if (stats1.g > 0) {
@@ -3566,8 +3587,18 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   }
   const seasonInjG = player.seasonInjuryGames || 0;
   const remInjG = player.injuryGamesLeft || 0;
+  const rawInjNames = Array.isArray(player.seasonInjuryNames) ? player.seasonInjuryNames.filter(Boolean) : [];
+  const injCounts = {};
+  rawInjNames.forEach(n => { injCounts[n] = (injCounts[n] || 0) + 1; });
+  const injLabels = Object.entries(injCounts).map(([n, c]) => (c > 1 ? `${n}×${c}` : n));
+  if (injLabels.length === 0 && (seasonInjG > 0 || remInjG > 0) && player.lastInjuryName) {
+    injLabels.push(player.lastInjuryName);
+  }
+  const injTypeSuffix = injLabels.length > 0
+    ? ` <span style="color:#7f1d1d; font-weight:600;">【${injLabels.map(x => escapeEventModalHtml(x)).join(" / ")}】</span>`
+    : "";
   const injStatusText = (seasonInjG > 0 || remInjG > 0)
-    ? `<span style="color:#c53030; font-weight:700;">今季 ${seasonInjG}試合離脱${remInjG > 0 ? `（現在も負傷中・残り約${remInjG}試合）` : ""}</span>`
+    ? `<span style="color:#c53030; font-weight:700;">今季 ${seasonInjG}試合離脱${remInjG > 0 ? `（現在も負傷中・残り約${remInjG}試合）` : ""}</span>${injTypeSuffix}`
     : `<span style="color:#047857; font-weight:700;">なし（全試合健康）</span>`;
   html += `<div style="margin-top:6px; font-size:13px;">🏥 <b>ケガ・離脱:</b> ${injStatusText}</div>`;
   if (salaryPreview) {
@@ -4095,6 +4126,9 @@ function updateAmateurStatsDisplay() {
 
   sBadge.innerText = `スカウト評価: ${sRank} [${pt}pt]`;
   sBadge.style.backgroundColor = sColor;
+  if (typeof renderTwoWayAmateurBatStatsGrid === "function") {
+    renderTwoWayAmateurBatStatsGrid();
+  }
 }
 
 function onNationalitySelectChange() {
@@ -4139,7 +4173,8 @@ function renderAmateurUI() {
 
   const resKey = player.injuryResilience || "C";
   const resInfo = (typeof injuryResilienceData !== "undefined" && injuryResilienceData[resKey]) ? injuryResilienceData[resKey] : { rank: "C", label: "普通" };
-  document.getElementById("amatPlayerSub").innerText = `${player.name} (${player.posName}) / ${formatPlayerThrowsBats(player)} / 素質: ${player.type} / ケガ耐性: ${resInfo.rank} (${resInfo.label})`;
+  const amatTwSuffix = (typeof isTwoWayActive === "function" && isTwoWayActive(player)) ? " / ⚡二刀流" : "";
+  document.getElementById("amatPlayerSub").innerText = `${player.name} (${player.posName})${amatTwSuffix} / ${formatPlayerThrowsBats(player)} / 素質: ${player.type} / ケガ耐性: ${resInfo.rank} (${resInfo.label})`;
   const actionArea = document.getElementById("amatActionArea");
   actionArea.innerHTML = "";
 
@@ -4398,6 +4433,12 @@ async function resetGame() {
     document.getElementById("resetBtn").style.display = "none";
     document.getElementById("createScreen").style.display = "block";
     document.getElementById("gameLog").innerHTML = "試合を行うとここに実況と成長イベントが表示されます。";
+    const twChkReset = document.getElementById("inputTwoWay");
+    if (twChkReset) twChkReset.checked = false;
+    ["twoWayProBatStatsWrap", "twoWayAmatBatStatsWrap", "twoWayBatStatsTableWrap", "playerTwoWayConvertBadge"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = "none";
+    });
     if (typeof initCreateScreenCards === "function") initCreateScreenCards();
     if (typeof restoreLastStartSettingsToUI === "function") restoreLastStartSettingsToUI();
     if (typeof renderDailyGeniusButton === "function") renderDailyGeniusButton();
@@ -4425,6 +4466,12 @@ function startNewCareerFromRetirement() {
   setDisp("createScreen", "block");
   const logEl = document.getElementById("gameLog");
   if (logEl) logEl.innerHTML = "試合を行うとここに実況と成長イベントが表示されます。";
+  const twChkRet = document.getElementById("inputTwoWay");
+  if (twChkRet) twChkRet.checked = false;
+  setDisp("twoWayProBatStatsWrap", "none");
+  setDisp("twoWayAmatBatStatsWrap", "none");
+  setDisp("twoWayBatStatsTableWrap", "none");
+  setDisp("playerTwoWayConvertBadge", "none");
   if (typeof initCreateScreenCards === "function") initCreateScreenCards();
   if (typeof restoreLastStartSettingsToUI === "function") restoreLastStartSettingsToUI();
   if (typeof switchMobileProTab === "function") switchMobileProTab("home");
@@ -5755,6 +5802,416 @@ function getNpbPostingOutlookInfo(p = player) {
   return { label: "時期尚早", detail: ev.perfLackReason || "一軍での通算・直近実績の積み上げが必要です" };
 }
 
+function buildTwoWayBatStatsSectionHtml(p) {
+  const batPosKey = (p && p.batPosKey) || "DH";
+  const batPosLabel = (typeof posData !== "undefined" && posData[batPosKey] && posData[batPosKey].name)
+    ? posData[batPosKey].name
+    : (batPosKey === "DH" ? "指名打者(DH)" : batPosKey);
+  const batOvr = typeof getTwoWayBatOvr === "function" ? getTwoWayBatOvr(p) : 0;
+  const batOvrRank = typeof getRankInfo === "function" ? getRankInfo(batOvr) : { rank: "-", color: "#64748b", textColor: "#fff" };
+
+  const statDefs = [
+    { key: "contact", label: "ミート" },
+    { key: "power",   label: "パワー" },
+    { key: "eye",     label: "選球眼" },
+    { key: "speed",   label: "走力" },
+    { key: "arm",     label: "肩力" },
+    { key: "defense", label: "守備力" }
+  ];
+  const boxesHtml = statDefs.map(sd => {
+    const v = Math.round(Number(p.batStats[sd.key]) || 0);
+    const r = typeof getRankInfo === "function" ? getRankInfo(v) : { rank: "-", color: "#64748b", textColor: "#fff" };
+    const pct = Math.max(0, Math.min(100, v));
+    return `<div class="stat-box"><span>${sd.label}</span><br><span class="rank-badge" style="background:${r.color}; color:${r.textColor || "#fff"};">${r.rank}</span><b class="stat-val">${v}</b><div class="stat-bar"><div class="stat-bar-fill" style="width:${pct}%; background-color:${r.color};"></div></div></div>`;
+  }).join("");
+
+  return `
+    <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+      <span style="font-size:12px; font-weight:800; color:#92400e;">⚡ 二刀流・野手能力（守備位置：${escapeEventModalHtml(batPosLabel)} / 打撃OVR：${batOvr} <span class="rank-badge" style="background:${batOvrRank.color}; color:${batOvrRank.textColor || "#fff"}; margin:0 0 0 2px; min-width:20px; height:18px; padding:0 5px; font-size:11px;">${batOvrRank.rank}</span>）</span>
+    </div>
+    <div class="stats-grid stats-grid-6col" style="margin:0;">
+      ${boxesHtml}
+    </div>
+  `;
+}
+
+function renderTwoWayProBatStatsGrid() {
+  const existing = document.getElementById("twoWayProBatStatsWrap");
+  const active = typeof player !== "undefined" && player
+    && typeof isTwoWayActive === "function" && isTwoWayActive(player)
+    && Boolean(player.batStats);
+  if (!active) {
+    if (existing) existing.style.display = "none";
+    return;
+  }
+  let wrap = existing;
+  if (!wrap) {
+    const anchor = document.getElementById("proStatsGrid");
+    if (!anchor || !anchor.parentNode) return;
+    wrap = document.createElement("div");
+    wrap.id = "twoWayProBatStatsWrap";
+    wrap.style.cssText = "margin:6px 0 8px 0;";
+    anchor.insertAdjacentElement("afterend", wrap);
+  }
+  wrap.innerHTML = buildTwoWayBatStatsSectionHtml(player);
+  wrap.style.display = "block";
+}
+
+function renderTwoWayAmateurBatStatsGrid() {
+  const existing = document.getElementById("twoWayAmatBatStatsWrap");
+  const active = typeof player !== "undefined" && player
+    && typeof isTwoWayActive === "function" && isTwoWayActive(player)
+    && Boolean(player.batStats);
+  if (!active) {
+    if (existing) existing.style.display = "none";
+    return;
+  }
+  let wrap = existing;
+  if (!wrap) {
+    const statEl = document.getElementById("amatStatContact");
+    const anchor = (statEl && statEl.closest(".stats-grid")) || document.querySelector("#amateurScreen > .stats-grid");
+    if (!anchor || !anchor.parentNode) return;
+    wrap = document.createElement("div");
+    wrap.id = "twoWayAmatBatStatsWrap";
+    wrap.style.cssText = "margin:6px 0 8px 0;";
+    anchor.insertAdjacentElement("afterend", wrap);
+  }
+  wrap.innerHTML = buildTwoWayBatStatsSectionHtml(player);
+  wrap.style.display = "block";
+}
+
+let currentTwoWaySubTab = "pitcher";
+
+function hasTwoWayBatStatRecord(s) {
+  if (!s || typeof s !== "object") return false;
+  const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
+  return (s.g || 0) > 0 || (s.ab || 0) > 0 || pa > 0;
+}
+
+function shouldShowTwoWayBatTabs(p = (typeof player !== "undefined" ? player : null)) {
+  if (!p || p.isPitcher !== true) return false;
+  const isTwNow = typeof isTwoWayActive === "function" && isTwoWayActive(p);
+  const hasBatCurOrCar = hasTwoWayBatStatRecord(p.batCareer1)
+    || hasTwoWayBatStatRecord(p.batCareer2)
+    || hasTwoWayBatStatRecord(p.batCurrent1)
+    || hasTwoWayBatStatRecord(p.batCurrent2);
+  const hasBatHist = Array.isArray(p.history)
+    && p.history.some(h => h && (hasTwoWayBatStatRecord(h.batStats1) || hasTwoWayBatStatRecord(h.batStats2)));
+  const isProPhasePlayer = Boolean(
+    (p.proYear || 0) > 0
+    || p.leagueMode === "JP_INDIE"
+    || p.leagueMode === "NPB_FARM_EXP"
+    || hasBatHist
+    || hasTwoWayBatStatRecord(p.batCareer1)
+    || hasTwoWayBatStatRecord(p.batCareer2)
+  );
+  return Boolean(isProPhasePlayer && (isTwNow || hasBatCurOrCar || hasBatHist));
+}
+
+function buildTwoWaySubTabInlineHtml(extraStyle = "") {
+  const isBat = currentTwoWaySubTab === "batter";
+  const pStyle = isBat
+    ? "padding:3px 9px; font-size:11.5px; font-weight:700; border-radius:6px; border:1px solid #cbd5e1; background:#fff; color:#334155; cursor:pointer; margin:0; box-shadow:none; white-space:nowrap;"
+    : "padding:3px 9px; font-size:11.5px; font-weight:700; border-radius:6px; border:1px solid #1e3a8a; background:#1e3a8a; color:#fff; cursor:pointer; margin:0; box-shadow:none; white-space:nowrap;";
+  const bStyle = isBat
+    ? "padding:3px 9px; font-size:11.5px; font-weight:700; border-radius:6px; border:1px solid #1e3a8a; background:#1e3a8a; color:#fff; cursor:pointer; margin:0; box-shadow:none; white-space:nowrap;"
+    : "padding:3px 9px; font-size:11.5px; font-weight:700; border-radius:6px; border:1px solid #cbd5e1; background:#fff; color:#334155; cursor:pointer; margin:0; box-shadow:none; white-space:nowrap;";
+  return `<span class="tw-subtab-inline" style="display:inline-flex; align-items:center; gap:4px; flex-shrink:0;${extraStyle}">`
+    + `<button type="button" class="tw-subtab-btn${!isBat ? " active" : ""}" data-subtab="pitcher" onclick="switchTwoWaySubTab('pitcher')" style="${pStyle}">⚾ 投手成績</button>`
+    + `<button type="button" class="tw-subtab-btn${isBat ? " active" : ""}" data-subtab="batter" onclick="switchTwoWaySubTab('batter')" style="${bStyle}">🏏 野手成績</button>`
+    + `</span>`;
+}
+
+function syncTwoWaySubTabBarUI(visible) {
+  const isBat = currentTwoWaySubTab === "batter";
+  ["twoWaySubTabSlotP2", "twoWaySubTabSlotBat2"].forEach(slotId => {
+    const slot = document.getElementById(slotId);
+    if (!slot) return;
+    if (!visible) {
+      slot.style.display = "none";
+      slot.innerHTML = "";
+    } else {
+      slot.innerHTML = buildTwoWaySubTabInlineHtml();
+      slot.style.display = "inline-flex";
+    }
+  });
+  document.querySelectorAll(".tw-subtab-inline").forEach(wrap => {
+    if (wrap.parentElement && (wrap.parentElement.id === "twoWaySubTabSlotP2" || wrap.parentElement.id === "twoWaySubTabSlotBat2")) return;
+    wrap.style.display = visible ? "inline-flex" : "none";
+  });
+  document.querySelectorAll(".tw-subtab-btn").forEach(btn => {
+    const isActive = btn.dataset.subtab === (isBat ? "batter" : "pitcher");
+    btn.classList.toggle("active", isActive);
+    btn.style.background = isActive ? "#1e3a8a" : "#fff";
+    btn.style.color = isActive ? "#fff" : "#334155";
+    btn.style.borderColor = isActive ? "#1e3a8a" : "#cbd5e1";
+  });
+}
+
+function switchTwoWaySubTab(subTab) {
+  currentTwoWaySubTab = subTab === "batter" ? "batter" : "pitcher";
+  switchTab(currentStatsTab);
+}
+
+function isPitcherHistoryRecord(rec, targetStats = null) {
+  if (!rec || typeof rec !== "object") return false;
+  if (rec.isPitcher === true) return true;
+  const checkStat = (s) => {
+    if (!s || typeof s !== "object") return false;
+    if ((s.ab || 0) > 0) return false;
+    if (typeof s.ipOuts === "number" && (s.ipOuts > 0 || (s.gs || 0) > 0)) return true;
+    if (typeof s.ipOuts === "number" && s.ab === undefined) return true;
+    return false;
+  };
+  if (targetStats) {
+    return checkStat(targetStats);
+  }
+  const s1 = rec.stats1 || rec.s1;
+  const s2 = rec.stats2 || rec.s2;
+  if (checkStat(s1)) return true;
+  if (!(s1 && (s1.ab || 0) > 0) && checkStat(s2)) return true;
+  return false;
+}
+
+function renderConvertedPitcherHistorySections() {
+  const sec1Existing = document.getElementById("convertedPitcherHistorySection1");
+  const sec2Existing = document.getElementById("convertedPitcherHistorySection2");
+  const isConvBatter = Boolean(
+    typeof player !== "undefined"
+    && player
+    && player.isPitcher === false
+    && player.convertedFromPitcher === true
+  );
+  if (!isConvBatter) {
+    if (sec1Existing) sec1Existing.style.display = "none";
+    if (sec2Existing) sec2Existing.style.display = "none";
+    return;
+  }
+
+  const hasPitStat = (s) => Boolean(
+    s && typeof s === "object" && ((s.g || 0) > 0 || (s.gs || 0) > 0 || (s.ipOuts || 0) > 0)
+  );
+  const rawHist = Array.isArray(player.history) ? player.history : [];
+  const pitHist = rawHist.filter(h => h && !h.isSeasonTotalRow && !h.tot && isPitcherHistoryRecord(h));
+  const pitHist2 = pitHist.filter(h => hasPitStat(h.stats2));
+  const pitCar1 = hasPitStat(player.pitcherCareer1BeforeConvert) ? player.pitcherCareer1BeforeConvert : null;
+  const pitCar2 = hasPitStat(player.pitcherCareer2BeforeConvert) ? player.pitcherCareer2BeforeConvert : null;
+
+  const sumPitStats = (list) => {
+    const acc = typeof createStatObject === "function"
+      ? createStatObject(true)
+      : { g: 0, gs: 0, w: 0, l: 0, hld: 0, sv: 0, ipOuts: 0, h: 0, hr: 0, so: 0, bb: 0, hbp: 0, er: 0 };
+    list.forEach(s => {
+      if (!s || typeof s !== "object") return;
+      Object.keys(acc).forEach(k => {
+        if (typeof s[k] === "number") acc[k] += s[k];
+      });
+    });
+    return acc;
+  };
+
+  const allTeams = {
+    ...(typeof teamsData !== "undefined" ? teamsData : {}),
+    ...(typeof mlbTeamsData !== "undefined" ? mlbTeamsData : {}),
+    ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}),
+    ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}),
+    ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}),
+    ...(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : {})
+  };
+  const buildTeamBadge = (h) => {
+    let tBg = h.teamName === "MLB" ? "#1a365d" : "#4a5568";
+    for (const k in allTeams) {
+      const tm = allTeams[k];
+      if (tm && (tm.name === h.teamName || tm.fullName === h.teamName || (Array.isArray(tm.legacyNames) && tm.legacyNames.includes(h.teamName)))) {
+        tBg = tm.bg;
+        break;
+      }
+    }
+    const rankSuffix = (typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
+    const csTag = renderContractStatusBadgeHtml(h, false);
+    return `<span class="table-team" style="background:${tBg};">${escapeEventModalHtml(h.teamName || "-")}${rankSuffix}</span>${csTag}`;
+  };
+
+  // 1軍：転向前・投手時代セクション
+  const tableTeam1 = document.getElementById("tableTeam1");
+  if (tableTeam1 && (pitHist.length > 0 || pitCar1)) {
+    let sec1 = sec1Existing;
+    const wasOpen1 = Boolean(sec1 && sec1.querySelector("details")?.open);
+    if (!sec1) {
+      sec1 = document.createElement("div");
+      sec1.id = "convertedPitcherHistorySection1";
+      sec1.style.cssText = "margin-top:12px;";
+      tableTeam1.appendChild(sec1);
+    }
+    const car1Disp = pitCar1 || sumPitStats(pitHist.map(h => h.stats1));
+    const car1Rates = calcPitcherRates(car1Disp);
+    const convAgeNote = (typeof player.convertAge === "number" && Number.isFinite(player.convertAge))
+      ? `${player.convertAge}歳で野手転向`
+      : "野手転向";
+    const rowsHtml1 = pitHist.map(h => {
+      const s = h.stats1 || {};
+      const r = calcPitcherRates(s);
+      const warTxt = typeof h.war === "number" && !Number.isNaN(h.war)
+        ? h.war.toFixed(1)
+        : (typeof h.pitWar === "number" && !Number.isNaN(h.pitWar) ? h.pitWar.toFixed(1) : "—");
+      const salCell = formatSalaryCellWithContract(h.salary, Boolean(h.isMultiYear), Boolean(h.isContinuationStint));
+      return `<tr class="history-row">
+        <td>${h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.year ?? "-")}</td>
+        <td>${h.age ?? "-"}</td>
+        <td>${buildTeamBadge(h)}</td>
+        <td class="money-text">${salCell}</td>
+        <td>${s.g || 0}(${s.gs || 0})</td>
+        <td>${s.w || 0}</td>
+        <td>${s.l || 0}</td>
+        <td>${s.hld || 0}</td>
+        <td>${s.sv || 0}</td>
+        <td>${formatInnings(s.ipOuts || 0)}</td>
+        <td>${s.h || 0}</td>
+        <td>${s.hr || 0}</td>
+        <td>${s.so || 0}</td>
+        <td>${(s.bb || 0) + (s.hbp || 0)}</td>
+        <td>${s.er || 0}</td>
+        <td>${r.era}</td>
+        <td>${r.whip}</td>
+        <td>${r.k9}</td>
+        <td>${warTxt}</td>
+        <td>${renderTitles(h.titles)}</td>
+      </tr>`;
+    }).join("");
+    const pitWarTotal = pitHist.reduce((acc, h) => {
+      const wv = typeof h.war === "number" && !Number.isNaN(h.war)
+        ? h.war
+        : (typeof h.pitWar === "number" && !Number.isNaN(h.pitWar) ? h.pitWar : null);
+      return wv !== null ? acc + wv : acc;
+    }, 0);
+    const hasPitWarTotal = pitHist.some(h => (typeof h.war === "number" && !Number.isNaN(h.war)) || (typeof h.pitWar === "number" && !Number.isNaN(h.pitWar)));
+    sec1.innerHTML = `
+      <details${wasOpen1 ? " open" : ""} style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:8px 10px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:800; color:#1e3a8a; user-select:none;">
+          🔄 転向前・投手時代の1軍成績（${convAgeNote}｜通算 ${car1Disp.g || 0}登板(${car1Disp.gs || 0}先発) ${car1Disp.w || 0}勝${car1Disp.l || 0}敗 ${car1Disp.hld || 0}H ${car1Disp.sv || 0}S / ${formatInnings(car1Disp.ipOuts || 0)}回 / 防御率 ${car1Rates.era}）
+        </summary>
+        <div style="overflow-x:auto; margin-top:8px;">
+          <table>
+            <thead>
+              <tr>
+                <th>年度</th><th>年齢</th><th>球団</th><th>年俸</th><th>登板(先発)</th>
+                <th>勝</th><th>敗</th><th>HLD</th><th>S</th><th>投球回</th>
+                <th>被安</th><th>被本</th><th>奪三振</th><th>四死球</th><th>自責</th>
+                <th>防御率</th><th>WHIP</th><th>奪三振率</th><th>WAR</th><th>タイトル</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml1}</tbody>
+            <tbody>
+              <tr class="career-row">
+                <td colspan="4">転向前・投手1軍通算</td>
+                <td>${car1Disp.g || 0}(${car1Disp.gs || 0})</td>
+                <td>${car1Disp.w || 0}</td>
+                <td>${car1Disp.l || 0}</td>
+                <td>${car1Disp.hld || 0}</td>
+                <td>${car1Disp.sv || 0}</td>
+                <td>${formatInnings(car1Disp.ipOuts || 0)}</td>
+                <td>${car1Disp.h || 0}</td>
+                <td>${car1Disp.hr || 0}</td>
+                <td>${car1Disp.so || 0}</td>
+                <td>${(car1Disp.bb || 0) + (car1Disp.hbp || 0)}</td>
+                <td>${car1Disp.er || 0}</td>
+                <td>${car1Rates.era}</td>
+                <td>${car1Rates.whip}</td>
+                <td>${car1Rates.k9}</td>
+                <td>${hasPitWarTotal ? pitWarTotal.toFixed(1) : "—"}</td>
+                <td>-</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `;
+    sec1.style.display = "block";
+  } else if (sec1Existing) {
+    sec1Existing.style.display = "none";
+  }
+
+  // 2軍：転向前・投手時代セクション
+  const tableTeam2 = document.getElementById("tableTeam2");
+  if (tableTeam2 && (pitHist2.length > 0 || pitCar2)) {
+    let sec2 = sec2Existing;
+    const wasOpen2 = Boolean(sec2 && sec2.querySelector("details")?.open);
+    if (!sec2) {
+      sec2 = document.createElement("div");
+      sec2.id = "convertedPitcherHistorySection2";
+      sec2.style.cssText = "margin-top:12px;";
+      tableTeam2.appendChild(sec2);
+    }
+    const car2Disp = pitCar2 || sumPitStats(pitHist2.map(h => h.stats2));
+    const car2Rates = calcPitcherRates(car2Disp);
+    const rowsHtml2 = pitHist2.map(h => {
+      const s = h.stats2 || {};
+      const r = calcPitcherRates(s);
+      return `<tr class="history-row">
+        <td>${h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.year ?? "-")}</td>
+        <td>${h.age ?? "-"}</td>
+        <td>${buildTeamBadge(h)}</td>
+        <td>${s.g || 0}試合</td>
+        <td>${s.w || 0}</td>
+        <td>${s.l || 0}</td>
+        <td>${s.sv || 0}</td>
+        <td>${formatInnings(s.ipOuts || 0)}</td>
+        <td>${s.h || 0}</td>
+        <td>${s.hr || 0}</td>
+        <td>${s.so || 0}</td>
+        <td>${(s.bb || 0) + (s.hbp || 0)}</td>
+        <td>${s.er || 0}</td>
+        <td>${r.era}</td>
+        <td>${r.whip}</td>
+        <td>${r.k9}</td>
+        <td>${renderTitles(h.farmTitles)}</td>
+      </tr>`;
+    }).join("");
+    sec2.innerHTML = `
+      <details${wasOpen2 ? " open" : ""} style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:8px 10px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:800; color:#1e3a8a; user-select:none;">
+          🔄 転向前・投手時代の2軍成績（通算 ${car2Disp.g || 0}登板 ${car2Disp.w || 0}勝${car2Disp.l || 0}敗 ${car2Disp.sv || 0}S / ${formatInnings(car2Disp.ipOuts || 0)}回 / 防御率 ${car2Rates.era}）
+        </summary>
+        <div style="overflow-x:auto; margin-top:8px;">
+          <table>
+            <thead>
+              <tr>
+                <th>年度</th><th>年齢</th><th>球団</th><th>登板</th>
+                <th>勝</th><th>敗</th><th>S</th><th>投球回</th>
+                <th>被安</th><th>被本</th><th>奪三振</th><th>四死球</th><th>自責</th>
+                <th>防御率</th><th>WHIP</th><th>奪三振率</th><th>タイトル</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml2}</tbody>
+            <tbody>
+              <tr class="career-row">
+                <td colspan="3">転向前・投手2軍通算</td>
+                <td>${car2Disp.g || 0}試合</td>
+                <td>${car2Disp.w || 0}</td>
+                <td>${car2Disp.l || 0}</td>
+                <td>${car2Disp.sv || 0}</td>
+                <td>${formatInnings(car2Disp.ipOuts || 0)}</td>
+                <td>${car2Disp.h || 0}</td>
+                <td>${car2Disp.hr || 0}</td>
+                <td>${car2Disp.so || 0}</td>
+                <td>${(car2Disp.bb || 0) + (car2Disp.hbp || 0)}</td>
+                <td>${car2Disp.er || 0}</td>
+                <td>${car2Rates.era}</td>
+                <td>${car2Rates.whip}</td>
+                <td>${car2Rates.k9}</td>
+                <td>-</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `;
+    sec2.style.display = "block";
+  } else if (sec2Existing) {
+    sec2Existing.style.display = "none";
+  }
+}
+
 function updateUI() {
   if (typeof player === "undefined" || !player) return;
   if (typeof ensureIkuseiState === "function") ensureIkuseiState(player);
@@ -5773,6 +6230,41 @@ function updateUI() {
   if (posBadgeEl) {
     posBadgeEl.innerText = player.isIkusei ? `🌱育成 / ${posDispText}` : posDispText;
     posBadgeEl.style.backgroundColor = player.isIkusei ? "#047857" : "";
+    let twConvBadge = document.getElementById("playerTwoWayConvertBadge");
+    const activeTwoWayNow = typeof isTwoWayActive === "function" && isTwoWayActive(player);
+    const convertedFromPNow = player.convertedFromPitcher === true;
+    if (activeTwoWayNow || convertedFromPNow) {
+      if (!twConvBadge) {
+        twConvBadge = document.createElement("span");
+        twConvBadge.id = "playerTwoWayConvertBadge";
+        posBadgeEl.insertAdjacentElement("afterend", twConvBadge);
+      }
+      twConvBadge.style.display = "inline-flex";
+      twConvBadge.style.alignItems = "center";
+      twConvBadge.style.padding = "2px 8px";
+      twConvBadge.style.borderRadius = "999px";
+      twConvBadge.style.fontSize = "11.5px";
+      twConvBadge.style.fontWeight = "800";
+      twConvBadge.style.whiteSpace = "nowrap";
+      if (activeTwoWayNow) {
+        twConvBadge.innerText = "⚡二刀流";
+        twConvBadge.style.background = "linear-gradient(135deg, #f59e0b 0%, #d97706 100%)";
+        twConvBadge.style.color = "#ffffff";
+        twConvBadge.style.border = "1px solid #b45309";
+        twConvBadge.title = "二刀流（投手＋打者）として活動中";
+      } else {
+        const cAgeTxt = typeof player.convertAge === "number" && Number.isFinite(player.convertAge)
+          ? `（${player.convertAge}歳転向）`
+          : "";
+        twConvBadge.innerText = `🔄元投手${cAgeTxt}`;
+        twConvBadge.style.background = "#eff6ff";
+        twConvBadge.style.color = "#1e40af";
+        twConvBadge.style.border = "1px solid #93c5fd";
+        twConvBadge.title = `投手から野手へ転向${cAgeTxt}`;
+      }
+    } else if (twConvBadge) {
+      twConvBadge.style.display = "none";
+    }
   }
   const showDraftLbl = player.leagueMode === "NPB" && player.draftRank;
   const draftLabel = (player.draftRank === "IKUSEI" && player.leagueMode === "NPB")
@@ -6531,10 +7023,13 @@ function updateUI() {
     }
   });
   updateOVR();
+  renderTwoWayProBatStatsGrid();
   switchTab(currentStatsTab);
 
   if (isP) {
+    renderConvertedPitcherHistorySections();
     updatePitcherTables(tInfo);
+    updateTwoWayBatterTables(tInfo);
     renderLeagueSplitRows();
     document.querySelectorAll(".current-row").forEach(row => {
       row.style.display = (player.isRetired || player._inOffseasonWrap) ? "none" : "";
@@ -6619,7 +7114,10 @@ function updateUI() {
   const carRates1 = calcRates(player.career1);
   const carUZR1 = formatUZR(player.career1.uzr);
   const carPA1 = player.career1.ab + player.career1.bb + player.career1.hbp + player.career1.sf;
-  document.getElementById("careerTotalSalary").innerText = formatMoney(player.totalSalary);
+  const defBalBat = Number(player.mlbDeferredBalance) || 0;
+  document.getElementById("careerTotalSalary").innerText = defBalBat > 0
+    ? `${formatMoney(player.totalSalary)} (うち後払い残高 ${formatMoney(defBalBat)})`
+    : formatMoney(player.totalSalary);
   const careerPosMap1 = typeof getCareerBatterPosGamesMap === "function" ? getCareerBatterPosGamesMap(player, { includeCurrent: true }) : null;
   const careerPosSubHtml = (player.career1.g || 0) > 0 && careerPosMap1 ? buildPosSublineHtml(careerPosMap1, player.posKey, player.posName) : "";
   document.getElementById("careerGPPA1").innerHTML = `${player.career1.g} / ${carPA1}${careerPosSubHtml}`;
@@ -6662,6 +7160,7 @@ function updateUI() {
       };
       (player.history || []).forEach(h => {
         if (!h) return;
+        if (player.convertedFromPitcher === true && isPitcherHistoryRecord(h)) return;
         const rawTeamName = String(h.teamName || "");
         if (rawTeamName.includes("兵役") || rawTeamName.includes("尚武")) return;
         const lg = h.leagueMode || "NPB";
@@ -6739,7 +7238,7 @@ function updateUI() {
   document.getElementById("statOPS2").innerText = curRates2.ops;
 
   const carRates2 = calcRates(mViewB.car);
-  const totalFarmTitles = (player.history || []).reduce((acc, h) => acc + (h.farmTitles ? h.farmTitles.length : 0), 0);
+  const totalFarmTitles = (player.history || []).reduce((acc, h) => acc + ((player.convertedFromPitcher === true && isPitcherHistoryRecord(h)) ? 0 : (h.farmTitles ? h.farmTitles.length : 0)), 0);
   document.getElementById("careerG2").innerText = `${mViewB.car.g}試合`;
   document.getElementById("careerAB2").innerText = mViewB.car.ab;
   document.getElementById("careerH2").innerText = mViewB.car.h;
@@ -6832,7 +7331,10 @@ function updateUI() {
     const inProgressStintsB = (!player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints))
       ? player.currentSeasonStints.map((st, idx) => ({ ...st, isContinuationStint: idx > 0, _isInProgressStint: true }))
       : [];
-    const histListB = Array.isArray(player.history) ? player.history : [];
+    const rawHistListB = Array.isArray(player.history) ? player.history : [];
+    const histListB = player.convertedFromPitcher === true
+      ? rawHistListB.filter(h => !isPitcherHistoryRecord(h))
+      : rawHistListB;
     buildHistoryRowsWithSeasonTotals([...histListB, ...inProgressStintsB], false).forEach(h => {
       if (!h || !h.stats1) return;
       const r = calcRates(h.stats1);
@@ -7004,6 +7506,7 @@ function updateUI() {
   });
   decorateCareerStatsTable(document.getElementById("tableTeam1"), "team1");
   decorateCareerStatsTable(document.getElementById("tableTeam2"), "team2");
+  renderConvertedPitcherHistorySections();
 
   document.querySelectorAll(".current-row").forEach(row => {
     row.style.display = (player.isRetired || player._inOffseasonWrap) ? "none" : "";
@@ -7156,7 +7659,10 @@ function buildMinorRowsWithSeasonTotals(rawRows, isP) {
 }
 
 function getFilteredMinorViewData(isP) {
-  const hist = (player && player.history) ? player.history : [];
+  const rawHist = (player && player.history) ? player.history : [];
+  const hist = (!isP && player && player.convertedFromPitcher === true)
+    ? rawHist.filter(h => !isPitcherHistoryRecord(h))
+    : rawHist;
   const hasMidStints = Boolean(player && !player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints) && player.currentSeasonStints.length > 0);
   if (minorLevelFilter === "ALL") {
     const curStint2 = (hasMidStints && typeof diffStatObjects === "function")
@@ -7300,7 +7806,10 @@ function updatePitcherTables(tInfo) {
 
   const car1 = player.career1;
   const carR1 = calcPitcherRates(car1);
-  document.getElementById("pCareerTotalSalary").innerText = formatMoney(player.totalSalary);
+  const defBalPit = Number(player.mlbDeferredBalance) || 0;
+  document.getElementById("pCareerTotalSalary").innerText = defBalPit > 0
+    ? `${formatMoney(player.totalSalary)} (うち後払い残高 ${formatMoney(defBalPit)})`
+    : formatMoney(player.totalSalary);
   const careerPitchMap1 = typeof getCareerPitcherRoleGamesMap === "function" ? getCareerPitcherRoleGamesMap(player, { includeCurrent: true }) : null;
   const careerPitchSubHtml = (car1.g || 0) > 0 && careerPitchMap1 ? buildPitchSublineHtml(careerPitchMap1, player.posName) : "";
   document.getElementById("pCareerG1").innerHTML = `${car1.g}(${car1.gs || 0})${careerPitchSubHtml}`;
@@ -7340,10 +7849,13 @@ function updatePitcherTables(tInfo) {
       ? getPitcherRoleGamesMap(c1, player.posName)
       : null;
     const curPillsP = curPitchMap ? buildPitchPillsHtml(curPitchMap) : "";
+    const showTwSwitchP = typeof shouldShowTwoWayBatTabs === "function" && shouldShowTwoWayBatTabs(player);
+    const twSwitchHtmlP = showTwSwitchP ? buildTwoWaySubTabInlineHtml(" margin-left:6px;") : "";
     const shareBtnHtmlP = `<button type="button" onclick="copyCurrentCareerStatsTable(this)" style="margin-left:auto; background:#0f172a; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;">📋 成績表をコピー</button>`;
     if (!carPillsP && !curPillsP) {
-      if (Array.isArray(player.history) && player.history.length > 0) {
-        pitRoleSumEl.innerHTML = `<div class="pos-games-row" style="width:100%; align-items:center;">${shareBtnHtmlP}</div>`;
+      if ((Array.isArray(player.history) && player.history.length > 0) || showTwSwitchP) {
+        const hasHistP = Array.isArray(player.history) && player.history.length > 0;
+        pitRoleSumEl.innerHTML = `<div class="pos-games-row" style="width:100%; align-items:center;">${twSwitchHtmlP}${hasHistP ? shareBtnHtmlP : ""}</div>`;
         pitRoleSumEl.style.display = "flex";
       } else {
         pitRoleSumEl.style.display = "none";
@@ -7352,10 +7864,10 @@ function updatePitcherTables(tInfo) {
     } else {
       let pSumHtml = "";
       if (carPillsP) {
-        pSumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">⚾ 1軍通算 起用・順序別登板:</span>${carPillsP}${shareBtnHtmlP}</div>`;
+        pSumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">⚾ 1軍通算 起用・順序別登板:</span>${carPillsP}${twSwitchHtmlP}${shareBtnHtmlP}</div>`;
       }
       if (curPillsP) {
-        pSumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">📌 今季内訳:</span>${curPillsP}${!carPillsP ? shareBtnHtmlP : ""}</div>`;
+        pSumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">📌 今季内訳:</span>${curPillsP}${!carPillsP ? `${twSwitchHtmlP}${shareBtnHtmlP}` : ""}</div>`;
       }
       pitRoleSumEl.innerHTML = pSumHtml;
       pitRoleSumEl.style.display = "flex";
@@ -7605,6 +8117,605 @@ function updatePitcherTables(tInfo) {
   });
   decorateCareerStatsTable(document.getElementById("tablePitcher1"), "pitcher1");
   decorateCareerStatsTable(document.getElementById("tablePitcher2"), "pitcher2");
+}
+
+function updateTwoWayBatterTables(tInfo) {
+  if (!player || !shouldShowTwoWayBatTabs(player)) return;
+  const table1 = document.getElementById("tableTwoWayBat1");
+  const table2 = document.getElementById("tableTwoWayBat2");
+  if (!table1 && !table2) return;
+
+  const normalizeBatStat = (raw) => ({ ...createStatObject(false), ...(raw && typeof raw === "object" ? raw : {}) });
+  const posNameMapTw = { C: "捕手", "1B": "一塁手", "2B": "二塁手", "3B": "三塁手", SS: "遊撃手", OF: "外野手", DH: "指名打者" };
+  const resolveTwoWayPosInfo = (stObj, fallbackKey) => {
+    const s = stObj || {};
+    const fieldG = (s.gC || 0) + (s.g1B || 0) + (s.g2B || 0) + (s.g3B || 0) + (s.gSS || 0) + (s.gOF || 0);
+    const rawKey = fallbackKey || player.batPosKey || "DH";
+    const posKey = fieldG > 0
+      ? (["C", "1B", "2B", "3B", "SS", "OF"].includes(rawKey) ? rawKey : "OF")
+      : ((s.dhG || 0) > 0 ? "DH" : (["C", "1B", "2B", "3B", "SS", "OF", "DH"].includes(rawKey) ? rawKey : "DH"));
+    return { posKey, posName: posNameMapTw[posKey] || "指名打者" };
+  };
+  const makeTwoWayBatCtx = (posInfo, statsSnap, teamKey) => ({
+    ...player,
+    isPitcher: false,
+    posKey: posInfo.posKey,
+    posName: posInfo.posName,
+    stats: statsSnap || player.batStats || {},
+    statsSnapshot: statsSnap || player.batStats || {},
+    teamKey: teamKey || player.teamKey
+  });
+
+  const formatSbCellHtml = (st, r) => {
+    const sb = (st && st.sb) || 0;
+    const sbAtt = sb + ((st && st.batterCs) || 0);
+    return sbAtt > 0 ? `${sb} <span style="font-size:10px; color:#64748b;">(${r.sbPct})</span>` : `${sb}`;
+  };
+  const formatWarBreakdownTitle = (bd) => `打撃: ${bd.bat.toFixed(1)} / 走塁: ${bd.bsr.toFixed(1)} / 守備: ${bd.fld.toFixed(1)}（※合計WARには代替水準の加算が含まれます）`;
+  const formatWarBreakdownHtml = (warVal, bd) => {
+    if (typeof warVal !== "number") return "—";
+    if (!bd) return warVal.toFixed(1);
+    return `${warVal.toFixed(1)}<div style="font-size:9.5px; color:#64748b; line-height:1.1;">打${bd.bat.toFixed(1)}/走${bd.bsr.toFixed(1)}/守${bd.fld.toFixed(1)}</div>`;
+  };
+  const buildPosSublineHtml = (posMapOrStats, fallbackPosKey, fallbackPosName) => {
+    if (typeof formatBatterPosGamesText !== "function") return "";
+    const compactTxt = formatBatterPosGamesText(posMapOrStats, fallbackPosKey, fallbackPosName, { compact: true });
+    if (!compactTxt) return "";
+    const fullTxt = formatBatterPosGamesText(posMapOrStats, fallbackPosKey, fallbackPosName, { compact: false });
+    return `<div class="pos-subline" title="ポジション別出場: ${fullTxt}">${compactTxt}</div>`;
+  };
+  const buildPosPillsHtml = (posMap) => {
+    if (typeof getBatterPosGamesEntries !== "function") return "";
+    const entries = getBatterPosGamesEntries(posMap);
+    if (entries.length === 0) return "";
+    return entries.map(e => {
+      const cls = e.key === "DH" ? " is-dh" : (e.key === "PH" ? " is-ph" : "");
+      return `<span class="pos-game-pill${cls}">${e.label} ${e.count}</span>`;
+    }).join("");
+  };
+
+  const hasMidStints = !player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints) && player.currentSeasonStints.length > 0;
+  const rawBatCur1 = normalizeBatStat(player.batCurrent1);
+  const curDisplay1 = (hasMidStints && player.batStintBase1 && typeof diffStatObjects === "function")
+    ? normalizeBatStat(diffStatObjects(rawBatCur1, player.batStintBase1))
+    : rawBatCur1;
+  const curRates1 = calcRates(curDisplay1);
+  const curPA1 = curDisplay1.ab + curDisplay1.bb + curDisplay1.hbp + curDisplay1.sf;
+  const curPosInfo1 = resolveTwoWayPosInfo(curDisplay1, player.batPosKey);
+  const curBatOvr = typeof getTwoWayBatOvr === "function" ? getTwoWayBatOvr(player) : getPlayerOvr(player);
+  const curRole1 = getRoleInfo(curDisplay1.ab, curDisplay1.bb, curDisplay1.hbp, curDisplay1.sf, player.leagueMode === "MLB", curDisplay1, "", { posName: curPosInfo1.posName, age: player.age, ovr: curBatOvr, isCurrent: true });
+
+  const curCsBadgeTw = renderContractStatusBadgeHtml(getCurrentSeasonContractStatus(player), false);
+  const setText = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = val; };
+  const setHtml = (id, val) => { const el = document.getElementById(id); if (el) el.innerHTML = val; };
+
+  setHtml("twBatStatYear1", hasMidStints ? `<span style="color:#64748b;">〃</span>` : player.calendarYear);
+  setText("twBatStatAge1", player.age);
+  setHtml("twBatStatTeam1", (hasMidStints
+    ? `${tInfo.name} <span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px;">途中</span>`
+    : tInfo.name) + curCsBadgeTw);
+  const isCurMultiYearTw = Boolean(player.isMultiYearContract && (player.contractYearsLeft || 0) >= 1);
+  setHtml("twBatStatSalary1", formatSalaryCellWithContract(player.salary, isCurMultiYearTw, hasMidStints));
+  const curPosSubHtml = (curDisplay1.g || 0) > 0 ? buildPosSublineHtml(curDisplay1, curPosInfo1.posKey, curPosInfo1.posName) : "";
+  setHtml("twBatStatGPPA1", `${curDisplay1.g} / ${curPA1} <span class="role-badge ${curRole1.cls}">${curRole1.name}</span>${curPosSubHtml}`);
+  setText("twBatStatAB1", curDisplay1.ab);
+  setText("twBatStatH1", curDisplay1.h);
+  setText("twBatStat2B1", curDisplay1.double);
+  setText("twBatStat3B1", curDisplay1.triple);
+  setText("twBatStatHR1", curDisplay1.hr);
+  setText("twBatStatRBI1", curDisplay1.rbi);
+  setText("twBatStatBB1", curDisplay1.bb);
+  setText("twBatStatHBP1", curDisplay1.hbp);
+  setText("twBatStatSO1", curDisplay1.so);
+  setText("twBatStatGDP1", curDisplay1.gdp);
+  setHtml("twBatStatSB1", formatSbCellHtml(curDisplay1, curRates1));
+  setText("twBatStatAVG1", curRates1.avg);
+  setText("twBatStatRISP1", curRates1.risp);
+  setText("twBatStatOBP1", curRates1.obp);
+  setText("twBatStatSLG1", curRates1.slg);
+  setText("twBatStatOPS1", curRates1.ops);
+  setText("twBatStatE1", curPosInfo1.posKey === "DH" ? "-" : curDisplay1.e);
+  setHtml("twBatStatUZR1", renderUZRCellHtml(curDisplay1, curPosInfo1.posKey, false));
+  setText("twBatStatCSPCT1", curPosInfo1.posKey === "C" ? curRates1.csPct : "-");
+
+  const batCar1 = normalizeBatStat(player.batCareer1);
+  const carRates1 = calcRates(batCar1);
+  const carPA1 = batCar1.ab + batCar1.bb + batCar1.hbp + batCar1.sf;
+  const carPosInfo1 = resolveTwoWayPosInfo(batCar1, player.batPosKey);
+  const defBalTw = Number(player.mlbDeferredBalance) || 0;
+  setText("twBatCareerTotalSalary", defBalTw > 0
+    ? `${formatMoney(player.totalSalary)} (うち後払い残高 ${formatMoney(defBalTw)})`
+    : formatMoney(player.totalSalary));
+
+  let careerPosMap1 = null;
+  if (typeof getBatterPosGamesMap === "function" && typeof mergeBatterPosGamesMaps === "function") {
+    careerPosMap1 = { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 };
+    (player.history || []).forEach(h => {
+      if (!h || !h.batStats1 || !hasTwoWayBatStatRecord(h.batStats1)) return;
+      const hp = resolveTwoWayPosInfo(h.batStats1, h.batPosKey);
+      mergeBatterPosGamesMaps(careerPosMap1, getBatterPosGamesMap(h.batStats1, hp.posKey, hp.posName));
+    });
+    if (!player.isRetired && !player._inOffseasonWrap && (rawBatCur1.g || 0) > 0) {
+      const cp = resolveTwoWayPosInfo(rawBatCur1, player.batPosKey);
+      mergeBatterPosGamesMaps(careerPosMap1, getBatterPosGamesMap(rawBatCur1, cp.posKey, cp.posName));
+    }
+  }
+  const careerPosSubHtml = (batCar1.g || 0) > 0 && careerPosMap1 ? buildPosSublineHtml(careerPosMap1, carPosInfo1.posKey, carPosInfo1.posName) : "";
+  setHtml("twBatCareerGPPA1", `${batCar1.g} / ${carPA1}${careerPosSubHtml}`);
+  setText("twBatCareerAB1", batCar1.ab);
+  setText("twBatCareerH1", batCar1.h);
+  setText("twBatCareer2B1", batCar1.double);
+  setText("twBatCareer3B1", batCar1.triple);
+  setText("twBatCareerHR1", batCar1.hr);
+  setText("twBatCareerRBI1", batCar1.rbi);
+  setText("twBatCareerBB1", batCar1.bb);
+  setText("twBatCareerHBP1", batCar1.hbp);
+  setText("twBatCareerSO1", batCar1.so);
+  setText("twBatCareerGDP1", batCar1.gdp);
+  setHtml("twBatCareerSB1", formatSbCellHtml(batCar1, carRates1));
+  setText("twBatCareerAVG1", carRates1.avg);
+  setText("twBatCareerRISP1", carRates1.risp);
+  setText("twBatCareerOBP1", carRates1.obp);
+  setText("twBatCareerSLG1", carRates1.slg);
+  setText("twBatCareerOPS1", carRates1.ops);
+  setText("twBatCareerE1", carPosInfo1.posKey === "DH" && (batCar1.e || 0) === 0 ? "-" : batCar1.e);
+  setHtml("twBatCareerUZR1", renderUZRCellHtml(batCar1, carPosInfo1.posKey, true));
+  setText("twBatCareerCSPCT1", carPosInfo1.posKey === "C" ? carRates1.csPct : "-");
+
+  if (typeof calculateBatterWARBreakdown === "function") {
+    const curLg = player.leagueMode || "NPB";
+    const curBatCtx = makeTwoWayBatCtx(curPosInfo1, player.batStats, player.teamKey);
+    const curWarBd = (typeof WAR_LEAGUE_CONSTANTS !== "undefined" && WAR_LEAGUE_CONSTANTS[curLg])
+      ? calculateBatterWARBreakdown(curDisplay1, curBatCtx, curLg)
+      : null;
+    const statWarElTw = document.getElementById("twBatStatWAR1");
+    if (statWarElTw) {
+      const curWarVal = curWarBd ? curWarBd.total : null;
+      statWarElTw.innerHTML = formatWarBreakdownHtml(curWarVal, curWarBd);
+      statWarElTw.title = curWarBd ? formatWarBreakdownTitle(curWarBd) : "";
+    }
+
+    let carBat = 0, carBsr = 0, carFld = 0, carTotalWar = 0, hasCarBd = false;
+    const byLeagueWar = { NPB: 0, MLB: 0, KBO: 0, CPBL: 0 };
+    const playedWarLeagues = new Set();
+    const addCarWarBd = (bd, lg, savedBatWar) => {
+      if (bd) {
+        carBat += bd.bat; carBsr += bd.bsr; carFld += bd.fld; hasCarBd = true;
+      }
+      const wVal = (typeof savedBatWar === "number" && !Number.isNaN(savedBatWar))
+        ? savedBatWar
+        : (bd ? bd.total : null);
+      if (typeof wVal === "number" && !Number.isNaN(wVal)) {
+        carTotalWar = Math.round((carTotalWar + wVal) * 10) / 10;
+        if (byLeagueWar[lg] !== undefined) {
+          byLeagueWar[lg] = Math.round((byLeagueWar[lg] + wVal) * 10) / 10;
+          playedWarLeagues.add(lg);
+        }
+      }
+    };
+    (player.history || []).forEach(h => {
+      if (!h || !h.batStats1 || !hasTwoWayBatStatRecord(h.batStats1)) return;
+      const rawTeamName = String(h.teamName || "");
+      if (rawTeamName.includes("兵役") || rawTeamName.includes("尚武")) return;
+      const lg = h.leagueMode || "NPB";
+      if (typeof WAR_LEAGUE_CONSTANTS === "undefined" || !WAR_LEAGUE_CONSTANTS[lg]) return;
+      const hPos = resolveTwoWayPosInfo(h.batStats1, h.batPosKey);
+      const hCtx = makeTwoWayBatCtx(hPos, h.batStatsSnapshot || player.batStats, h.teamKey);
+      const bd = calculateBatterWARBreakdown(h.batStats1, hCtx, lg);
+      addCarWarBd(bd, lg, h.batWar);
+    });
+    if (!player._inOffseasonWrap && !player.isRetired && hasTwoWayBatStatRecord(rawBatCur1) && typeof WAR_LEAGUE_CONSTANTS !== "undefined" && WAR_LEAGUE_CONSTANTS[curLg]) {
+      const curFullPos = resolveTwoWayPosInfo(rawBatCur1, player.batPosKey);
+      const curFullCtx = makeTwoWayBatCtx(curFullPos, player.batStats, player.teamKey);
+      const curFullBd = calculateBatterWARBreakdown(rawBatCur1, curFullCtx, curLg);
+      addCarWarBd(curFullBd, curLg, null);
+    }
+    const carBd = hasCarBd ? { bat: carBat, bsr: carBsr, fld: carFld } : null;
+    const carWarElTw = document.getElementById("twBatCareerWAR1");
+    if (carWarElTw) {
+      carWarElTw.innerHTML = formatWarBreakdownHtml(carTotalWar, carBd);
+      const activeLgs = ["NPB", "MLB", "KBO", "CPBL"].filter(lg => playedWarLeagues.has(lg));
+      const baseCarTitle = typeof formatCareerWARText === "function"
+        ? formatCareerWARText({ total: carTotalWar, byLeague: byLeagueWar, activeLeagues: activeLgs })
+        : "";
+      carWarElTw.title = carBd
+        ? (baseCarTitle ? `${formatWarBreakdownTitle(carBd)} | ${baseCarTitle}` : formatWarBreakdownTitle(carBd))
+        : baseCarTitle;
+    }
+  }
+  setText("twBatCareerTitlesCount", `計 ${player.totalTitles}個`);
+
+  const batPosSumEl = document.getElementById("twBatPosGamesSummary");
+  if (batPosSumEl) {
+    const carPills = careerPosMap1 ? buildPosPillsHtml(careerPosMap1) : "";
+    const curPosMap = (typeof getBatterPosGamesMap === "function" && (curDisplay1.g || 0) > 0)
+      ? getBatterPosGamesMap(curDisplay1, curPosInfo1.posKey, curPosInfo1.posName)
+      : null;
+    const curPills = curPosMap ? buildPosPillsHtml(curPosMap) : "";
+    const twSwitchHtmlB = buildTwoWaySubTabInlineHtml(" margin-left:6px;");
+    const shareBtnHtml = `<button type="button" onclick="copyCurrentCareerStatsTable(this)" style="margin-left:auto; background:#0f172a; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:11.5px; font-weight:700; cursor:pointer; white-space:nowrap;">📋 成績表をコピー</button>`;
+    if (!carPills && !curPills) {
+      const hasBatHist1 = Array.isArray(player.history) && player.history.some(h => h && hasTwoWayBatStatRecord(h.batStats1));
+      batPosSumEl.innerHTML = `<div class="pos-games-row" style="width:100%; align-items:center;">${twSwitchHtmlB}${hasBatHist1 ? shareBtnHtml : ""}</div>`;
+      batPosSumEl.style.display = "flex";
+    } else {
+      let sumHtml = "";
+      if (carPills) {
+        sumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">🛡️ 1軍通算 ポジション別出場:</span>${carPills}${twSwitchHtmlB}${shareBtnHtml}</div>`;
+      }
+      if (curPills) {
+        sumHtml += `<div class="pos-games-row" style="width:100%; align-items:center;"><span class="pos-games-label">📌 今季内訳:</span>${curPills}${!carPills ? `${twSwitchHtmlB}${shareBtnHtml}` : ""}</div>`;
+      }
+      batPosSumEl.innerHTML = sumHtml;
+      batPosSumEl.style.display = "flex";
+    }
+  }
+
+  // 2軍・今季行／通算行
+  const rawBatCur2 = normalizeBatStat(player.batCurrent2);
+  const curDisplay2 = (hasMidStints && player.batStintBase2 && typeof diffStatObjects === "function")
+    ? normalizeBatStat(diffStatObjects(rawBatCur2, player.batStintBase2))
+    : rawBatCur2;
+  const curRates2 = calcRates(curDisplay2);
+  setHtml("twBatStatYear2", hasMidStints ? `<span style="color:#64748b;">〃</span>` : player.calendarYear);
+  setText("twBatStatAge2", player.age);
+  const curLvlTag2 = (player.leagueMode === "MLB" && Array.isArray(player.mlbMinorSeasonHistory) && player.mlbMinorSeasonHistory.length > 0)
+    ? player.mlbMinorSeasonHistory.join("→")
+    : "";
+  const baseTeam2Name = curLvlTag2 ? `${tInfo.name} (${curLvlTag2})` : tInfo.name;
+  setHtml("twBatStatTeam2", (hasMidStints
+    ? `${baseTeam2Name} <span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px;">移籍後</span>`
+    : baseTeam2Name) + curCsBadgeTw);
+  setText("twBatStatG2", `${curDisplay2.g}試合`);
+  setText("twBatStatAB2", curDisplay2.ab);
+  setText("twBatStatH2", curDisplay2.h);
+  setText("twBatStat2B2", curDisplay2.double);
+  setText("twBatStat3B2", curDisplay2.triple);
+  setText("twBatStatHR2", curDisplay2.hr);
+  setText("twBatStatRBI2", curDisplay2.rbi);
+  setText("twBatStatBB2", curDisplay2.bb + curDisplay2.hbp);
+  setText("twBatStatSO2", curDisplay2.so);
+  setHtml("twBatStatSB2", formatSbCellHtml(curDisplay2, curRates2));
+  setText("twBatStatAVG2", curRates2.avg);
+  setText("twBatStatRISP2", curRates2.risp);
+  setText("twBatStatOBP2", curRates2.obp);
+  setText("twBatStatSLG2", curRates2.slg);
+  setText("twBatStatOPS2", curRates2.ops);
+
+  const batCar2 = normalizeBatStat(player.batCareer2);
+  const carRates2 = calcRates(batCar2);
+  const totalFarmTitles = (player.history || []).reduce((acc, h) => acc + (h.farmTitles ? h.farmTitles.length : 0), 0);
+  setText("twBatCareerG2", `${batCar2.g}試合`);
+  setText("twBatCareerAB2", batCar2.ab);
+  setText("twBatCareerH2", batCar2.h);
+  setText("twBatCareer2B2", batCar2.double);
+  setText("twBatCareer3B2", batCar2.triple);
+  setText("twBatCareerHR2", batCar2.hr);
+  setText("twBatCareerRBI2", batCar2.rbi);
+  setText("twBatCareerBB2", batCar2.bb + batCar2.hbp);
+  setText("twBatCareerSO2", batCar2.so);
+  setHtml("twBatCareerSB2", formatSbCellHtml(batCar2, carRates2));
+  setText("twBatCareerAVG2", carRates2.avg);
+  setText("twBatCareerRISP2", carRates2.risp);
+  setText("twBatCareerOBP2", carRates2.obp);
+  setText("twBatCareerSLG2", carRates2.slg);
+  setText("twBatCareerOPS2", carRates2.ops);
+  setText("twBatCareerFarmTitlesCount", `計 ${totalFarmTitles}個`);
+
+  const allTeamsTw = {
+    ...teamsData,
+    ...mlbTeamsData,
+    ...(typeof kboTeamsData !== "undefined" ? kboTeamsData : {}),
+    ...(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : {}),
+    ...(typeof indieTeamsData !== "undefined" ? indieTeamsData : {}),
+    ...(typeof NPB_FARM_EXP_TEAMS !== "undefined" ? NPB_FARM_EXP_TEAMS : {})
+  };
+  const lookupTeamBg = (h) => {
+    if (h.isSeasonTotalRow) return "#334155";
+    let tBg = h.teamName === "MLB" ? "#1a365d" : "#4a5568";
+    for (let k in allTeamsTw) {
+      const tm = allTeamsTw[k];
+      if (tm && (tm.name === h.teamName || tm.fullName === h.teamName || (Array.isArray(tm.legacyNames) && tm.legacyNames.includes(h.teamName)))) {
+        tBg = tm.bg;
+        break;
+      }
+    }
+    return tBg;
+  };
+
+  const inProgressStintsTw = hasMidStints
+    ? player.currentSeasonStints.map((st, idx) => ({ ...st, isContinuationStint: idx > 0, _isInProgressStint: true }))
+    : [];
+  const histAllTw = [...(Array.isArray(player.history) ? player.history : []), ...inProgressStintsTw];
+
+  // 1軍・年度別履歴行
+  const tbody1 = document.getElementById("twBatHistoryTableBody1");
+  if (tbody1) {
+    tbody1.innerHTML = "";
+    const rawBatHist1 = histAllTw.filter(h => h && hasTwoWayBatStatRecord(h.batStats1));
+    const grouped1 = [];
+    const byYear1 = {};
+    rawBatHist1.forEach(item => {
+      const yKey = `${item.year || ""}_${resolveRowLeagueMode(item)}`;
+      if (!byYear1[yKey]) {
+        byYear1[yKey] = [];
+        grouped1.push(byYear1[yKey]);
+      }
+      byYear1[yKey].push(item);
+    });
+    const flat1 = [];
+    grouped1.forEach(items => {
+      if (items.length >= 2 && items.every(x => !x._isInProgressStint)) {
+        const totStats = createStatObject(false);
+        let totWar = 0, hasWar = false, totSal = 0;
+        const totTitles = [];
+        const totPosMap = (typeof getBatterPosGamesMap === "function" && typeof mergeBatterPosGamesMaps === "function")
+          ? { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 }
+          : null;
+        items.forEach(st => {
+          const bs = normalizeBatStat(st.batStats1);
+          Object.keys(totStats).forEach(k => { totStats[k] += (bs[k] || 0); });
+          if (totPosMap) {
+            const sp = resolveTwoWayPosInfo(bs, st.batPosKey);
+            mergeBatterPosGamesMaps(totPosMap, getBatterPosGamesMap(bs, sp.posKey, sp.posName));
+          }
+          totSal = Math.max(totSal, st.salary || 0);
+          let wVal = (typeof st.batWar === "number" && !Number.isNaN(st.batWar)) ? st.batWar : null;
+          if (wVal === null && typeof calculateHistoryRecordWAR === "function") {
+            const cw = calculateHistoryRecordWAR(st, player);
+            if (cw && typeof cw.batWar === "number") wVal = cw.batWar;
+          }
+          if (typeof wVal === "number") { totWar += wVal; hasWar = true; }
+          if (Array.isArray(st.titles)) totTitles.push(...st.titles);
+        });
+        if (totPosMap && typeof BATTER_POS_GAME_META !== "undefined") {
+          BATTER_POS_GAME_META.forEach(m => { totStats[m.field] = totPosMap[m.key] || 0; });
+        }
+        const lastSt = items[items.length - 1];
+        flat1.push({
+          ...items[0],
+          isSeasonTotalRow: true,
+          stintTeamCount: items.length,
+          isContinuationStint: false,
+          teamName: `${items.length}球団計`,
+          teamRank: lastSt.teamRank,
+          batPosKey: lastSt.batPosKey || items[0].batPosKey || player.batPosKey || "DH",
+          salary: totSal,
+          batStats1: totStats,
+          batWar: hasWar ? Number(totWar.toFixed(1)) : null,
+          titles: totTitles
+        });
+        items.forEach((st, idx) => {
+          flat1.push({
+            ...st,
+            isContinuationStint: true,
+            stintSubLabel: idx === 0 ? "移籍前" : (idx === items.length - 1 ? "移籍後" : "途中")
+          });
+        });
+      } else {
+        items.forEach(st => flat1.push(st));
+      }
+    });
+
+    flat1.forEach(h => {
+      const s1 = normalizeBatStat(h.batStats1);
+      const r = calcRates(s1);
+      const pa = s1.ab + s1.bb + s1.hbp + s1.sf;
+      const hPos = resolveTwoWayPosInfo(s1, h.batPosKey);
+      const isRowMLB = !h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB");
+      const role = getRoleInfo(s1.ab, s1.bb, s1.hbp, s1.sf, isRowMLB, s1, "", { posName: hPos.posName, age: h.age, ovr: h.batOvr ?? h.ovr, isCurrent: false });
+      const tr = document.createElement("tr");
+      tr.className = "history-row";
+      if (h.isSeasonTotalRow) {
+        tr.style.backgroundColor = "#f1f5f9";
+        tr.dataset.isSeasonTotal = "1";
+        tr.classList.add("is-season-total-row");
+      } else if (h.stintSubLabel) {
+        tr.style.backgroundColor = "#fafafa";
+        tr.classList.add("is-sub-stint-row");
+      }
+      setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
+
+      const tBg = lookupTeamBg(h);
+      const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
+      const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
+      const mlbTag = isRowMLB
+        ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">MLB</span>`
+        : (isRowKBO
+          ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
+          : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
+      const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
+      const stintTag = h.isSeasonTotalRow
+        ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
+        : (h.stintSubLabel
+          ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
+          : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
+      const csTagRow1 = renderContractStatusBadgeHtml(h, Boolean(h.isSeasonTotalRow));
+      const tBadgeHtml = `${h.stintSubLabel ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}${csTagRow1}`;
+      const pBadgeHtml = `<span style="font-size:10px; background:#e2e8f0; color:#4a5568; padding:2px 4px; border-radius:3px; margin-left:3px;">${hPos.posName}</span>`;
+      const yearCell = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
+      const salaryCell = formatSalaryCellWithContract(h.salary, Boolean(h.isMultiYear), Boolean(h.isContinuationStint));
+
+      const hLg = resolveRowLeagueMode(h);
+      const hCtxP = makeTwoWayBatCtx(hPos, h.batStatsSnapshot || player.batStats, h.teamKey);
+      const hWarBd = (typeof calculateBatterWARBreakdown === "function" && typeof WAR_LEAGUE_CONSTANTS !== "undefined" && WAR_LEAGUE_CONSTANTS[hLg])
+        ? calculateBatterWARBreakdown(s1, hCtxP, hLg)
+        : null;
+      const hWarVal = (typeof h.batWar === "number" && !Number.isNaN(h.batWar))
+        ? h.batWar
+        : (hWarBd ? hWarBd.total : (typeof calculateHistoryRecordWAR === "function" ? calculateHistoryRecordWAR(h, player)?.batWar ?? null : null));
+      const hWarColor = (hWarVal === null || typeof hWarVal !== "number") ? "#64748b" : (hWarVal >= 4.0 ? "#1d4ed8" : (hWarVal < 0 ? "#c53030" : "#1e293b"));
+      const hWarTitleAttr = hWarBd ? ` title="${formatWarBreakdownTitle(hWarBd)}"` : "";
+      const hPosSubHtml = (s1.g || 0) > 0 ? buildPosSublineHtml(s1, hPos.posKey, hPos.posName) : "";
+
+      tr.innerHTML = `
+        <td>${yearCell}</td>
+        <td>${h.age}</td>
+        <td>${tBadgeHtml}</td>
+        <td class="money-text">${salaryCell}</td>
+        <td>${s1.g} / ${pa} <span class="role-badge ${role.cls}">${role.name}</span>${pBadgeHtml}${hPosSubHtml}</td>
+        <td>${s1.ab}</td>
+        <td>${s1.h}</td>
+        <td>${s1.double}</td>
+        <td>${s1.triple}</td>
+        <td>${s1.hr}</td>
+        <td>${s1.rbi}</td>
+        <td>${s1.bb}</td>
+        <td>${s1.hbp}</td>
+        <td>${s1.so}</td>
+        <td>${s1.gdp}</td>
+        <td>${formatSbCellHtml(s1, r)}</td>
+        <td>${r.avg}</td>
+        <td>${r.risp}</td>
+        <td>${r.obp}</td>
+        <td>${r.slg}</td>
+        <td>${r.ops}</td>
+        <td>${hPos.posKey === "DH" ? "-" : s1.e}</td>
+        <td>${renderUZRCellHtml(s1, hPos.posKey, false)}</td>
+        <td>${hPos.posKey === "C" ? r.csPct : "-"}</td>
+        <td style="font-weight:bold; color:${hWarColor};"${hWarTitleAttr}>${formatWarBreakdownHtml(hWarVal, hWarBd)}</td>
+        <td>${h.vComeback ? `<span class="season-award-tag is-comeback" title="長期スランプから脱出し翌季見事なV字復活">✨ V字復活</span>` : ""}${(h.vComeback && (!h.titles || h.titles.length === 0)) ? "" : renderTitles(h.titles)}</td>
+      `;
+      tbody1.appendChild(tr);
+    });
+  }
+
+  // 2軍・年度別履歴行
+  const tbody2 = document.getElementById("twBatHistoryTableBody2");
+  if (tbody2) {
+    tbody2.innerHTML = "";
+    const rawBatHist2 = histAllTw.filter(h => h && hasTwoWayBatStatRecord(h.batStats2));
+    const grouped2 = [];
+    const byYear2 = {};
+    rawBatHist2.forEach(item => {
+      const yKey = `${item.year || ""}_${resolveRowLeagueMode(item)}`;
+      if (!byYear2[yKey]) {
+        byYear2[yKey] = [];
+        grouped2.push(byYear2[yKey]);
+      }
+      byYear2[yKey].push(item);
+    });
+    const flat2 = [];
+    grouped2.forEach(items => {
+      if (items.length >= 2 && items.every(x => !x._isInProgressStint)) {
+        const totStats2 = createStatObject(false);
+        const totFarmTitles = [];
+        const lvlSet = new Set();
+        const levelOrder = ["R", "1A", "2A", "3A"];
+        items.forEach(st => {
+          const bs2 = normalizeBatStat(st.batStats2);
+          Object.keys(totStats2).forEach(k => { totStats2[k] += (bs2[k] || 0); });
+          if (Array.isArray(st.farmTitles)) totFarmTitles.push(...st.farmTitles);
+          if (st.minorLevelLabel) {
+            String(st.minorLevelLabel).split("→").forEach(lv => {
+              const trimmed = lv.trim();
+              if (trimmed) lvlSet.add(trimmed);
+            });
+          }
+        });
+        const mergedLvl = levelOrder.filter(lv => lvlSet.has(lv)).join("→") || Array.from(lvlSet).join("→");
+        const lastItem = items[items.length - 1];
+        flat2.push({
+          h: {
+            ...items[0],
+            leagueMode: items.every(it => it.leagueMode === "MLB") ? "MLB" : (lastItem.leagueMode || items[0].leagueMode),
+            isSeasonTotalRow: true,
+            stintTeamCount: items.length,
+            isContinuationStint: false,
+            stintSubLabel: "",
+            teamName: `${items.length}球団計`,
+            teamRank: lastItem.teamRank,
+            farmTitles: totFarmTitles
+          },
+          st: totStats2,
+          levelTag: mergedLvl
+        });
+        items.forEach((st, idx) => {
+          flat2.push({
+            h: {
+              ...st,
+              isSeasonTotalRow: false,
+              isContinuationStint: true,
+              stintSubLabel: idx === 0 ? "移籍前" : (idx === items.length - 1 ? "移籍後" : "途中")
+            },
+            st: normalizeBatStat(st.batStats2),
+            levelTag: st.minorLevelLabel || ""
+          });
+        });
+      } else {
+        items.forEach(st => flat2.push({
+          h: st,
+          st: normalizeBatStat(st.batStats2),
+          levelTag: st.minorLevelLabel || ""
+        }));
+      }
+    });
+
+    flat2.forEach(({ h, st, levelTag }) => {
+      const r = calcRates(st);
+      const tr = document.createElement("tr");
+      tr.className = "history-row";
+      if (h.isSeasonTotalRow) {
+        tr.style.backgroundColor = "#f1f5f9";
+        tr.dataset.isSeasonTotal = "1";
+        tr.classList.add("is-season-total-row");
+      } else if (h.stintSubLabel) {
+        tr.style.backgroundColor = "#fafafa";
+        tr.classList.add("is-sub-stint-row");
+      }
+      setRowLeagueBarClass(tr, getCareerRowLeagueClass(h.leagueMode, h.teamName, Boolean(h.isSeasonTotalRow)));
+
+      const tBg = lookupTeamBg(h);
+      const isRowMLB = (!h.isSeasonTotalRow && (Boolean(mlbTeamsData && Object.values(mlbTeamsData).some(m => m.name === h.teamName)) || h.teamName === "MLB"))
+        || (h.isSeasonTotalRow && (h.leagueMode === "MLB" || Boolean(levelTag)));
+      const isRowKBO = !h.isSeasonTotalRow && (h.leagueMode === "KBO" || Boolean(typeof kboTeamsData !== "undefined" && Object.values(kboTeamsData).some(k => k.name === h.teamName)));
+      const isRowCPBL = !h.isSeasonTotalRow && (h.leagueMode === "CPBL" || Boolean(typeof cpblTeamsData !== "undefined" && Object.values(cpblTeamsData).some(c => c.name === h.teamName)));
+      const mlbTag = isRowMLB
+        ? `<span style="font-size:9px; background:#1a365d; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">${levelTag ? levelTag : "MLB"}</span>`
+        : (isRowKBO
+          ? `<span style="font-size:9px; background:#0f766e; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">KBO</span>`
+          : (isRowCPBL ? `<span style="font-size:9px; background:#b45309; color:#fff; padding:1px 4px; border-radius:3px; margin-left:3px;">CPBL</span>` : ""));
+      const rankSuffix = (!h.isSeasonTotalRow && typeof h.teamRank === "number" && h.teamRank >= 1) ? `[${h.teamRank}]` : "";
+      const stintTag = h.isSeasonTotalRow
+        ? `<span style="font-size:9px; background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:1px 4px; border-radius:3px; margin-left:3px;">通算</span>`
+        : (h.stintSubLabel
+          ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">${h.stintSubLabel}</span>`
+          : (h.isContinuationStint ? `<span style="font-size:9px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 4px; border-radius:3px; margin-left:3px;">途中</span>` : ""));
+      const csTagB2 = renderContractStatusBadgeHtml(h, Boolean(h.isSeasonTotalRow));
+      const tBadgeHtml = `${(h.stintSubLabel && !h._isInProgressStint) ? `<span style="color:#64748b; margin-right:3px;">↳</span>` : ""}<span class="table-team" style="background:${tBg};">${h.teamName}${rankSuffix}</span>${mlbTag}${stintTag}${csTagB2}`;
+      const yearCell2 = h.isContinuationStint ? `<span style="color:#94a3b8;">〃</span>` : (h.isSeasonTotalRow ? `<b>${h.year}</b>` : h.year);
+
+      tr.innerHTML = `
+        <td>${yearCell2}</td>
+        <td>${h.age}</td>
+        <td>${tBadgeHtml}</td>
+        <td>${st.g}試合</td>
+        <td>${st.ab}</td>
+        <td>${st.h}</td>
+        <td>${st.double || 0}</td>
+        <td>${st.triple || 0}</td>
+        <td>${st.hr}</td>
+        <td>${st.rbi}</td>
+        <td>${st.bb + st.hbp}</td>
+        <td>${st.so}</td>
+        <td>${formatSbCellHtml(st, r)}</td>
+        <td>${r.avg}</td>
+        <td>${r.risp}</td>
+        <td>${r.obp}</td>
+        <td>${r.slg}</td>
+        <td>${r.ops}</td>
+        <td>${renderTitles(h.farmTitles)}</td>
+      `;
+      tbody2.appendChild(tr);
+    });
+  }
+
+  const curLgClsTw = getCareerRowLeagueClass(player.leagueMode, tInfo && tInfo.name, false);
+  document.querySelectorAll("#tableTwoWayBat1 .current-row, #tableTwoWayBat2 .current-row").forEach(row => {
+    setRowLeagueBarClass(row, curLgClsTw);
+  });
+  decorateCareerStatsTable(table1, "team1");
+  decorateCareerStatsTable(table2, "team2");
 }
 
 function showRareMilestoneToast(rareList) {
@@ -8558,6 +9669,18 @@ function buildActiveCareerProgressCardHtml(p = player) {
         pickNextGoal("出場", live.g, [1000, 1500, 2000, 2500], "試")
       ];
 
+  let twoWayConvertSummaryLine = "";
+  if (isP && p.batCareer1 && (p.batCareer1.g || 0) > 0) {
+    const bcSum = p.batCareer1;
+    const bcRates = calcRates(bcSum);
+    twoWayConvertSummaryLine = `<div style="margin-top:8px; padding-top:6px; border-top:1px dashed #cbd5e1; font-size:12px; color:#1e3a8a;">⚡ <b>二刀流・1軍打撃通算:</b> ${bcSum.g}試合 / ${bcSum.h || 0}安打 / ${bcSum.hr || 0}本塁打 / ${bcSum.rbi || 0}打点 / 打率 ${bcRates.avg} / OPS ${bcRates.ops}</div>`;
+  } else if (!isP && p.pitcherCareer1BeforeConvert && (p.pitcherCareer1BeforeConvert.g || 0) > 0) {
+    const pcSum = p.pitcherCareer1BeforeConvert;
+    const pcRates = calcPitcherRates(pcSum);
+    const cAgeNote = (typeof p.convertAge === "number" && Number.isFinite(p.convertAge)) ? `（${p.convertAge}歳転向）` : "";
+    twoWayConvertSummaryLine = `<div style="margin-top:8px; padding-top:6px; border-top:1px dashed #cbd5e1; font-size:12px; color:#1e3a8a;">🔄 <b>転向前・1軍投手通算${cAgeNote}:</b> ${pcSum.g}登板 ${pcSum.w || 0}勝${pcSum.l || 0}敗 ${pcSum.hld || 0}H ${pcSum.sv || 0}S / ${formatInnings(pcSum.ipOuts || 0)}回 ${pcSum.so || 0}奪三振 / 防御率 ${pcRates.era}</div>`;
+  }
+
   return `<div class="career-progress-card">
     <div class="career-progress-head">
       <span>🏅 現役キャリア節目・殿堂メーター</span>
@@ -8581,6 +9704,7 @@ function buildActiveCareerProgressCardHtml(p = player) {
       </div>
     </div>
     <div class="career-milestone-chips">${msChips.map(ch => `<span class="career-ms-chip${ch.done ? " is-done" : ""}">${ch.text}</span>`).join("")}</div>
+    ${twoWayConvertSummaryLine}
   </div>`;
 }
 
@@ -8691,6 +9815,17 @@ function selectLegacyTopHighlights(entries, maxCount = 5) {
 function processRetirement() {
   if (typeof player !== "undefined" && player) {
     player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, player.salary || 0);
+    const remBuyoutYrsRet = Math.max(0, Math.floor(Number(player.mlbBuyoutGuaranteedYears) || 0));
+    const remBuyoutAnnRet = Math.max(0, Number(player.mlbBuyoutGuaranteedAnnual) || 0);
+    if (remBuyoutYrsRet > 0 && remBuyoutAnnRet > 0) {
+      const settleBuyoutAmt = remBuyoutYrsRet * remBuyoutAnnRet;
+      player.totalSalary = (Number(player.totalSalary) || 0) + settleBuyoutAmt;
+      player.funds = (typeof getFunds === "function" ? getFunds() : (Number(player.funds) || 0)) + settleBuyoutAmt;
+      player.mlbBuyoutRetiredSettlement = (Number(player.mlbBuyoutRetiredSettlement) || 0) + settleBuyoutAmt;
+      player.mlbBuyoutGuaranteedYears = 0;
+      player.mlbBuyoutGuaranteedAnnual = 0;
+      delete player._mlbBuyoutStartYear;
+    }
   }
   document.getElementById("actionButtons").style.display = "none";
   const retScreen = document.getElementById("retirementScreen");
@@ -8701,6 +9836,10 @@ function processRetirement() {
     document.getElementById("proHeaderArea").style.display = "none";
     document.getElementById("proStatsGrid").style.display = "none";
     document.getElementById("milestoneBar").style.display = "none";
+    ["twoWayProBatStatsWrap", "twoWayAmatBatStatsWrap", "twoWaySubTabSlotP2", "twoWaySubTabSlotBat2"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = "none";
+    });
     document.getElementById("proLogCard").style.display = "none";
     document.getElementById("proStatsCard").style.display = "block";
     const t1 = document.getElementById("tab1軍");
@@ -8723,10 +9862,15 @@ function processRetirement() {
   const amatRecsForScore = Array.isArray(player.amateurRecords) && player.amateurRecords.length > 0
     ? player.amateurRecords
     : (typeof amateur !== "undefined" && amateur && Array.isArray(amateur.seasonRecords) ? amateur.seasonRecords : []);
+  const isAmatP = Boolean(
+    isP ||
+    player.convertedFromPitcher ||
+    amatRecsForScore.some(r => r && (r.ipOuts > 0 || r.ipStr) && !(r.ab > 0))
+  );
   let finalScore = 0;
   if (isAmateurRetire) {
     amatRecsForScore.forEach(r => {
-      if (isP) {
+      if (isAmatP) {
         finalScore += (r.w || 0) * 280 + (r.sv || 0) * 180 + (r.so || 0) * 18 + Math.floor((r.ipOuts || 0) / 3) * 15 + (r.g || 0) * 10;
       } else {
         finalScore += (r.h || 0) * 24 + (r.hr || 0) * 90 + (r.rbi || 0) * 18 + (r.sb || 0) * 18 + (r.g || 0) * 8;
@@ -8756,7 +9900,7 @@ function processRetirement() {
     const amatRecs = Array.isArray(player.amateurRecords) && player.amateurRecords.length > 0
       ? player.amateurRecords
       : (Array.isArray(amateur.seasonRecords) ? amateur.seasonRecords : []);
-    if (isP) {
+    if (isAmatP) {
       let aG = 0, aW = 0, aL = 0, aSV = 0, aIpO = 0, aSO = 0;
       amatRecs.forEach(r => { aG += r.g || 0; aW += r.w || 0; aL += r.l || 0; aSV += r.sv || 0; aIpO += r.ipOuts || 0; aSO += r.so || 0; });
       statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>アマ・独立L通算:</b> ${aG}登板 ${aW}勝${aL}敗 ${aSV}S / ${Math.floor(aIpO / 3)}.${aIpO % 3}回 / ${aSO}奪三振</span><br>`;
@@ -8786,6 +9930,11 @@ function processRetirement() {
       if ((c1.perfectGames || 0) > 0) extraP.push(`完全試合 ${c1.perfectGames}回`);
       statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>投球記録:</b> ${extraP.join(" / ")}</span><br>`;
     }
+    if (player.batCareer1 && (player.batCareer1.g || 0) > 0) {
+      const bcRet = player.batCareer1;
+      const bcRetR = calcRates(bcRet);
+      statsHtml += `<span style="display:inline-block; margin-top:5px; color:#1e3a8a;"><b>⚡ 二刀流・1軍打撃通算:</b> ${bcRet.g}試合 / ${bcRet.h || 0}安打 / ${bcRet.hr || 0}本塁打 / ${bcRet.rbi || 0}打点 / 打率 ${bcRetR.avg} / OPS ${bcRetR.ops}</span><br>`;
+    }
   } else {
     statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍出場:</b> ${cG1}試合 / <b>2軍出場:</b> ${cG2}試合</span><br>`;
     if (typeof getCareerBatterPosGamesMap === "function" && typeof formatBatterPosGamesText === "function") {
@@ -8796,6 +9945,12 @@ function processRetirement() {
       }
     }
     statsHtml += `<span style="display:inline-block; margin-top:5px;"><b>1軍通算:</b> 安打 ${c1.h || 0} / 本塁打 ${c1.hr || 0} / 打点 ${c1.rbi || 0} / 盗塁 ${c1.sb || 0}</span><br>`;
+    if (player.pitcherCareer1BeforeConvert && (player.pitcherCareer1BeforeConvert.g || 0) > 0) {
+      const pcRet = player.pitcherCareer1BeforeConvert;
+      const pcRetR = calcPitcherRates(pcRet);
+      const convAgeNote = (typeof player.convertAge === "number" && Number.isFinite(player.convertAge)) ? `（${player.convertAge}歳転向）` : "";
+      statsHtml += `<span style="display:inline-block; margin-top:5px; color:#1e3a8a;"><b>🔄 転向前・1軍投手通算${convAgeNote}:</b> ${pcRet.g}登板 ${pcRet.w || 0}勝${pcRet.l || 0}敗 ${pcRet.hld || 0}H ${pcRet.sv || 0}S / ${formatInnings(pcRet.ipOuts || 0)}回 ${pcRet.so || 0}奪三振 / 防御率 ${pcRetR.era}</span><br>`;
+    }
   }
   const unlockedMilestones = !isAmateurRetire ? getUnlockedMilestoneObjects() : [];
   if (!isAmateurRetire) {
@@ -8872,6 +10027,12 @@ function processRetirement() {
     }
     if (typeof getCareerWARSummary === "function" && typeof formatCareerWARText === "function") {
       statsHtml += `<span style="display:inline-block; margin-top:5px; color:#1d4ed8; font-weight:bold;">${formatCareerWARText(getCareerWARSummary(player))}</span><br>`;
+    }
+    if ((Number(player.mlbDeferredBalance) || 0) > 0) {
+      statsHtml += `<span style="display:inline-block; margin-top:5px; color:#0f766e; font-weight:bold;">🏦 後払い契約精算（引退後受取予定総額：${formatMoney(player.mlbDeferredBalance)}円）</span><br>`;
+    }
+    if ((Number(player.mlbBuyoutRetiredSettlement) || 0) > 0) {
+      statsHtml += `<span style="display:inline-block; margin-top:5px; color:#0f766e; font-weight:bold;">💼 MLB解雇後・残余保証年俸精算（引退時一括計上：${formatMoney(player.mlbBuyoutRetiredSettlement)}円）</span><br>`;
     }
     statsHtml += `<span style="display:inline-block; margin-top:5px; color:#b7791f; font-weight:bold;">生涯獲得年俸: ${formatMoney(tSalary)}円</span>`;
   }
@@ -9447,6 +10608,8 @@ function renderLeagueSplitRows() {
   const otherBody = document.getElementById(isP ? "leagueSplitBody1" : "pLeagueSplitBody1");
   const tbody2 = document.getElementById(isP ? "pLeagueSplitBody2" : "leagueSplitBody2");
   const otherBody2 = document.getElementById(isP ? "leagueSplitBody2" : "pLeagueSplitBody2");
+  const twBatBody1 = document.getElementById("twBatLeagueSplitBody1");
+  const twBatBody2 = document.getElementById("twBatLeagueSplitBody2");
   if (otherBody) otherBody.style.display = "none";
   if (otherBody2) otherBody2.style.display = "none";
   if (!tbody) return;
@@ -9457,6 +10620,14 @@ function renderLeagueSplitRows() {
     if (tbody2) {
       tbody2.style.display = "none";
       tbody2.innerHTML = "";
+    }
+    if (twBatBody1) {
+      twBatBody1.style.display = "none";
+      twBatBody1.innerHTML = "";
+    }
+    if (twBatBody2) {
+      twBatBody2.style.display = "none";
+      twBatBody2.innerHTML = "";
     }
     return;
   }
@@ -9480,6 +10651,7 @@ function renderLeagueSplitRows() {
     let rowsCount = 0;
     hist.forEach((h, idx) => {
       if (h.isSeasonTotalRow) return;
+      if (!isP && player.convertedFromPitcher === true && isPitcherHistoryRecord(h)) return;
       let rowLg = h.leagueMode;
       if (isMlbTeamName(h.teamName)) rowLg = "MLB";
       else if (isKboTeamName(h.teamName)) rowLg = "KBO";
@@ -9578,6 +10750,7 @@ function renderLeagueSplitRows() {
       let titlesCount2 = 0;
       let rowsCount2 = 0;
       hist.forEach(h => {
+        if (!isP && player.convertedFromPitcher === true && isPitcherHistoryRecord(h)) return;
         let rowLg = h.leagueMode;
         if (h.leagueMode === "NPB_FARM_EXP") rowLg = "NPB_FARM_EXP";
         else if (isMlbTeamName(h.teamName)) rowLg = "MLB";
@@ -9628,6 +10801,139 @@ function renderLeagueSplitRows() {
     if (fCpbl.rowsCount > 0) splitHtml2 += buildFarmRowHtml("🇹🇼 CPBL 2軍通算", "#f0fdf4", fCpbl);
     tbody2.innerHTML = splitHtml2;
     tbody2.style.display = splitHtml2 ? "" : "none";
+  }
+
+  // 二刀流・野手テーブル用のリーグ別通算内訳
+  if (twBatBody1 || twBatBody2) {
+    const showTwSplit = isP && typeof shouldShowTwoWayBatTabs === "function" && shouldShowTwoWayBatTabs(player);
+    if (!showTwSplit) {
+      if (twBatBody1) { twBatBody1.style.display = "none"; twBatBody1.innerHTML = ""; }
+      if (twBatBody2) { twBatBody2.style.display = "none"; twBatBody2.innerHTML = ""; }
+    } else {
+      if (twBatBody1) {
+        const sumTwBatBucket = (targetLg) => {
+          const acc = createStatObject(false);
+          const posAcc = typeof getBatterPosGamesMap === "function"
+            ? { C: 0, "1B": 0, "2B": 0, "3B": 0, SS: 0, OF: 0, DH: 0, PH: 0 }
+            : null;
+          let titlesCount = 0;
+          const yearSalaryMap = {};
+          let warSum = 0;
+          let rowsCount = 0;
+          hist.forEach((h, idx) => {
+            if (!h || h.isSeasonTotalRow || !hasTwoWayBatStatRecord(h.batStats1)) return;
+            let rowLg = h.leagueMode;
+            if (isMlbTeamName(h.teamName)) rowLg = "MLB";
+            else if (isKboTeamName(h.teamName)) rowLg = "KBO";
+            else if (isCpblTeamName(h.teamName)) rowLg = "CPBL";
+            else if (!rowLg) rowLg = "NPB";
+            if (rowLg !== targetLg) return;
+            rowsCount++;
+            const s = h.batStats1 || {};
+            Object.keys(acc).forEach(k => { acc[k] += (s[k] || 0); });
+            if (posAcc && (s.g || 0) > 0 && typeof mergeBatterPosGamesMaps === "function") {
+              mergeBatterPosGamesMaps(posAcc, getBatterPosGamesMap(s, h.batPosKey || player.batPosKey || "DH", ""));
+            }
+            titlesCount += Array.isArray(h.titles)
+              ? h.titles.filter(t => t && typeof t.name === "string" && !t.name.startsWith("月間MVP") && !t.name.startsWith("兵役完了")).length
+              : 0;
+            const salKey = h.year != null ? String(h.year) : `row_${idx}`;
+            yearSalaryMap[salKey] = Math.max(yearSalaryMap[salKey] || 0, h.salary || 0);
+            if (typeof h.batWar === "number" && !Number.isNaN(h.batWar)) {
+              warSum += h.batWar;
+            } else if (typeof calculateHistoryRecordWAR === "function") {
+              const calcW = calculateHistoryRecordWAR(h, player);
+              warSum += (calcW && typeof calcW.batWar === "number") ? calcW.batWar : 0;
+            }
+          });
+          const salarySum = Object.values(yearSalaryMap).reduce((sum, v) => sum + v, 0);
+          return { stats: acc, posAcc, titlesCount, salarySum, warSum, rowsCount };
+        };
+        const buildTwBatRowHtml = (label, bg, data) => {
+          const s = data.stats;
+          const r = calcRates(s);
+          const pa = s.ab + s.bb + (s.hbp || 0) + (s.sf || 0);
+          const csPct = (s.sba || 0) > 0 ? r.csPct : "-";
+          const warText = Number(data.warSum || 0).toFixed(1);
+          const lgPosSub = (data.posAcc && (s.g || 0) > 0 && typeof formatBatterPosGamesText === "function")
+            ? (() => {
+                const cTxt = formatBatterPosGamesText(data.posAcc, "", "", { compact: true });
+                const fTxt = formatBatterPosGamesText(data.posAcc, "", "", { compact: false });
+                return cTxt ? `<div class="pos-subline" title="ポジション別出場: ${fTxt}">${cTxt}</div>` : "";
+              })()
+            : "";
+          return `<tr style="background:${bg}; font-weight:700;">
+            <td colspan="3">${label}</td>
+            <td class="money-text">${formatMoney(data.salarySum)}</td>
+            <td>${s.g} / ${pa}${lgPosSub}</td>
+            <td>${s.ab}</td><td>${s.h}</td><td>${s.double}</td><td>${s.triple}</td><td>${s.hr}</td>
+            <td>${s.rbi}</td><td>${s.bb}</td><td>${s.hbp || 0}</td><td>${s.so}</td><td>${s.gdp}</td><td>${s.sb}</td>
+            <td>${r.avg}</td><td>${r.risp}</td><td>${r.obp}</td><td>${r.slg}</td><td>${r.ops}</td>
+            <td>${s.e}</td><td>${renderUZRCellHtml(s, player.batPosKey || "DH", true)}</td><td>${csPct}</td>
+            <td>${warText}</td>
+            <td>計 ${data.titlesCount}個</td>
+          </tr>`;
+        };
+        const twNpb = sumTwBatBucket("NPB");
+        const twMlb = sumTwBatBucket("MLB");
+        const twKbo = sumTwBatBucket("KBO");
+        const twCpbl = sumTwBatBucket("CPBL");
+        let twSplitHtml = "";
+        if (twNpb.rowsCount > 0) twSplitHtml += buildTwBatRowHtml("🇯🇵 NPB通算 (確定分)", "#f0f9ff", twNpb);
+        if (twMlb.rowsCount > 0) twSplitHtml += buildTwBatRowHtml("🇺🇸 MLB通算 (確定分)", "#eff6ff", twMlb);
+        if (twKbo.rowsCount > 0) twSplitHtml += buildTwBatRowHtml("🇰🇷 KBO通算 (確定分)", "#fefce8", twKbo);
+        if (twCpbl.rowsCount > 0) twSplitHtml += buildTwBatRowHtml("🇹🇼 CPBL通算 (確定分)", "#f0fdf4", twCpbl);
+        twBatBody1.innerHTML = twSplitHtml || buildTwBatRowHtml("🇯🇵 NPB通算 (確定分)", "#f0f9ff", twNpb);
+        twBatBody1.style.display = "";
+      }
+
+      if (twBatBody2) {
+        const sumTwFarmBucket = (targetLg) => {
+          const acc2 = createStatObject(false);
+          let titlesCount2 = 0;
+          let rowsCount2 = 0;
+          hist.forEach(h => {
+            if (!h || h.isSeasonTotalRow || !hasTwoWayBatStatRecord(h.batStats2)) return;
+            let rowLg = h.leagueMode;
+            if (h.leagueMode === "NPB_FARM_EXP") rowLg = "NPB_FARM_EXP";
+            else if (isMlbTeamName(h.teamName)) rowLg = "MLB";
+            else if (isKboTeamName(h.teamName)) rowLg = "KBO";
+            else if (isCpblTeamName(h.teamName)) rowLg = "CPBL";
+            else if (!rowLg) rowLg = "NPB";
+            if (rowLg !== targetLg) return;
+            rowsCount2++;
+            const s2 = h.batStats2 || {};
+            Object.keys(acc2).forEach(k => { acc2[k] += (s2[k] || 0); });
+            titlesCount2 += Array.isArray(h.farmTitles) ? h.farmTitles.length : 0;
+          });
+          return { stats: acc2, titlesCount: titlesCount2, rowsCount: rowsCount2 };
+        };
+        const buildTwFarmRowHtml = (label, bg, data) => {
+          const s = data.stats;
+          const r = calcRates(s);
+          return `<tr style="background:${bg}; font-weight:700;">
+            <td colspan="3">${label}</td>
+            <td>${s.g}試合</td><td>${s.ab}</td><td>${s.h}</td><td>${s.double}</td><td>${s.triple}</td><td>${s.hr}</td>
+            <td>${s.rbi}</td><td>${s.bb + (s.hbp || 0)}</td><td>${s.so}</td><td>${s.sb}</td>
+            <td>${r.avg}</td><td>${r.risp}</td><td>${r.obp}</td><td>${r.slg}</td><td>${r.ops}</td>
+            <td>計 ${data.titlesCount}個</td>
+          </tr>`;
+        };
+        const tfNpb = sumTwFarmBucket("NPB");
+        const tfNpbFarmExp = sumTwFarmBucket("NPB_FARM_EXP");
+        const tfMlb = sumTwFarmBucket("MLB");
+        const tfKbo = sumTwFarmBucket("KBO");
+        const tfCpbl = sumTwFarmBucket("CPBL");
+        let twSplitHtml2 = "";
+        if (tfNpb.rowsCount > 0) twSplitHtml2 += buildTwFarmRowHtml("🇯🇵 NPB 2軍通算", "#f0f9ff", tfNpb);
+        if (tfNpbFarmExp.rowsCount > 0) twSplitHtml2 += buildTwFarmRowHtml("⚾ NPB2軍参入通算", "#fff7ed", tfNpbFarmExp);
+        if (tfMlb.rowsCount > 0) twSplitHtml2 += buildTwFarmRowHtml("🇺🇸 MLBマイナー通算", "#eff6ff", tfMlb);
+        if (tfKbo.rowsCount > 0) twSplitHtml2 += buildTwFarmRowHtml("🇰🇷 KBO 2軍通算", "#fefce8", tfKbo);
+        if (tfCpbl.rowsCount > 0) twSplitHtml2 += buildTwFarmRowHtml("🇹🇼 CPBL 2軍通算", "#f0fdf4", tfCpbl);
+        twBatBody2.innerHTML = twSplitHtml2;
+        twBatBody2.style.display = twSplitHtml2 ? "" : "none";
+      }
+    }
   }
 }
 
@@ -9756,6 +11062,8 @@ function normalizeHistoryRowForShare(h, isPitcher = false) {
     war: h.war ?? null,
     stats1: h.stats1 || h.s1 || {},
     stats2: h.stats2 || h.s2 || null,
+    batStats1: h.batStats1 || null,
+    batStats2: h.batStats2 || null,
     titles: Array.isArray(h.titles) ? h.titles : (Array.isArray(h.t) ? h.t : []),
     _isCurrent: Boolean(h._isCurrent)
   };
@@ -9847,7 +11155,18 @@ function formatCareerStatsShareText(pObj, amObj = null) {
     return rem === 0 ? `${full}.0` : `${full}.${rem}`;
   };
 
-  const hist = Array.isArray(p.history) ? p.history.map(h => normalizeHistoryRowForShare(h, isP)) : [];
+  const isPitcherRow = (h, s) => {
+    const st = s || {};
+    const y = Number(h && (h.year ?? h.y)) || 0;
+    if (p.convertedFromPitcher && p.convertYear && y > 0 && y <= p.convertYear) return true;
+    return ((st.ipOuts || 0) > 0 && !((st.ab || 0) > 0));
+  };
+
+  const rawHistShare = Array.isArray(p.history) ? p.history : [];
+  const hist = rawHistShare.map(h => {
+    const rowIsP = isP || (!isP && isPitcherRow(h, h && (h.stats1 || h.s1)));
+    return normalizeHistoryRowForShare(h, rowIsP);
+  });
   const cur1 = p.current1 || null;
   const hasCur1 = cur1 && ((cur1.g || 0) > 0 || (cur1.ipOuts || 0) > 0);
   const allRows = hist.slice();
@@ -9869,7 +11188,8 @@ function formatCareerStatsShareText(pObj, amObj = null) {
 
   const subs = typeof getSubPositions === "function" ? getSubPositions(p) : (Array.isArray(p.subPositions) ? p.subPositions : []);
   const curPos = isP ? (p.pitcherRole || p.pos || p.posKey || "-") : (p.pos || p.posKey || p.posName || "-");
-  const primaryPos = resolveCareerPrimaryPositionForShare(allRows, p, isP);
+  const primaryPosRows = !isP ? allRows.filter(h => !isPitcherRow(h, h.stats1)) : allRows;
+  const primaryPos = resolveCareerPrimaryPositionForShare(primaryPosRows, p, isP);
   const isDifferentPrimary = Boolean(
     primaryPos &&
     curPos !== "-" &&
@@ -9888,16 +11208,17 @@ function formatCareerStatsShareText(pObj, amObj = null) {
   if (statLine !== "-") lines.push(`能力: ${statLine}`);
   lines.push("");
 
-  lines.push("### 1軍年度別成績");
-  if (!isP) {
+  const pushBatter1Table = (rows, getStat = (h) => h.stats1 || {}, useStatWarOnly = false) => {
     lines.push("| 年度 | 年齢 | 所属 | 年俸 | 役割 | OVR | 試合 | 打席 | 安打 | 本 | 打点 | 四球 | 盗塁 | 打率 | OPS | UZR | WAR | 特記 |");
     lines.push("| :--- | ---: | :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |");
-    allRows.forEach(h => {
-      const s = h.stats1 || {};
+    rows.forEach(h => {
+      const s = getStat(h) || {};
       const pa = (s.ab || 0) + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
       const r = typeof calcRates === "function" ? calcRates(s) : { avg: ".000", ops: ".000" };
       const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${h.isIkusei ? "育" : ""}`;
-      const war = h.war != null ? Number(h.war).toFixed(1) : (s.war != null ? Number(s.war).toFixed(1) : "-");
+      const war = useStatWarOnly
+        ? (s.war != null ? Number(s.war).toFixed(1) : "-")
+        : (h.war != null ? Number(h.war).toFixed(1) : (s.war != null ? Number(s.war).toFixed(1) : "-"));
       const uzr = s.uzr != null ? Number(s.uzr).toFixed(1) : "-";
       const note = Array.isArray(h.titles) && h.titles.length > 0
         ? h.titles.map(t => typeof t === "string" ? t : (t.n || t.name || "")).filter(Boolean).join(",")
@@ -9906,10 +11227,11 @@ function formatCareerStatsShareText(pObj, amObj = null) {
       const salDisp = h.isContinuationStint ? "-" : fmtSal(h.salary);
       lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${salDisp} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${pa} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} | ${uzr} | ${war} | ${note} |`);
     });
-  } else {
+  };
+  const pushPitcher1Table = (rows) => {
     lines.push("| 年度 | 年齢 | 所属 | 年俸 | 役割 | OVR | 登板 | 先発 | 投球回 | 勝-敗 | HLD | SV | 防御率 | 奪三振 | 四球 | WHIP | WAR | 特記 |");
     lines.push("| :--- | ---: | :--- | ---: | :--- | ---: | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |");
-    allRows.forEach(h => {
+    rows.forEach(h => {
       const s = h.stats1 || {};
       const r = typeof calcPitcherRates === "function" ? calcPitcherRates(s) : { era: "-", whip: "-" };
       const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${h.isIkusei ? "育" : ""}`;
@@ -9921,28 +11243,82 @@ function formatCareerStatsShareText(pObj, amObj = null) {
       const salDisp = h.isContinuationStint ? "-" : fmtSal(h.salary);
       lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${team} | ${salDisp} | ${roleDisp} | ${h.ovr ?? "-"} | ${s.g || 0} | ${s.gs || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.hld || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} | ${war} | ${note} |`);
     });
+  };
+
+  lines.push("### 1軍年度別成績");
+  if (!isP) {
+    const preConvertPitRows1 = allRows.filter(h => isPitcherRow(h, h.stats1));
+    if (preConvertPitRows1.length > 0) {
+      const batterRows1 = allRows.filter(h => !isPitcherRow(h, h.stats1));
+      pushBatter1Table(batterRows1);
+      lines.push("");
+      lines.push("### 1軍年度別成績（転向前・投手時代）");
+      pushPitcher1Table(preConvertPitRows1);
+      const preConvertTwoWayBatRows1 = preConvertPitRows1.filter(h => h.batStats1 && ((h.batStats1.g || 0) > 0 || (h.batStats1.ab || 0) > 0));
+      if (preConvertTwoWayBatRows1.length > 0) {
+        lines.push("");
+        lines.push("### 1軍年度別成績（転向前・二刀流打撃）");
+        pushBatter1Table(preConvertTwoWayBatRows1, h => h.batStats1, true);
+      }
+    } else {
+      pushBatter1Table(allRows);
+    }
+  } else {
+    pushPitcher1Table(allRows);
   }
 
+  const pushBatter2Table = (rows, getStat = (h) => h.stats2 || {}) => {
+    lines.push("| 年度 | 年齢 | 試合 | 打数 | 安打 | 本 | 打点 | 四球 | 盗塁 | 打率 | OPS |");
+    lines.push("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    rows.forEach(h => {
+      const s = getStat(h) || {};
+      const r = typeof calcRates === "function" ? calcRates(s) : { avg: ".000", ops: ".000" };
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${s.g || 0} | ${s.ab || 0} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} |`);
+    });
+  };
+  const pushPitcher2Table = (rows) => {
+    lines.push("| 年度 | 年齢 | 登板 | 投球回 | 勝-敗 | SV | 防御率 | 奪三振 | 四球 | WHIP |");
+    lines.push("| :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: |");
+    rows.forEach(h => {
+      const s = h.stats2 || {};
+      const r = typeof calcPitcherRates === "function" ? calcPitcherRates(s) : { era: "-", whip: "-" };
+      lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${s.g || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} |`);
+    });
+  };
+
   const farmRows = allRows.filter(h => h.stats2 && ((h.stats2.g || 0) > 0 || (h.stats2.ipOuts || 0) > 0));
-  if (farmRows.length > 0) {
-    lines.push("");
-    lines.push("### 2軍年度別成績（出場年のみ）");
+  const preConvertTwoWayBatRows2 = !isP
+    ? allRows.filter(h => isPitcherRow(h, h.stats2 || h.stats1) && h.batStats2 && ((h.batStats2.g || 0) > 0 || (h.batStats2.ab || 0) > 0))
+    : [];
+  if (farmRows.length > 0 || preConvertTwoWayBatRows2.length > 0) {
     if (!isP) {
-      lines.push("| 年度 | 年齢 | 試合 | 打数 | 安打 | 本 | 打点 | 四球 | 盗塁 | 打率 | OPS |");
-      lines.push("| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
-      farmRows.forEach(h => {
-        const s = h.stats2 || {};
-        const r = typeof calcRates === "function" ? calcRates(s) : { avg: ".000", ops: ".000" };
-        lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${s.g || 0} | ${s.ab || 0} | ${s.h || 0} | ${s.hr || 0} | ${s.rbi || 0} | ${s.bb || 0} | ${s.sb || 0} | ${r.avg} | ${r.ops} |`);
-      });
+      const farmPitRows = farmRows.filter(h => isPitcherRow(h, h.stats2));
+      if (farmPitRows.length > 0 || preConvertTwoWayBatRows2.length > 0) {
+        const farmBatRows = farmRows.filter(h => !isPitcherRow(h, h.stats2));
+        if (farmBatRows.length > 0) {
+          lines.push("");
+          lines.push("### 2軍年度別成績（出場年のみ）");
+          pushBatter2Table(farmBatRows);
+        }
+        if (farmPitRows.length > 0) {
+          lines.push("");
+          lines.push("### 2軍年度別成績（転向前・投手時代）");
+          pushPitcher2Table(farmPitRows);
+        }
+        if (preConvertTwoWayBatRows2.length > 0) {
+          lines.push("");
+          lines.push("### 2軍年度別成績（転向前・二刀流打撃）");
+          pushBatter2Table(preConvertTwoWayBatRows2, h => h.batStats2);
+        }
+      } else {
+        lines.push("");
+        lines.push("### 2軍年度別成績（出場年のみ）");
+        pushBatter2Table(farmRows);
+      }
     } else {
-      lines.push("| 年度 | 年齢 | 登板 | 投球回 | 勝-敗 | SV | 防御率 | 奪三振 | 四球 | WHIP |");
-      lines.push("| :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: |");
-      farmRows.forEach(h => {
-        const s = h.stats2 || {};
-        const r = typeof calcPitcherRates === "function" ? calcPitcherRates(s) : { era: "-", whip: "-" };
-        lines.push(`| ${h.year || "-"} | ${h.age || "-"} | ${s.g || 0} | ${fmtIp(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${s.sv || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} |`);
-      });
+      lines.push("");
+      lines.push("### 2軍年度別成績（出場年のみ）");
+      pushPitcher2Table(farmRows);
     }
   }
 
@@ -9966,6 +11342,8 @@ function copyArchiveStatsTableByKey(entryKey, btnEl) {
     pos: item.pos || item.posName || "-",
     posKey: item.posKey || "",
     isPitcher: Boolean(item.isPitcher),
+    convertedFromPitcher: Boolean(item.convertedFromPitcher),
+    convertYear: item.convertYear ?? null,
     type: item.type || "-",
     growthCurve: item.growthCurve || "-",
     isGenius: Boolean(item.isGenius),
@@ -9995,7 +11373,11 @@ function formatDeveloperDebugDumpText(p, ama) {
   lines.push(`- 所属: ${dumpLeague} / ${dumpTeam} / 背番号: #${p.uniformNumber ?? "-"} (旧: ${p.previousUniformNumber ?? "-"}) / 育成: ${Boolean(p.isIkusei)} / 引退: ${Boolean(p.isRetired)}`);
   lines.push(`- ポジション: ${p.posName || p.pos || "-"} (posKey=${p.posKey || "-"}, subPos=${JSON.stringify(p.subPos || p.subPositions || [])}, pitcherRole=${p.pitcherRole || "-"}, pitchForm=${p.pitchForm || "-"})`);
   lines.push(`- 経歴・ドラフト: ${p.backgroundHistory || "-"} / draftRank=${p.draftRank ?? "-"} (initial=${p.initialDraftRank ?? "-"}) / mlbDraft=${p.mlbDraftRound ? `R${p.mlbDraftRound} (#${p.mlbDraftOverall})` : "-"}`);
-  lines.push(`- 契約・FA: 年俸=${p.salary ?? "-"} / 契約年俸=${p.contractAnnualSalary ?? "-"} / 複数年=${Boolean(p.isMultiYearContract)} (残${p.contractYearsLeft ?? 0}年) / 通算年俸=${p.totalSalary ?? 0}`);
+  const dumpClubOpt = p.hasMlbClubOption ? ` / 球団OP=あり(行使${p.mlbClubOptionSalary || 0} / バイアウト${p.mlbClubOptionBuyout || 0})` : "";
+  const dumpDeferred = ((Number(p.mlbDeferredBalance) || 0) > 0 || (Number(p.mlbDeferredAnnualAmount) || 0) > 0)
+    ? ` / 後払い=年${p.mlbDeferredAnnualAmount || 0}(比率${Math.round((Number(p.mlbDeferredRatio) || 0) * 100)}% / 累計残高${p.mlbDeferredBalance || 0})`
+    : "";
+  lines.push(`- 契約・FA: 年俸=${p.salary ?? "-"} / 契約年俸=${p.contractAnnualSalary ?? "-"} / 複数年=${Boolean(p.isMultiYearContract)} (残${p.contractYearsLeft ?? 0}年) / 通算年俸=${p.totalSalary ?? 0}${dumpClubOpt}${dumpDeferred}`);
   lines.push(`- FA/ポスティング: 国内FA=${Boolean(p.hasDomesticFA)} (日数:${p.faTotalDays ?? 0}/${p.faRequirementDays ?? "-"}) / 海外FA=${Boolean(p.hasOverseasFA)} (日数:${p.overseasFaDays ?? 0}) / ポスティング容認=${Boolean(p.postingApproved)}`);
   lines.push("");
 
@@ -10073,6 +11455,184 @@ function formatDeveloperDebugDumpText(p, ama) {
     if (statsText) {
       lines.push("### 5. 成績表");
       lines.push(statsText);
+
+      // 二刀流選手の野手年度別・通算成績を併記（通常投手・通常野手には一切影響しない）
+      if (p.isPitcher === true) {
+        const hasBatRec = (s) => Boolean(
+          s && typeof s === "object" && (
+            (s.g || 0) > 0 || (s.ab || 0) > 0 || (s.h || 0) > 0 || (s.bb || 0) > 0 || (s.hbp || 0) > 0 || (s.sf || 0) > 0
+          )
+        );
+        const rawHist = Array.isArray(p.history) ? p.history : [];
+        const isInProgress = !p.isRetired && (typeof currentPhase === "undefined" || currentPhase !== "retired");
+        const hasCurBat1 = isInProgress && hasBatRec(p.batCurrent1);
+        const hasCurBat2 = isInProgress && hasBatRec(p.batCurrent2);
+        const bat1HistRows = rawHist.filter(h => h && !h.isSeasonTotalRow && !h.tot && hasBatRec(h.batStats1));
+        const bat2HistRows = rawHist.filter(h => h && !h.isSeasonTotalRow && !h.tot && hasBatRec(h.batStats2));
+        const hasTwoWayBatDump = Boolean(
+          (typeof isTwoWayActive === "function" && isTwoWayActive(p))
+          || hasBatRec(p.batCareer1)
+          || hasBatRec(p.batCareer2)
+          || bat1HistRows.length > 0
+          || bat2HistRows.length > 0
+          || hasCurBat1
+          || hasCurBat2
+        );
+
+        if (hasTwoWayBatDump) {
+          const calcBatDumpRates = (s) => {
+            if (typeof calcRates === "function") {
+              const r = calcRates(s || {});
+              return { avg: r.avg || ".000", obp: r.obp || ".000", slg: r.slg || ".000", ops: r.ops || ".000" };
+            }
+            const ab = (s && s.ab) || 0;
+            const h = (s && s.h) || 0;
+            const bb = (s && s.bb) || 0;
+            const hbp = (s && s.hbp) || 0;
+            const sf = (s && s.sf) || 0;
+            const tb = (s && s.tb) || (h + ((s && s.double) || 0) + 2 * ((s && s.triple) || 0) + 3 * ((s && s.hr) || 0));
+            const obpDen = ab + bb + hbp + sf;
+            const avgN = ab > 0 ? h / ab : 0;
+            const obpN = obpDen > 0 ? (h + bb + hbp) / obpDen : 0;
+            const slgN = ab > 0 ? tb / ab : 0;
+            const fmt3 = (n) => n.toFixed(3).replace(/^0(?=\.)/, "");
+            return { avg: fmt3(avgN), obp: fmt3(obpN), slg: fmt3(slgN), ops: fmt3(obpN + slgN) };
+          };
+          const sumBatStatsList = (list) => {
+            const acc = { g: 0, ab: 0, h: 0, double: 0, triple: 0, hr: 0, rbi: 0, sb: 0, bb: 0, hbp: 0, sf: 0, so: 0, tb: 0 };
+            list.forEach(s => {
+              if (!s || typeof s !== "object") return;
+              Object.keys(acc).forEach(k => { acc[k] += (Number(s[k]) || 0); });
+            });
+            return acc;
+          };
+          const formatTwoWayBatDumpRow = (yearLbl, ageLbl, teamLbl, s) => {
+            const stObj = s || {};
+            const ab = stObj.ab || 0;
+            const pa = ab + (stObj.bb || 0) + (stObj.hbp || 0) + (stObj.sf || 0);
+            const r = calcBatDumpRates(stObj);
+            return `| ${yearLbl} | ${ageLbl} | ${teamLbl} | ${stObj.g || 0} | ${pa} | ${ab} | ${stObj.h || 0} | ${stObj.hr || 0} | ${stObj.rbi || 0} | ${stObj.sb || 0} | ${stObj.bb || 0} | ${r.avg} | ${r.obp} | ${r.slg} | ${r.ops} |`;
+          };
+          const curTeamLabel = (typeof getTeamInfo === "function" && p.teamKey)
+            ? getTeamInfo(p.teamKey).name
+            : (p.teamName || p.teamKey || "-");
+
+          if (bat1HistRows.length > 0 || hasCurBat1 || hasBatRec(p.batCareer1)) {
+            lines.push("");
+            lines.push("### 二刀流・1軍野手年度別成績");
+            lines.push("| 年度 | 年齢 | 所属 | 試合 | 打席 | 打数 | 安打 | 本塁打 | 打点 | 盗塁 | 四球 | 打率 | 出塁率 | 長打率 | OPS |");
+            lines.push("| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+            bat1HistRows.forEach(h => {
+              const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${h.isIkusei ? "育" : ""}`;
+              lines.push(formatTwoWayBatDumpRow(h.year ?? "-", h.age ?? "-", team, h.batStats1));
+            });
+            if (hasCurBat1) {
+              lines.push(formatTwoWayBatDumpRow(`${p.calendarYear || p.proYear || "-"}(進行中)`, p.age ?? "-", curTeamLabel, p.batCurrent1));
+            }
+            const carBat1 = hasBatRec(p.batCareer1)
+              ? p.batCareer1
+              : sumBatStatsList([...bat1HistRows.map(h => h.batStats1), ...(hasCurBat1 ? [p.batCurrent1] : [])]);
+            lines.push(formatTwoWayBatDumpRow("通算", "-", "-", carBat1));
+          }
+
+          if (bat2HistRows.length > 0 || hasCurBat2 || hasBatRec(p.batCareer2)) {
+            lines.push("");
+            lines.push("### 二刀流・2軍野手年度別成績（出場年のみ）");
+            lines.push("| 年度 | 年齢 | 所属 | 試合 | 打席 | 打数 | 安打 | 本塁打 | 打点 | 盗塁 | 四球 | 打率 | 出塁率 | 長打率 | OPS |");
+            lines.push("| :--- | ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+            bat2HistRows.forEach(h => {
+              const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${h.isIkusei ? "育" : ""}`;
+              lines.push(formatTwoWayBatDumpRow(h.year ?? "-", h.age ?? "-", team, h.batStats2));
+            });
+            if (hasCurBat2) {
+              lines.push(formatTwoWayBatDumpRow(`${p.calendarYear || p.proYear || "-"}(進行中)`, p.age ?? "-", curTeamLabel, p.batCurrent2));
+            }
+            const carBat2 = hasBatRec(p.batCareer2)
+              ? p.batCareer2
+              : sumBatStatsList([...bat2HistRows.map(h => h.batStats2), ...(hasCurBat2 ? [p.batCurrent2] : [])]);
+            lines.push(formatTwoWayBatDumpRow("通算", "-", "-", carBat2));
+          }
+        }
+      } else if (p.convertedFromPitcher === true) {
+        const hasPitDumpRec = (s) => Boolean(
+          s && typeof s === "object" && ((s.g || 0) > 0 || (s.gs || 0) > 0 || (s.ipOuts || 0) > 0)
+        );
+        const rawHistConv = Array.isArray(p.history) ? p.history : [];
+        const pitHistRows = rawHistConv.filter(h => h && !h.isSeasonTotalRow && !h.tot && isPitcherHistoryRecord(h));
+        const pit2HistRows = pitHistRows.filter(h => hasPitDumpRec(h.stats2));
+        const pitCar1 = hasPitDumpRec(p.pitcherCareer1BeforeConvert) ? p.pitcherCareer1BeforeConvert : null;
+        const pitCar2 = hasPitDumpRec(p.pitcherCareer2BeforeConvert) ? p.pitcherCareer2BeforeConvert : null;
+
+        if (pitHistRows.length > 0 || pitCar1 || pit2HistRows.length > 0 || pitCar2) {
+          const fmtIpDump = (outs) => {
+            const o = Math.max(0, Math.round(outs || 0));
+            const full = Math.floor(o / 3);
+            const rem = o % 3;
+            return rem === 0 ? `${full}.0` : `${full}.${rem}`;
+          };
+          const fmtSalDump = (v) => typeof formatMoney === "function" ? formatMoney(v || 0) : `${v || 0}万`;
+          const calcPitDumpRates = (s) => {
+            if (typeof calcPitcherRates === "function") {
+              const r = calcPitcherRates(s || {});
+              return { era: r.era || "-.--", whip: r.whip || "-.--" };
+            }
+            const outs = (s && s.ipOuts) || 0;
+            const era = outs > 0 ? ((((s && s.er) || 0) * 27) / outs).toFixed(2) : "-.--";
+            const whip = outs > 0 ? (((((s && s.h) || 0) + ((s && s.bb) || 0) + ((s && s.hbp) || 0)) * 3) / outs).toFixed(2) : "-.--";
+            return { era, whip };
+          };
+          const sumPitStatsList = (list) => {
+            const acc = { g: 0, gs: 0, w: 0, l: 0, ipOuts: 0, h: 0, hr: 0, so: 0, bb: 0, hbp: 0, er: 0 };
+            list.forEach(s => {
+              if (!s || typeof s !== "object") return;
+              Object.keys(acc).forEach(k => { acc[k] += (Number(s[k]) || 0); });
+            });
+            return acc;
+          };
+
+          lines.push("");
+          lines.push("### 転向前・投手時代 1軍／2軍年度別成績");
+
+          if (pitHistRows.length > 0 || pitCar1) {
+            lines.push("#### 1軍（投手時代）");
+            lines.push("| 年度 | 年齢 | 所属 | 年俸 | 登板 | 先発 | 投球回 | 勝-敗 | 防御率 | 奪三振 | 四球 | WHIP | WAR |");
+            lines.push("| :--- | ---: | :--- | ---: | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: | ---: |");
+            let warSumPit = 0;
+            let hasWarPit = false;
+            pitHistRows.forEach(h => {
+              const s = h.stats1 || {};
+              const r = calcPitDumpRates(s);
+              const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${(h.isIkusei || h.contractStatus === "ikusei") ? "育" : ""}`;
+              const salDisp = h.isContinuationStint ? "-" : fmtSalDump(h.salary);
+              const wVal = (typeof h.war === "number" && !Number.isNaN(h.war))
+                ? h.war
+                : ((typeof h.pitWar === "number" && !Number.isNaN(h.pitWar)) ? h.pitWar : null);
+              if (wVal !== null) { warSumPit += wVal; hasWarPit = true; }
+              const warDisp = wVal !== null ? Number(wVal).toFixed(1) : "-";
+              lines.push(`| ${h.year ?? "-"} | ${h.age ?? "-"} | ${team} | ${salDisp} | ${s.g || 0} | ${s.gs || 0} | ${fmtIpDump(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} | ${warDisp} |`);
+            });
+            const totPit1 = pitCar1 || sumPitStatsList(pitHistRows.map(h => h.stats1));
+            const totPit1R = calcPitDumpRates(totPit1);
+            lines.push(`| 通算 | - | - | - | ${totPit1.g || 0} | ${totPit1.gs || 0} | ${fmtIpDump(totPit1.ipOuts)} | ${totPit1.w || 0}-${totPit1.l || 0} | ${totPit1R.era} | ${totPit1.so || 0} | ${totPit1.bb || 0} | ${totPit1R.whip} | ${hasWarPit ? warSumPit.toFixed(1) : "-"} |`);
+          }
+
+          if (pit2HistRows.length > 0 || pitCar2) {
+            lines.push("");
+            lines.push("#### 2軍（投手時代・出場年のみ）");
+            lines.push("| 年度 | 年齢 | 所属 | 登板 | 先発 | 投球回 | 勝-敗 | 防御率 | 奪三振 | 四球 | WHIP |");
+            lines.push("| :--- | ---: | :--- | ---: | ---: | ---: | :--- | ---: | ---: | ---: | ---: |");
+            pit2HistRows.forEach(h => {
+              const s = h.stats2 || {};
+              const r = calcPitDumpRates(s);
+              const team = `${h.teamName || "-"}${h.teamRank ? `[${h.teamRank}]` : ""}${(h.isIkusei || h.contractStatus === "ikusei") ? "育" : ""}`;
+              lines.push(`| ${h.year ?? "-"} | ${h.age ?? "-"} | ${team} | ${s.g || 0} | ${s.gs || 0} | ${fmtIpDump(s.ipOuts)} | ${s.w || 0}-${s.l || 0} | ${r.era} | ${s.so || 0} | ${s.bb || 0} | ${r.whip} |`);
+            });
+            const totPit2 = pitCar2 || sumPitStatsList(pit2HistRows.map(h => h.stats2));
+            const totPit2R = calcPitDumpRates(totPit2);
+            lines.push(`| 通算 | - | - | ${totPit2.g || 0} | ${totPit2.gs || 0} | ${fmtIpDump(totPit2.ipOuts)} | ${totPit2.w || 0}-${totPit2.l || 0} | ${totPit2R.era} | ${totPit2.so || 0} | ${totPit2.bb || 0} | ${totPit2R.whip} |`);
+          }
+        }
+      }
     }
   }
   return lines.join("\n");
@@ -12953,10 +14513,13 @@ function renderAmateurStatsTab() {
     if (proContainer) proContainer.innerHTML = htmlStr;
     if (amatContainer) amatContainer.innerHTML = htmlStr;
   };
-  const isP = Boolean(typeof player !== "undefined" && player && player.isPitcher);
   const records = (typeof player !== "undefined" && player && Array.isArray(player.amateurRecords) && player.amateurRecords.length > 0)
     ? player.amateurRecords
     : ((typeof amateur !== "undefined" && amateur && Array.isArray(amateur.seasonRecords)) ? amateur.seasonRecords : []);
+  const isP = Boolean(
+    (typeof player !== "undefined" && player && (player.isPitcher || player.convertedFromPitcher)) ||
+    records.some(r => r && (r.ipOuts > 0 || r.ipStr) && !(r.ab > 0))
+  );
 
   if (!records || records.length === 0) {
     setBothHtml(`<div style="padding: 16px; color: #64748b; font-size: 13px; text-align: center; background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px;">まだシーズン成績がありません（夏の大会終了時や大学・社会人・独立リーグ進行ごとに年度別・通算成績が記録されます）。</div>`);
@@ -13646,10 +15209,14 @@ function renderWBCStatsTab() {
 function switchTab(target) {
   currentStatsTab = target;
   const isP = Boolean(typeof player !== "undefined" && player && player.isPitcher);
+  const showTwSub = Boolean(isP && typeof shouldShowTwoWayBatTabs === "function" && shouldShowTwoWayBatTabs(player));
+  const useTwBat = showTwSub && currentTwoWaySubTab === "batter";
   const b1 = document.getElementById('tableTeam1');
   const b2 = document.getElementById('tableTeam2');
   const p1 = document.getElementById('tablePitcher1');
   const p2 = document.getElementById('tablePitcher2');
+  const tw1 = document.getElementById('tableTwoWayBat1');
+  const tw2 = document.getElementById('tableTwoWayBat2');
   const psPanel = document.getElementById('psStatsTabPanel');
   const wbcPanel = document.getElementById('wbcStatsTabPanel');
   const amateurPanel = document.getElementById('amateurStatsTabPanel');
@@ -13672,21 +15239,30 @@ function switchTab(target) {
   if (b2) b2.style.display = 'none';
   if (p1) p1.style.display = 'none';
   if (p2) p2.style.display = 'none';
+  if (tw1) tw1.style.display = 'none';
+  if (tw2) tw2.style.display = 'none';
   if (psPanel) psPanel.style.display = 'none';
   if (wbcPanel) wbcPanel.style.display = 'none';
   if (amateurPanel) amateurPanel.style.display = 'none';
   if (summaryPanel) summaryPanel.style.display = 'none';
 
+  const isProStatsTab = target === '1軍' || target === '2軍';
+  if (typeof syncTwoWaySubTabBarUI === "function") {
+    syncTwoWaySubTabBarUI(showTwSub && isProStatsTab);
+  }
+
   if (target === '1軍') {
     if (b1) b1.style.display = isP ? 'none' : 'block';
-    if (p1) p1.style.display = isP ? 'block' : 'none';
+    if (p1) p1.style.display = (isP && !useTwBat) ? 'block' : 'none';
+    if (tw1) tw1.style.display = (isP && useTwBat) ? 'block' : 'none';
     if (tab1Btn) tab1Btn.classList.add('active');
-    syncAllVisibleCareerTablesSticky(isP ? p1 : b1);
+    syncAllVisibleCareerTablesSticky(isP ? (useTwBat ? tw1 : p1) : b1);
   } else if (target === '2軍') {
     if (b2) b2.style.display = isP ? 'none' : 'block';
-    if (p2) p2.style.display = isP ? 'block' : 'none';
+    if (p2) p2.style.display = (isP && !useTwBat) ? 'block' : 'none';
+    if (tw2) tw2.style.display = (isP && useTwBat) ? 'block' : 'none';
     if (tab2Btn) tab2Btn.classList.add('active');
-    syncAllVisibleCareerTablesSticky(isP ? p2 : b2);
+    syncAllVisibleCareerTablesSticky(isP ? (useTwBat ? tw2 : p2) : b2);
   } else if (target === 'ps') {
     if (psPanel) psPanel.style.display = 'block';
     if (tabPsBtn) tabPsBtn.classList.add('active');

@@ -830,6 +830,14 @@ function loadGameState() {
       if (typeof p._rpConsecutiveGames !== "number") p._rpConsecutiveGames = 0;
       if (typeof p._rpLastPitchTeamG !== "number") p._rpLastPitchTeamG = -10;
       if (typeof p.pendingTJRehabBonus !== "boolean") p.pendingTJRehabBonus = false;
+      if (typeof p.pendingRehabBoostType !== "string") p.pendingRehabBoostType = p.pendingTJRehabBonus ? "TJ" : "";
+      if (typeof p.lastInjuryId !== "string") p.lastInjuryId = "";
+      if (typeof p.lastInjuryName !== "string") p.lastInjuryName = "";
+      if (!Array.isArray(p.seasonInjuryNames)) p.seasonInjuryNames = [];
+      if (typeof p.postSevereProtectionUntilYear !== "number") p.postSevereProtectionUntilYear = 0;
+      if (typeof normalizeTwoWayAndConvertFields === "function") {
+        normalizeTwoWayAndConvertFields(p);
+      }
       if (typeof p.rehabGamesLeft !== "number") p.rehabGamesLeft = 0;
       if (typeof p.pendingRehabGames !== "number") p.pendingRehabGames = 0;
       if (typeof p.benchStreakYears !== "number") p.benchStreakYears = 0;
@@ -963,6 +971,19 @@ function loadGameState() {
       if (typeof p.hasMlbOptOut !== "boolean") p.hasMlbOptOut = false;
       if (typeof p.mlbOptOutYear !== "number") p.mlbOptOutYear = 0;
       if (typeof p.hasMlbNoTradeClause !== "boolean") p.hasMlbNoTradeClause = false;
+      if (typeof ensureMlbContractOptionAndDeferredFields === "function") {
+        ensureMlbContractOptionAndDeferredFields(p);
+      } else {
+        if (typeof p.hasMlbClubOption !== "boolean") p.hasMlbClubOption = false;
+        if (typeof p.mlbClubOptionSalary !== "number") p.mlbClubOptionSalary = 0;
+        if (typeof p.mlbClubOptionBuyout !== "number") p.mlbClubOptionBuyout = 0;
+        if (typeof p.mlbDeferredBalance !== "number") p.mlbDeferredBalance = 0;
+        if (typeof p.mlbDeferredAnnualAmount !== "number") p.mlbDeferredAnnualAmount = 0;
+        if (typeof p.mlbDeferredRatio !== "number") p.mlbDeferredRatio = 0;
+        if (typeof p.mlbBuyoutGuaranteedYears !== "number") p.mlbBuyoutGuaranteedYears = 0;
+        if (typeof p.mlbBuyoutGuaranteedAnnual !== "number") p.mlbBuyoutGuaranteedAnnual = 0;
+        if (typeof p.mlbBuyoutRetiredSettlement !== "number") p.mlbBuyoutRetiredSettlement = 0;
+      }
       if (typeof p.hasWonMlbRookie !== "boolean") p.hasWonMlbRookie = false;
       if (typeof p.nriOptOutCheckedThisYear !== "boolean") p.nriOptOutCheckedThisYear = false;
       if (typeof p.mlbIsVeteranFA !== "boolean") {

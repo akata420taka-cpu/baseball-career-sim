@@ -215,11 +215,79 @@ async function startHighSchool(options = {}) {
       _underdogAwakeningDone: false,
       _hiddenPotentialRevealed: false,
       seasonHighlights: [],
-      createdVersion: typeof APP_VERSION !== "undefined" ? APP_VERSION : null
+      createdVersion: typeof APP_VERSION !== "undefined" ? APP_VERSION : null,
+      ...(typeof createEmptyTwoWayState === "function" ? createEmptyTwoWayState() : {})
     };
     if (isPitcher) player.signaturePitch = getSignaturePitch(player);
     if (!player.declineProfile && typeof generateDeclineProfile === "function") {
       player.declineProfile = generateDeclineProfile(Boolean(player.isPitcher));
+    }
+    if (typeof normalizeTwoWayAndConvertFields === "function") {
+      normalizeTwoWayAndConvertFields(player);
+    }
+
+    const wantTwoWayStart = isPitcher && Boolean(document.getElementById("inputTwoWay")?.checked);
+    if (wantTwoWayStart) {
+      player.pitcherRole = "SP";
+      if ((player.posKey === "RP" || player.posKey === "CP") && typeof posData !== "undefined" && posData.SP) {
+        player.posKey = "SP";
+        player.posName = posData.SP.name;
+        player.posUzrAdj = posData.SP.uzrAdj;
+      }
+      const clampTw = (v, min, max) => Math.max(min, Math.min(max, v));
+      const randTwInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+      const twTier = isGenius ? "S" : (Math.random() < 0.35 ? "S" : "A");
+      const twCfg = twTier === "S"
+        ? { baseMin: 46, baseMax: 62, potMin: 72, potMax: 90 }
+        : { baseMin: 38, baseMax: 54, potMin: 62, potMax: 78 };
+      const twTypes = ["slugger", "average", "speedster", "balanced"];
+      const twSeed = twTypes[randTwInt(0, twTypes.length - 1)];
+      const twBias = {
+        slugger:   { contact: -2, power: 5,  eye: 1,  speed: -3 },
+        average:   { contact: 5,  power: -2, eye: 4,  speed: 1  },
+        speedster: { contact: 2,  power: -4, eye: 1,  speed: 6  },
+        balanced:  { contact: 1,  power: 1,  eye: 1,  speed: 1  }
+      }[twSeed];
+      const twBase = {};
+      const twPot = {};
+      ["contact", "power", "eye", "speed"].forEach(k => {
+        const bBias = twBias[k] || 0;
+        const bv = clampTw(randTwInt(twCfg.baseMin, twCfg.baseMax) + Math.round(bBias * 0.6), twCfg.baseMin, twCfg.baseMax);
+        const pv = clampTw(randTwInt(twCfg.potMin, twCfg.potMax) + bBias, twCfg.potMin, twCfg.potMax);
+        twBase[k] = bv;
+        twPot[k] = Math.max(bv + 4, pv);
+      });
+      const pitVelTw = (player.stats && typeof player.stats.velocity === "number") ? player.stats.velocity : 45;
+      const pitPotVelTw = (player.potentials && typeof player.potentials.velocity === "number") ? Math.max(pitVelTw, player.potentials.velocity) : Math.max(pitVelTw, 60);
+      twBase.arm = clampTw(Math.round(pitVelTw * 0.92 + 8), 45, 92);
+      twPot.arm = Math.max(twBase.arm, clampTw(Math.max(twBase.arm + randTwInt(2, 8), Math.round(pitPotVelTw * 0.92 + 10)), 50, 98));
+      const pitDefTw = (player.stats && typeof player.stats.defense === "number") ? player.stats.defense : 40;
+      const pitPotDefTw = (player.potentials && typeof player.potentials.defense === "number") ? Math.max(pitDefTw, player.potentials.defense) : Math.max(pitDefTw, 52);
+      twBase.defense = clampTw(Math.round(pitDefTw * 0.55 + randTwInt(twCfg.baseMin, twCfg.baseMax) * 0.45), 18, 78);
+      twPot.defense = Math.max(twBase.defense, clampTw(Math.max(twBase.defense + randTwInt(6, 14), Math.round(pitPotDefTw * 0.55 + randTwInt(twCfg.potMin, twCfg.potMax) * 0.45)), 30, 92));
+      let twBatTypeKey = "balanced";
+      if (twPot.power >= twPot.contact + 3 && twPot.power >= twPot.speed + 2) twBatTypeKey = "slugger";
+      else if (twPot.speed >= twPot.power + 4 && twPot.speed >= twPot.contact) twBatTypeKey = "speedster";
+      else if ((twPot.contact + twPot.eye) / 2 >= twPot.power + 2) twBatTypeKey = "average";
+      let twPrefPos = "OF";
+      if (twPot.speed >= 62 || twPot.speed >= twPot.power + 4) twPrefPos = "OF";
+      else if (throwsHand !== "L" && twPot.arm >= 72 && twPot.defense >= 48 && Math.random() < 0.55) twPrefPos = "3B";
+      else if (twPot.power >= twPot.speed + 5 && twPot.speed < 56) twPrefPos = Math.random() < 0.65 ? "1B" : "OF";
+      else if (throwsHand !== "L" && twPot.arm >= 68 && Math.random() < 0.35) twPrefPos = "3B";
+      player.hiddenBatterProfile = {
+        tier: twTier,
+        revealed: true,
+        preferredPosKey: twPrefPos,
+        batTypeKey: twBatTypeKey,
+        baseStats: twBase,
+        potentials: twPot
+      };
+      if (typeof activateMidCareerTwoWay === "function") {
+        activateMidCareerTwoWay(player, { origin: "CREATION" });
+      }
+      if (typeof player.calendarYear === "number" && Number.isFinite(player.calendarYear)) {
+        player.twoWayStartYear = player.calendarYear;
+      }
     }
 
     const hcStartInit = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";

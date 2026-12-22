@@ -8,14 +8,14 @@ function getPlayerOvr(p = player) {
 // リーグ階級別ランク・成績難易度・評価段階（R < 1A < 2A < 3A < CPBL < KBO < NPB < MLB）
 // ============================================================================
 const LEAGUE_TIER_CONFIG = {
-  R:    { tier: 1, label: "MLBマイナー(R)",   rankEvalMult: 0.35, batBabip: 1.18, batWalk: 1.32, batSo: 0.78, batHr: 0.84, pitLevelFactor: 0.84 },
-  "1A": { tier: 2, label: "MLBマイナー(1A)",  rankEvalMult: 0.48, batBabip: 1.15, batWalk: 1.24, batSo: 0.83, batHr: 0.96, pitLevelFactor: 0.90 },
-  "2A": { tier: 3, label: "MLBマイナー(2A)",  rankEvalMult: 0.65, batBabip: 1.06, batWalk: 1.08, batSo: 0.94, batHr: 1.00, pitLevelFactor: 0.95 },
-  "3A": { tier: 4, label: "MLBマイナー(3A)",  rankEvalMult: 0.78, batBabip: 1.09, batWalk: 1.16, batSo: 0.88, batHr: 1.18, pitLevelFactor: 1.02 },
-  CPBL: { tier: 5, label: "CPBL（台湾）",     rankEvalMult: 0.82, batBabip: 1.07, batWalk: 0.98, batSo: 0.88, batHr: 1.04, pitLevelFactor: 0.88 },
-  KBO:  { tier: 6, label: "KBO（韓国）",      rankEvalMult: 0.92, batBabip: 1.08, batWalk: 1.08, batSo: 0.90, batHr: 1.10, pitLevelFactor: 1.03 },
+  R:    { tier: 1, label: "MLBマイナー(R)",   rankEvalMult: 0.35, batBabip: 1.18, batWalk: 1.26, batSo: 0.78, batHr: 1.00, pitLevelFactor: 0.80 },
+  "1A": { tier: 2, label: "MLBマイナー(1A)",  rankEvalMult: 0.48, batBabip: 1.14, batWalk: 1.18, batSo: 0.84, batHr: 1.06, pitLevelFactor: 0.86 },
+  "2A": { tier: 3, label: "MLBマイナー(2A)",  rankEvalMult: 0.65, batBabip: 1.08, batWalk: 1.10, batSo: 0.90, batHr: 1.05, pitLevelFactor: 0.92 },
+  "3A": { tier: 4, label: "MLBマイナー(3A)",  rankEvalMult: 0.78, batBabip: 1.04, batWalk: 1.06, batSo: 0.94, batHr: 1.08, pitLevelFactor: 0.97 },
+  CPBL: { tier: 5, label: "CPBL（台湾）",     rankEvalMult: 0.82, batBabip: 1.13, batWalk: 1.06, batSo: 0.83, batHr: 1.12, pitLevelFactor: 0.87 },
+  KBO:  { tier: 6, label: "KBO（韓国）",      rankEvalMult: 0.92, batBabip: 1.08, batWalk: 1.08, batSo: 0.90, batHr: 1.10, pitLevelFactor: 0.96 },
   NPB:           { tier: 7, label: "NPB（日本）",          rankEvalMult: 1.00, batBabip: 1.00, batWalk: 1.00, batSo: 1.00, batHr: 1.00, pitLevelFactor: 1.00 },
-  MLB:           { tier: 8, label: "MLB（メジャー）",      rankEvalMult: 1.18, batBabip: 0.97, batWalk: 0.96, batSo: 1.14, batHr: 1.06, pitLevelFactor: 1.12 },
+  MLB:           { tier: 8, label: "MLB（メジャー）",      rankEvalMult: 1.18, batBabip: 0.95, batWalk: 0.95, batSo: 1.15, batHr: 1.04, pitLevelFactor: 1.07 },
   JP_INDIE_HIGH: { tier: 3, label: "日本独立L(上位)",      rankEvalMult: 0.55, batBabip: 1.15, batWalk: 1.25, batSo: 0.80, batHr: 1.14, pitLevelFactor: 0.78 },
   JP_INDIE_MID:  { tier: 2, label: "日本独立L(中堅)",      rankEvalMult: 0.45, batBabip: 1.24, batWalk: 1.32, batSo: 0.75, batHr: 1.32, pitLevelFactor: 0.70 },
   JP_INDIE_LOW:  { tier: 1, label: "日本独立L(下位・育成)", rankEvalMult: 0.32, batBabip: 1.36, batWalk: 1.44, batSo: 0.65, batHr: 1.75, pitLevelFactor: 0.56 }
@@ -434,7 +434,7 @@ function resolveFastForwardEventDecision(evData) {
 
   // 単発確認モーダルのタイトルベース保護判定（未指定時のフォールバック）
   const titleStr = String(ev.title || "");
-  const isProtectedStopTitle = /ドラフト会議.*指名|競合ドラフト1位|支配下.*昇格|支配下選手登録|契約更改|保留|越年|減額制限|年俸調停|スプリングトレーニング.*開幕|開幕メジャー|初1軍|初昇格|トレード|現役ドラフト|人的補償|シーズン成績レポート|年間成績|戦力外|自由契約|リリース|DFA|ノンテンダー|QO|クオリファイング|ルール5|40人枠|兵役|身体検査|フィジカルチェック|ポスティング|殿堂|名球会|完全試合|ノーヒットノーラン|歴史的大記録|レア称号|順位縛り発動|大学\d+年.*成績|社会人\d+年目.*成績|独立L.*\d+年目|独立リーグ.*\d+年目|チャレンジ達成|キューバ|NPB2軍参入/.test(titleStr);
+  const isProtectedStopTitle = /ドラフト会議.*指名|競合ドラフト1位|支配下.*昇格|支配下選手登録|契約更改|保留|越年|減額制限|年俸調停|スプリングトレーニング.*開幕|開幕メジャー|初1軍|初昇格|トレード|現役ドラフト|人的補償|シーズン成績レポート|年間成績|戦力外|自由契約|リリース|DFA|ノンテンダー|QO|クオリファイング|オプトアウト|ルール5|40人枠|指名漏れ|指名見送り|入団決定|国際FA契約|現役引退|引退|勇退|獲得オファーなし|マイナーオファーなし|テスト不合格|残留交渉妥結|古巣拘束|逆輸入ドラフト|代替外国人|練習生から選手契約|グランドチャンピオンシップ|選手兼任コーチ|レジェンド表彰|独立リーグの星|兵役|身体検査|フィジカルチェック|ポスティング|殿堂|名球会|完全試合|ノーヒットノーラン|歴史的大記録|レア称号|順位縛り発動|大学\d+年.*成績|社会人\d+年目.*成績|独立L.*\d+年目|独立リーグ.*\d+年目|チャレンジ達成|キューバ|NPB2軍参入/.test(titleStr);
   if (isProtectedStopTitle) {
     return { mode: "show", policyKey: "career_milestone_major" };
   }
@@ -1404,7 +1404,7 @@ const WAR_LEAGUE_CONSTANTS = {
 
 /** 当季のボール反発係数（_ballEnvFactor）を基準OPS/ERAへ緩やかに連動させる（当季スタッツのみ） */
 function getWarEnvScale(stats, p) {
-  if (!p || !stats || stats !== p.current1) return 1.0;
+  if (!p || !stats || (stats !== p.current1 && !(p.batCurrent1 && stats === p.batCurrent1))) return 1.0;
   const f = Number(p._ballEnvFactor);
   if (!Number.isFinite(f) || f <= 0) return 1.0;
   return 1 + (f - 1) * 0.4;
@@ -1605,6 +1605,31 @@ function calculateHistoryRecordWAR(h, p = player) {
     stats: h.statsSnapshot || (p && p.stats),
     teamKey: h.teamKey || (p && p.teamKey)
   };
+  const batS1 = h.batStats1;
+  const hasTwoWayBat = Boolean(batS1 && ((batS1.g || 0) > 0 || (batS1.ab || 0) > 0));
+  if (hasTwoWayBat) {
+    const fieldG = (batS1.gC || 0) + (batS1.g1B || 0) + (batS1.g2B || 0) + (batS1.g3B || 0) + (batS1.gSS || 0) + (batS1.gOF || 0);
+    const rawBatPos = h.batPosKey || (p && p.batPosKey) || "DH";
+    const resolvedBatPosKey = fieldG > 0
+      ? (["C", "1B", "2B", "3B", "SS", "OF"].includes(rawBatPos) ? rawBatPos : "OF")
+      : ((batS1.dhG || 0) > 0 ? "DH" : (["C", "1B", "2B", "3B", "SS", "OF", "DH"].includes(rawBatPos) ? rawBatPos : "DH"));
+    const resolvedBatPosName = resolvedBatPosKey === "DH" ? "指名打者" : "";
+    const batStatsObj = h.batStatsSnapshot || (p && p.batStats) || {};
+    const batCtxP = {
+      ...(p || {}),
+      isPitcher: false,
+      posKey: resolvedBatPosKey,
+      posName: resolvedBatPosName,
+      stats: batStatsObj,
+      statsSnapshot: batStatsObj,
+      teamKey: h.teamKey || (p && p.teamKey)
+    };
+    const pitWar = calculatePitcherWAR(s1, ctxP, lg);
+    const batWar = calculateBatterWAR(batS1, batCtxP, lg);
+    if (batWar === null && pitWar === null) return null;
+    const total = Math.round(((batWar || 0) + (pitWar || 0)) * 10) / 10;
+    return { war: total, batWar, pitWar };
+  }
   const isPitcherRec = (s1.ab === undefined && (s1.ipOuts !== undefined || Boolean(p && p.isPitcher)))
     || ((["P", "SP", "RP", "CP"].includes(String(ctxP.posKey || "").toUpperCase()) || String(ctxP.posName || "").includes("投手")) && (s1.ab || 0) <= 0);
   const batWar = isPitcherRec ? null : calculateBatterWAR(s1, ctxP, lg);
@@ -1634,6 +1659,10 @@ function getCareerWARSummary(p = player) {
     const lg = h.leagueMode || "NPB";
     if (!WAR_LEAGUE_CONSTANTS[lg]) return;
     let w = typeof h.war === "number" && !isNaN(h.war) ? h.war : null;
+    if (w === null && ((typeof h.batWar === "number" && !isNaN(h.batWar)) || (typeof h.pitWar === "number" && !isNaN(h.pitWar)))) {
+      w = Math.round(((typeof h.batWar === "number" && !isNaN(h.batWar) ? h.batWar : 0) + (typeof h.pitWar === "number" && !isNaN(h.pitWar) ? h.pitWar : 0)) * 10) / 10;
+      h.war = w;
+    }
     if (w === null) {
       const calc = calculateHistoryRecordWAR(h, p);
       if (calc && typeof calc.war === "number") {
@@ -1649,9 +1678,15 @@ function getCareerWARSummary(p = player) {
     }
   });
 
-  if (!p._inOffseasonWrap && !p.isRetired && p.current1 && WAR_LEAGUE_CONSTANTS[p.leagueMode || "NPB"]) {
+  const hasCurBatSum = Boolean(p.batCurrent1 && ((p.batCurrent1.g || 0) > 0 || (p.batCurrent1.ab || 0) > 0));
+  if (!p._inOffseasonWrap && !p.isRetired && (p.current1 || hasCurBatSum) && WAR_LEAGUE_CONSTANTS[p.leagueMode || "NPB"]) {
     const curLg = p.leagueMode || "NPB";
-    const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, stats1: p.current1, posName: p.posName, posKey: p.posKey }, p);
+    const curRec = { leagueMode: curLg, stats1: p.current1, posName: p.posName, posKey: p.posKey };
+    if (hasCurBatSum) {
+      curRec.batStats1 = p.batCurrent1;
+      curRec.batPosKey = p.batPosKey || "DH";
+    }
+    const curCalc = calculateHistoryRecordWAR(curRec, p);
     if (curCalc && typeof curCalc.war === "number") {
       byLeague[curLg] = Math.round((byLeague[curLg] + curCalc.war) * 10) / 10;
       playedLeagues.add(curLg);
@@ -1687,11 +1722,17 @@ function getSeasonTotalWAR(p = player, calendarYear = null, targetLeague = null,
     if (!h || h.year !== yr) return;
     if (targetLeague && (h.leagueMode || "NPB") !== targetLeague) return;
     let w = typeof h.war === "number" && !isNaN(h.war) ? h.war : null;
+    if (w === null && ((typeof h.batWar === "number" && !isNaN(h.batWar)) || (typeof h.pitWar === "number" && !isNaN(h.pitWar)))) {
+      w = Math.round(((typeof h.batWar === "number" && !isNaN(h.batWar) ? h.batWar : 0) + (typeof h.pitWar === "number" && !isNaN(h.pitWar) ? h.pitWar : 0)) * 10) / 10;
+      h.war = w;
+    }
     if (w === null) {
       const calc = calculateHistoryRecordWAR(h, p);
       if (calc && typeof calc.war === "number") {
         w = calc.war;
         h.war = calc.war;
+        if (calc.batWar !== null) h.batWar = calc.batWar;
+        if (calc.pitWar !== null) h.pitWar = calc.pitWar;
       }
     }
     if (w !== null) {
@@ -1700,10 +1741,16 @@ function getSeasonTotalWAR(p = player, calendarYear = null, targetLeague = null,
     }
   });
 
-  if (!foundHist && (currentStats1 || p.current1) && yr === p.calendarYear) {
+  const hasCurBat = Boolean(p.batCurrent1 && ((p.batCurrent1.g || 0) > 0 || (p.batCurrent1.ab || 0) > 0));
+  if (!foundHist && (currentStats1 || p.current1 || hasCurBat) && yr === p.calendarYear) {
     const curLg = targetLeague || p.leagueMode || "NPB";
     if (!targetLeague || curLg === (p.leagueMode || "NPB")) {
-      const curCalc = calculateHistoryRecordWAR({ leagueMode: curLg, posName: p.posName, posKey: p.posKey, stats1: currentStats1 || p.current1 }, p);
+      const curRec = { leagueMode: curLg, posName: p.posName, posKey: p.posKey, stats1: currentStats1 || p.current1 };
+      if (hasCurBat) {
+        curRec.batStats1 = p.batCurrent1;
+        curRec.batPosKey = p.batPosKey || "DH";
+      }
+      const curCalc = calculateHistoryRecordWAR(curRec, p);
       if (curCalc && typeof curCalc.war === "number") {
         sum += curCalc.war;
       }
@@ -2458,6 +2505,7 @@ function evaluateRetirementLegacy(p = player) {
     KBO: { h: 0, hr: 0, w: 0, so: 0, sv: 0, hld: 0, mvpCy: 0, titles: 0 },
     CPBL: { h: 0, hr: 0, w: 0, so: 0, sv: 0, hld: 0, mvpCy: 0, titles: 0 }
   };
+  let npbMlbBatStatsH = 0;
   hist.forEach(h => {
     if (!h) return;
     const rawTeamName = String(h.teamName || "");
@@ -2478,6 +2526,9 @@ function evaluateRetirementLegacy(p = player) {
     lgStats[lg].so += s1.so || 0;
     lgStats[lg].sv += s1.sv || 0;
     lgStats[lg].hld += s1.hld || 0;
+    if ((lg === "NPB" || lg === "MLB") && h.batStats1 && (h.batStats1.h || 0) > 0) {
+      npbMlbBatStatsH += h.batStats1.h || 0;
+    }
     const tList = Array.isArray(h.titles) ? h.titles : [];
     tList.forEach(t => {
       const tName = typeof t === "string" ? t : (t && t.name) || "";
@@ -2598,17 +2649,25 @@ function evaluateRetirementLegacy(p = player) {
   const npbMlbW = lgStats.NPB.w + lgStats.MLB.w;
   const npbMlbSV = lgStats.NPB.sv + lgStats.MLB.sv;
   const npbMlbHLD = lgStats.NPB.hld + lgStats.MLB.hld;
-  const meikyukaiStd = hasNpbHistory && (npbMlbH >= 2000 || npbMlbW >= 200 || npbMlbSV >= 250);
-  // 名球会特例枠（2019年新設：上原浩治100勝100S100H型、藤川球児200S+150H型、通算350H超＋タイトル型）
-  const meikyukaiSpecial = hasNpbHistory && !meikyukaiStd && (
-    (npbMlbW >= 100 && npbMlbSV >= 100 && npbMlbHLD >= 100) ||
-    (npbMlbSV >= 200 && npbMlbHLD >= 150) ||
-    (npbMlbHLD >= 350 && (lgStats.NPB.titles + lgStats.MLB.titles) >= 2)
-  );
-  const meikyukai = meikyukaiStd || meikyukaiSpecial;
   const npbWar = byLeague.NPB.careerWAR;
   const npbJaws = byLeague.NPB.jaws;
   const totalUsJpWar = Math.round((npbWar + mlbWar) * 10) / 10;
+  const batCareerH = (p && p.batCareer1 && Number.isFinite(p.batCareer1.h)) ? p.batCareer1.h : 0;
+  const npbMlbTwoWayH = npbMlbBatStatsH > 0
+    ? (npbMlbH + npbMlbBatStatsH)
+    : (batCareerH > 0
+      ? ((npbMlbH > 0 && !(p && p.convertedFromPitcher)) ? Math.max(npbMlbH, batCareerH) : (npbMlbH + batCareerH))
+      : npbMlbH);
+  const hasTwoWayHistory = Boolean((p && (p.twoWayCareerYears || 0) >= 3) || (p && p.isTwoWay) || (p && p.batCareer1 && (p.batCareer1.h || 0) >= 100));
+  const meikyukaiStd = hasNpbHistory && (npbMlbH >= 2000 || npbMlbW >= 200 || npbMlbSV >= 250);
+  // 名球会特例枠（2019年新設：上原浩治100勝100S100H型、藤川球児200S+150H型、通算350H超＋タイトル型、二刀流特例枠）
+  const meikyukaiSpecial = hasNpbHistory && !meikyukaiStd && (
+    (npbMlbW >= 100 && npbMlbSV >= 100 && npbMlbHLD >= 100) ||
+    (npbMlbSV >= 200 && npbMlbHLD >= 150) ||
+    (npbMlbHLD >= 350 && (lgStats.NPB.titles + lgStats.MLB.titles) >= 2) ||
+    (hasTwoWayHistory && ((npbMlbW >= 100 && npbMlbTwoWayH >= 1000) || totalUsJpWar >= 75))
+  );
+  const meikyukai = meikyukaiStd || meikyukaiSpecial;
   let npbInducted = false;
   let npbVotePct = 0;
   let npbNote = "";
@@ -2759,10 +2818,23 @@ function recordMidSeasonTransferStint(oldTeamKey, oldLeagueMode, reasonLabel = "
   if (!Array.isArray(player.currentSeasonStints)) player.currentSeasonStints = [];
   const stint1 = diffStatObjects(player.current1, player.stintBase1);
   const stint2 = diffStatObjects(player.current2, player.stintBase2);
-  if (hasStintActivity(stint1, stint2)) {
+  const hasTwoWayStint = Boolean(
+    isTwoWayActive(player)
+    || (player.batCurrent1 && (player.batCurrent1.g || 0) > 0)
+    || (player.batCurrent2 && (player.batCurrent2.g || 0) > 0)
+  );
+  const batStint1 = hasTwoWayStint && player.batCurrent1 ? diffStatObjects(player.batCurrent1, player.batStintBase1) : null;
+  const batStint2 = hasTwoWayStint && player.batCurrent2 ? diffStatObjects(player.batCurrent2, player.batStintBase2) : null;
+  if (hasStintActivity(stint1, stint2) || (hasTwoWayStint && hasStintActivity(batStint1, batStint2))) {
     const resolvedLeague = oldLeagueMode || player.leagueMode || "NPB";
     const resolvedTeamKey = oldTeamKey || player.teamKey;
-    const stintWarInfo = calculateHistoryRecordWAR({ leagueMode: resolvedLeague, teamKey: resolvedTeamKey, posName: player.posName, posKey: player.posKey, stats1: stint1 }, player);
+    const warInput = { leagueMode: resolvedLeague, teamKey: resolvedTeamKey, posName: player.posName, posKey: player.posKey, stats1: stint1 };
+    if (hasTwoWayStint && batStint1) {
+      warInput.batStats1 = batStint1;
+      warInput.batPosKey = player.batPosKey || "DH";
+      warInput.batStatsSnapshot = player.batStats ? { ...player.batStats } : null;
+    }
+    const stintWarInfo = calculateHistoryRecordWAR(warInput, player);
     const stint2ByLevel = resolvedLeague === "MLB"
       ? diffMinorByLevelMap(ensureMlbMinorByLevelMap(player), player.stintBase2ByLevel, Boolean(player.isPitcher))
       : null;
@@ -2772,7 +2844,7 @@ function recordMidSeasonTransferStint(oldTeamKey, oldLeagueMode, reasonLabel = "
         ? "ikusei"
         : (player._promotedFromIkuseiCalendarYear === player.calendarYear ? "ikusei_promoted" : "shihaika"))
       : "shihaika";
-    player.currentSeasonStints.push({
+    const stintEntry = {
       year: player.calendarYear,
       age: player.age,
       teamKey: resolvedTeamKey,
@@ -2794,11 +2866,24 @@ function recordMidSeasonTransferStint(oldTeamKey, oldLeagueMode, reasonLabel = "
       pitWar: stintWarInfo ? stintWarInfo.pitWar : null,
       isMidSeasonStint: true,
       stintNote: reasonLabel
-    });
+    };
+    if (hasTwoWayStint) {
+      stintEntry.isTwoWaySeason = Boolean(isTwoWayActive(player));
+      stintEntry.batStats1 = batStint1;
+      stintEntry.batStats2 = batStint2;
+      stintEntry.batOvr = typeof getTwoWayBatOvr === "function" ? getTwoWayBatOvr(player) : 0;
+      stintEntry.batPosKey = player.batPosKey || "DH";
+      stintEntry.batStatsSnapshot = player.batStats ? { ...player.batStats } : null;
+    }
+    player.currentSeasonStints.push(stintEntry);
   }
   player.stintBase1 = player.current1 ? JSON.parse(JSON.stringify(player.current1)) : null;
   player.stintBase2 = player.current2 ? JSON.parse(JSON.stringify(player.current2)) : null;
   player.stintBase2ByLevel = player.current2ByLevel ? JSON.parse(JSON.stringify(player.current2ByLevel)) : null;
+  if (hasTwoWayStint) {
+    player.batStintBase1 = player.batCurrent1 ? JSON.parse(JSON.stringify(player.batCurrent1)) : null;
+    player.batStintBase2 = player.batCurrent2 ? JSON.parse(JSON.stringify(player.batCurrent2)) : null;
+  }
 }
 
 function createStatObject(isPitcher = false) {
@@ -2817,6 +2902,500 @@ function createStatObject(isPitcher = false) {
     dhG: 0,
     gC: 0, g1B: 0, g2B: 0, g3B: 0, gSS: 0, gOF: 0, gPH: 0
   };
+}
+
+// ============================================================================
+// 二刀流・投手→野手転向 データ基盤・正規化・裏打撃素質生成ヘルパー（Phase 1）
+// ============================================================================
+const TWO_WAY_STATUS_VALUES = [
+  "NONE",
+  "ACTIVE",
+  "PAUSED_PITCH_ONLY",
+  "PAUSED_BAT_ONLY",
+  "CONVERTED_BATTER",
+  "CONVERTED_PITCHER",
+  "ENDED_PITCHER_ONLY"
+];
+
+const TWO_WAY_ORIGIN_VALUES = [
+  "NONE",
+  "CREATION",
+  "MID_CAREER_PETITION"
+];
+
+const TWO_WAY_BAT_STAT_KEYS = ["contact", "power", "eye", "speed", "arm", "defense"];
+
+function isTwoWayActive(p = player) {
+  return Boolean(p && p.isTwoWay && p.twoWayStatus === "ACTIVE");
+}
+
+function createEmptyTwoWayState() {
+  return {
+    isTwoWay: false,
+    twoWayStatus: "NONE",
+    twoWayOrigin: "NONE",
+    twoWayStartYear: null,
+    twoWayCareerYears: 0,
+    twoWayDhOnlyGamesLeft: 0,
+    batStats: null,
+    batPotentials: null,
+    batGrowthRates: null,
+    batTypeKey: null,
+    batPosKey: "DH",
+    batCurrent1: null,
+    batCurrent2: null,
+    batCareer1: null,
+    batCareer2: null,
+    batCareerPS: null,
+    batCareerWBC: null,
+    convertedFromPitcher: false,
+    convertYear: null,
+    convertAge: null,
+    convertOriginPitcherRole: null,
+    pitcherCareerPSBeforeConvert: null,
+    pitcherCareerWBCBeforeConvert: null,
+    twoWayPetitionCooldownUntilYear: 0,
+    convertOfferCooldownUntilYear: 0,
+    hiddenBatterProfile: null
+  };
+}
+
+function _isValidHiddenBatterProfile(prof) {
+  if (!prof || typeof prof !== "object" || Array.isArray(prof)) return false;
+  if (!["S", "A", "B", "C", "D"].includes(prof.tier)) return false;
+  if (!prof.baseStats || typeof prof.baseStats !== "object" || Array.isArray(prof.baseStats)) return false;
+  if (!prof.potentials || typeof prof.potentials !== "object" || Array.isArray(prof.potentials)) return false;
+  for (let i = 0; i < TWO_WAY_BAT_STAT_KEYS.length; i++) {
+    const k = TWO_WAY_BAT_STAT_KEYS[i];
+    if (typeof prof.baseStats[k] !== "number" || !Number.isFinite(prof.baseStats[k])) return false;
+    if (typeof prof.potentials[k] !== "number" || !Number.isFinite(prof.potentials[k])) return false;
+  }
+  return true;
+}
+
+function generateHiddenBatterProfile(p) {
+  if (!p || !p.isPitcher) return null;
+  if (_isValidHiddenBatterProfile(p.hiddenBatterProfile)) {
+    return p.hiddenBatterProfile;
+  }
+
+  const clampNum = (v, min, max) => Math.max(min, Math.min(max, v));
+  const randInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+
+  const isGenius = Boolean(p.isGenius);
+  const rankTier = p.hiddenRankTier || "";
+  let sProb = isGenius ? 4.5 : 1.5;
+  if (rankTier === "S" || rankTier === "SS") sProb += 1.0;
+  const aProb = isGenius ? 12.0 : 6.5;
+  const bProb = 17.0;
+  const cProb = 30.0;
+
+  const roll = Math.random() * 100;
+  let tier = "D";
+  if (roll < sProb) tier = "S";
+  else if (roll < sProb + aProb) tier = "A";
+  else if (roll < sProb + aProb + bProb) tier = "B";
+  else if (roll < sProb + aProb + bProb + cProb) tier = "C";
+
+  const tierRanges = {
+    S: { baseMin: 46, baseMax: 62, potMin: 72, potMax: 90 },
+    A: { baseMin: 38, baseMax: 54, potMin: 62, potMax: 78 },
+    B: { baseMin: 32, baseMax: 46, potMin: 52, potMax: 66 },
+    C: { baseMin: 26, baseMax: 38, potMin: 42, potMax: 56 },
+    D: { baseMin: 18, baseMax: 30, potMin: 30, potMax: 44 }
+  };
+  const cfg = tierRanges[tier];
+
+  const typeCandidates = ["slugger", "average", "speedster", "balanced"];
+  const seedType = typeCandidates[randInt(0, typeCandidates.length - 1)];
+  const typeBias = {
+    slugger:   { contact: -2, power: 5,  eye: 1,  speed: -3 },
+    average:   { contact: 5,  power: -2, eye: 4,  speed: 1  },
+    speedster: { contact: 2,  power: -4, eye: 1,  speed: 6  },
+    balanced:  { contact: 1,  power: 1,  eye: 1,  speed: 1  }
+  }[seedType];
+
+  const baseStats = {};
+  const potentials = {};
+  ["contact", "power", "eye", "speed"].forEach(k => {
+    const bBias = typeBias[k] || 0;
+    const baseVal = clampNum(randInt(cfg.baseMin, cfg.baseMax) + Math.round(bBias * 0.6), cfg.baseMin, cfg.baseMax);
+    const rawPot = clampNum(randInt(cfg.potMin, cfg.potMax) + bBias, cfg.potMin, cfg.potMax);
+    baseStats[k] = baseVal;
+    potentials[k] = Math.max(baseVal + 4, rawPot);
+  });
+
+  const pitVel = (p.stats && typeof p.stats.velocity === "number" && Number.isFinite(p.stats.velocity))
+    ? p.stats.velocity
+    : 45;
+  const pitPotVel = (p.potentials && typeof p.potentials.velocity === "number" && Number.isFinite(p.potentials.velocity))
+    ? Math.max(pitVel, p.potentials.velocity)
+    : Math.max(pitVel, 60);
+  const armBase = clampNum(Math.round(pitVel * 0.92 + 8), 45, 92);
+  const armPot = clampNum(Math.max(armBase + randInt(2, 8), Math.round(pitPotVel * 0.92 + 10)), 50, 98);
+  baseStats.arm = armBase;
+  potentials.arm = Math.max(armBase, armPot);
+
+  const pitDef = (p.stats && typeof p.stats.defense === "number" && Number.isFinite(p.stats.defense))
+    ? p.stats.defense
+    : 40;
+  const pitPotDef = (p.potentials && typeof p.potentials.defense === "number" && Number.isFinite(p.potentials.defense))
+    ? Math.max(pitDef, p.potentials.defense)
+    : Math.max(pitDef, 52);
+  const defBase = clampNum(Math.round(pitDef * 0.55 + randInt(cfg.baseMin, cfg.baseMax) * 0.45), 18, 78);
+  const defPot = clampNum(Math.max(defBase + randInt(6, 14), Math.round(pitPotDef * 0.55 + randInt(cfg.potMin, cfg.potMax) * 0.45)), 30, 92);
+  baseStats.defense = defBase;
+  potentials.defense = Math.max(defBase, defPot);
+
+  let batTypeKey = "balanced";
+  if (potentials.power >= potentials.contact + 3 && potentials.power >= potentials.speed + 2) {
+    batTypeKey = "slugger";
+  } else if (potentials.speed >= potentials.power + 4 && potentials.speed >= potentials.contact) {
+    batTypeKey = "speedster";
+  } else if ((potentials.contact + potentials.eye) / 2 >= potentials.power + 2) {
+    batTypeKey = "average";
+  }
+
+  let preferredPosKey = "OF";
+  const isLeftThrow = p.throws === "L";
+  if (potentials.speed >= 62 || potentials.speed >= potentials.power + 4) {
+    preferredPosKey = "OF";
+  } else if (!isLeftThrow && potentials.arm >= 72 && potentials.defense >= 48 && Math.random() < 0.55) {
+    preferredPosKey = "3B";
+  } else if (potentials.power >= potentials.speed + 5 && potentials.speed < 56) {
+    preferredPosKey = Math.random() < 0.65 ? "1B" : "OF";
+  } else if (!isLeftThrow && potentials.arm >= 68 && Math.random() < 0.35) {
+    preferredPosKey = "3B";
+  } else {
+    preferredPosKey = "OF";
+  }
+
+  return {
+    tier,
+    revealed: false,
+    preferredPosKey,
+    batTypeKey,
+    baseStats,
+    potentials
+  };
+}
+
+function normalizeTwoWayAndConvertFields(p) {
+  if (!p || typeof p !== "object") return p;
+  const defaults = createEmptyTwoWayState();
+
+  if (typeof p.isTwoWay !== "boolean") p.isTwoWay = defaults.isTwoWay;
+  if (typeof p.twoWayStatus !== "string" || !TWO_WAY_STATUS_VALUES.includes(p.twoWayStatus)) {
+    p.twoWayStatus = defaults.twoWayStatus;
+  }
+  if (typeof p.twoWayOrigin !== "string" || !TWO_WAY_ORIGIN_VALUES.includes(p.twoWayOrigin)) {
+    p.twoWayOrigin = defaults.twoWayOrigin;
+  }
+  if (typeof p.twoWayStartYear !== "number" || !Number.isFinite(p.twoWayStartYear)) {
+    p.twoWayStartYear = defaults.twoWayStartYear;
+  }
+  if (typeof p.twoWayCareerYears !== "number" || !Number.isFinite(p.twoWayCareerYears) || p.twoWayCareerYears < 0) {
+    p.twoWayCareerYears = defaults.twoWayCareerYears;
+  } else {
+    p.twoWayCareerYears = Math.floor(p.twoWayCareerYears);
+  }
+  if (typeof p.twoWayDhOnlyGamesLeft !== "number" || !Number.isFinite(p.twoWayDhOnlyGamesLeft) || p.twoWayDhOnlyGamesLeft < 0) {
+    p.twoWayDhOnlyGamesLeft = defaults.twoWayDhOnlyGamesLeft;
+  } else {
+    p.twoWayDhOnlyGamesLeft = Math.floor(p.twoWayDhOnlyGamesLeft);
+  }
+
+  if (!p.batStats || typeof p.batStats !== "object" || Array.isArray(p.batStats)) p.batStats = null;
+  if (!p.batPotentials || typeof p.batPotentials !== "object" || Array.isArray(p.batPotentials)) p.batPotentials = null;
+  if (!p.batGrowthRates || typeof p.batGrowthRates !== "object" || Array.isArray(p.batGrowthRates)) p.batGrowthRates = null;
+  if (typeof p.batTypeKey !== "string" || !p.batTypeKey) p.batTypeKey = defaults.batTypeKey;
+  if (typeof p.batPosKey !== "string" || !p.batPosKey) p.batPosKey = defaults.batPosKey;
+
+  if (!p.batCurrent1 || typeof p.batCurrent1 !== "object" || Array.isArray(p.batCurrent1)) p.batCurrent1 = null;
+  if (!p.batCurrent2 || typeof p.batCurrent2 !== "object" || Array.isArray(p.batCurrent2)) p.batCurrent2 = null;
+  if (!p.batCareer1 || typeof p.batCareer1 !== "object" || Array.isArray(p.batCareer1)) p.batCareer1 = null;
+  if (!p.batCareer2 || typeof p.batCareer2 !== "object" || Array.isArray(p.batCareer2)) p.batCareer2 = null;
+  if (!p.batCareerPS || typeof p.batCareerPS !== "object" || Array.isArray(p.batCareerPS)) p.batCareerPS = null;
+  if (!p.batCareerWBC || typeof p.batCareerWBC !== "object" || Array.isArray(p.batCareerWBC)) p.batCareerWBC = null;
+
+  if (typeof p.convertedFromPitcher !== "boolean") p.convertedFromPitcher = defaults.convertedFromPitcher;
+  if (typeof p.convertYear !== "number" || !Number.isFinite(p.convertYear)) p.convertYear = defaults.convertYear;
+  if (typeof p.convertAge !== "number" || !Number.isFinite(p.convertAge)) p.convertAge = defaults.convertAge;
+  if (typeof p.convertOriginPitcherRole !== "string" || !p.convertOriginPitcherRole) {
+    p.convertOriginPitcherRole = defaults.convertOriginPitcherRole;
+  }
+  if (!p.pitcherCareerPSBeforeConvert || typeof p.pitcherCareerPSBeforeConvert !== "object" || Array.isArray(p.pitcherCareerPSBeforeConvert)) {
+    p.pitcherCareerPSBeforeConvert = null;
+  }
+  if (!p.pitcherCareerWBCBeforeConvert || typeof p.pitcherCareerWBCBeforeConvert !== "object" || Array.isArray(p.pitcherCareerWBCBeforeConvert)) {
+    p.pitcherCareerWBCBeforeConvert = null;
+  }
+
+  if (typeof p.twoWayPetitionCooldownUntilYear !== "number" || !Number.isFinite(p.twoWayPetitionCooldownUntilYear) || p.twoWayPetitionCooldownUntilYear < 0) {
+    p.twoWayPetitionCooldownUntilYear = defaults.twoWayPetitionCooldownUntilYear;
+  }
+  if (typeof p.convertOfferCooldownUntilYear !== "number" || !Number.isFinite(p.convertOfferCooldownUntilYear) || p.convertOfferCooldownUntilYear < 0) {
+    p.convertOfferCooldownUntilYear = defaults.convertOfferCooldownUntilYear;
+  }
+
+  if (p.hiddenBatterProfile !== null && !_isValidHiddenBatterProfile(p.hiddenBatterProfile)) {
+    p.hiddenBatterProfile = null;
+  } else if (p.hiddenBatterProfile) {
+    if (typeof p.hiddenBatterProfile.revealed !== "boolean") {
+      p.hiddenBatterProfile.revealed = false;
+    }
+    if (!["OF", "1B", "3B"].includes(p.hiddenBatterProfile.preferredPosKey)) {
+      p.hiddenBatterProfile.preferredPosKey = "OF";
+    }
+    if (!["slugger", "average", "speedster", "balanced"].includes(p.hiddenBatterProfile.batTypeKey)) {
+      p.hiddenBatterProfile.batTypeKey = "balanced";
+    }
+  }
+
+  if (p.isPitcher && !p.convertedFromPitcher && !p.hiddenBatterProfile) {
+    p.hiddenBatterProfile = generateHiddenBatterProfile(p);
+  }
+
+  if (p.isTwoWay) {
+    const fallbackBase = (p.hiddenBatterProfile && p.hiddenBatterProfile.baseStats)
+      ? p.hiddenBatterProfile.baseStats
+      : { contact: 40, power: 40, eye: 40, speed: 40, arm: 55, defense: 40 };
+    const fallbackPot = (p.hiddenBatterProfile && p.hiddenBatterProfile.potentials)
+      ? p.hiddenBatterProfile.potentials
+      : { contact: 60, power: 60, eye: 60, speed: 60, arm: 70, defense: 60 };
+
+    if (!p.batStats) {
+      p.batStats = { ...fallbackBase };
+    } else {
+      TWO_WAY_BAT_STAT_KEYS.forEach(k => {
+        if (typeof p.batStats[k] !== "number" || !Number.isFinite(p.batStats[k])) {
+          p.batStats[k] = fallbackBase[k];
+        }
+      });
+    }
+    if (!p.batPotentials) {
+      p.batPotentials = { ...fallbackPot };
+    } else {
+      TWO_WAY_BAT_STAT_KEYS.forEach(k => {
+        if (typeof p.batPotentials[k] !== "number" || !Number.isFinite(p.batPotentials[k])) {
+          p.batPotentials[k] = fallbackPot[k];
+        }
+      });
+    }
+    if (!p.batGrowthRates) {
+      p.batGrowthRates = { contact: 1.0, power: 1.0, eye: 1.0, speed: 1.0, arm: 1.0, defense: 1.0 };
+    }
+    if (!p.batCurrent1) p.batCurrent1 = createStatObject(false);
+    if (!p.batCurrent2) p.batCurrent2 = createStatObject(false);
+    if (!p.batCareer1) p.batCareer1 = createStatObject(false);
+    if (!p.batCareer2) p.batCareer2 = createStatObject(false);
+    if (!p.batCareerPS) p.batCareerPS = createStatObject(false);
+    if (!p.batCareerWBC) p.batCareerWBC = createStatObject(false);
+  }
+
+  return p;
+}
+
+function getTwoWayBatOvr(p = player) {
+  if (!p || !p.batStats || typeof p.batStats !== "object") return 0;
+  const keys = typeof getStatKeys === "function"
+    ? getStatKeys(false)
+    : TWO_WAY_BAT_STAT_KEYS;
+  if (!Array.isArray(keys) || keys.length === 0) return 0;
+  return Math.round(keys.reduce((acc, k) => acc + (Number(p.batStats[k]) || 0), 0) / keys.length);
+}
+
+function getEffectivePlayerOvr(p = player) {
+  const baseOvr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : 0;
+  if (typeof isTwoWayActive === "function" && isTwoWayActive(p)) {
+    return Math.max(baseOvr, getTwoWayBatOvr(p));
+  }
+  return baseOvr;
+}
+
+function getTwoWayBatSeasonMetrics(p = player, batStats = null) {
+  const s = batStats || (p && p.batCurrent1) || {};
+  const g = s.g || 0;
+  const ab = s.ab || 0;
+  const pa = ab + (s.bb || 0) + (s.hbp || 0) + (s.sf || 0);
+  const h = s.h || 0;
+  const hr = s.hr || 0;
+  const rbi = s.rbi || 0;
+  const sb = s.sb || 0;
+  const ops = (pa > 0 && typeof calcRates === "function") ? (parseFloat(calcRates(s).ops) || 0) : 0;
+  const batOvr = getTwoWayBatOvr(p);
+  return { g, ab, pa, h, hr, rbi, sb, ops, batOvr };
+}
+
+function activateMidCareerTwoWay(p = player, opts = {}) {
+  if (!p || typeof p !== "object") return false;
+  if (!p.hiddenBatterProfile && typeof generateHiddenBatterProfile === "function") {
+    p.hiddenBatterProfile = generateHiddenBatterProfile(p);
+  }
+  const prof = p.hiddenBatterProfile || {
+    tier: "B",
+    revealed: true,
+    preferredPosKey: "OF",
+    batTypeKey: "balanced",
+    baseStats: { contact: 42, power: 42, eye: 40, speed: 44, arm: 60, defense: 42 },
+    potentials: { contact: 62, power: 62, eye: 60, speed: 62, arm: 72, defense: 62 }
+  };
+  p.hiddenBatterProfile = prof;
+
+  p.isTwoWay = true;
+  p.twoWayStatus = "ACTIVE";
+  p.twoWayOrigin = (opts && opts.origin) || "MID_CAREER_PETITION";
+  p.twoWayStartYear = p.calendarYear || 2026;
+  p.batStats = { ...prof.baseStats };
+  p.batPotentials = { ...prof.potentials };
+  p.batTypeKey = prof.batTypeKey || "balanced";
+  p.batPosKey = prof.preferredPosKey || "OF";
+  p.hiddenBatterProfile.revealed = true;
+
+  if (!p.batCurrent1) p.batCurrent1 = createStatObject(false);
+  if (!p.batCurrent2) p.batCurrent2 = createStatObject(false);
+  if (!p.batCareer1) p.batCareer1 = createStatObject(false);
+  if (!p.batCareer2) p.batCareer2 = createStatObject(false);
+  if (!p.batCareerPS) p.batCareerPS = createStatObject(false);
+  if (!p.batCareerWBC) p.batCareerWBC = createStatObject(false);
+
+  normalizeTwoWayAndConvertFields(p);
+  return true;
+}
+
+function convertPitcherToBatter(p = player, opts = {}) {
+  if (!p || typeof p !== "object") return false;
+
+  const prevRole = p.pitcherRole || p.posKey || "SP";
+  const wasTwoWay = Boolean(p.isTwoWay);
+
+  // 転向前の投手通算成績をディープコピーで退避（シーズン中転向時は未加算分も合算）
+  const savedPitCar1 = p.career1 ? JSON.parse(JSON.stringify(p.career1)) : createStatObject(true);
+  const savedPitCar2 = p.career2 ? JSON.parse(JSON.stringify(p.career2)) : createStatObject(true);
+  if (p.isPitcher && !p._inOffseasonWrap) {
+    if (p.current1 && ((p.current1.g || 0) > 0 || (p.current1.ipOuts || 0) > 0)) {
+      Object.keys(p.current1).forEach(k => {
+        if (typeof p.current1[k] === "number") {
+          savedPitCar1[k] = (savedPitCar1[k] || 0) + p.current1[k];
+        }
+      });
+    }
+    if (p.current2 && ((p.current2.g || 0) > 0 || (p.current2.ipOuts || 0) > 0)) {
+      Object.keys(p.current2).forEach(k => {
+        if (typeof p.current2[k] === "number") {
+          savedPitCar2[k] = (savedPitCar2[k] || 0) + p.current2[k];
+        }
+      });
+    }
+  }
+  p.pitcherCareer1BeforeConvert = savedPitCar1;
+  p.pitcherCareer2BeforeConvert = savedPitCar2;
+  p.pitcherCareerPSBeforeConvert = p.careerPS ? { ...p.careerPS } : createStatObject(true);
+  p.pitcherCareerWBCBeforeConvert = p.careerWBC ? { ...p.careerWBC } : createStatObject(true);
+
+  // 打撃能力の引き継ぎ（二刀流経由なら batStats/batPotentials、純投手なら hiddenBatterProfile）
+  if (p.batStats && p.batPotentials) {
+    p.stats = { ...p.batStats };
+    p.potentials = { ...p.batPotentials };
+    if (p.hiddenBatterProfile) {
+      p.hiddenBatterProfile.revealed = true;
+    }
+  } else {
+    if (!p.hiddenBatterProfile && typeof generateHiddenBatterProfile === "function") {
+      p.hiddenBatterProfile = generateHiddenBatterProfile(p);
+    }
+    const prof = p.hiddenBatterProfile;
+    if (prof && prof.baseStats && prof.potentials) {
+      prof.revealed = true;
+      p.stats = { ...prof.baseStats };
+      p.potentials = { ...prof.potentials };
+    } else {
+      p.stats = { contact: 36, power: 36, eye: 36, speed: 40, arm: 58, defense: 38 };
+      p.potentials = { contact: 54, power: 54, eye: 54, speed: 56, arm: 68, defense: 54 };
+    }
+  }
+
+  // 守備位置の決定
+  const rawTargetPosKey = (opts && opts.posKey)
+    || (wasTwoWay && p.batPosKey && p.batPosKey !== "DH" ? p.batPosKey : null)
+    || (p.hiddenBatterProfile && p.hiddenBatterProfile.preferredPosKey)
+    || "OF";
+  const resolvedPosData = (typeof posData !== "undefined" && posData[rawTargetPosKey] && !posData[rawTargetPosKey].isPitcher)
+    ? posData[rawTargetPosKey]
+    : null;
+  if (resolvedPosData) {
+    p.posKey = rawTargetPosKey;
+    p.posName = resolvedPosData.name;
+    p.posUzrAdj = resolvedPosData.uzrAdj;
+  } else {
+    p.posKey = "OF";
+    p.posName = (typeof posData !== "undefined" && posData.OF) ? posData.OF.name : "外野手";
+    p.posUzrAdj = (typeof posData !== "undefined" && posData.OF) ? posData.OF.uzrAdj : -5.0;
+  }
+
+  // 状態フラグの更新
+  p.isPitcher = false;
+  p.pitcherRole = null;
+  p.isTwoWay = false;
+  p.twoWayStatus = "CONVERTED_BATTER";
+  p.convertedFromPitcher = true;
+  p.convertYear = p.calendarYear || 2026;
+  p.convertAge = p.age || 23;
+  p.convertOriginPitcherRole = prevRole;
+
+  p.current1 = createStatObject(false);
+  p.current2 = createStatObject(false);
+  p.career1 = p.batCareer1 ? { ...p.batCareer1 } : createStatObject(false);
+  p.career2 = p.batCareer2 ? { ...p.batCareer2 } : createStatObject(false);
+  p.careerPS = p.batCareerPS ? { ...p.batCareerPS } : createStatObject(false);
+  p.careerWBC = p.batCareerWBC ? { ...p.batCareerWBC } : createStatObject(false);
+  p.subPositions = [];
+
+  // 野手タイプ（typeData 実キーへ安全マッピング）
+  const rawBatType = p.batTypeKey || (p.hiddenBatterProfile && p.hiddenBatterProfile.batTypeKey) || "balanced";
+  const batTypeMap = {
+    slugger: "slugger",
+    average: "contact",
+    speedster: "speedstar",
+    balanced: "allRounder"
+  };
+  let resolvedTypeKey = "allRounder";
+  if (typeof typeData !== "undefined" && typeData[rawBatType]) {
+    resolvedTypeKey = rawBatType;
+  } else if (batTypeMap[rawBatType] && (typeof typeData === "undefined" || typeData[batTypeMap[rawBatType]])) {
+    resolvedTypeKey = batTypeMap[rawBatType];
+  }
+  p.typeKey = resolvedTypeKey;
+  p.type = (typeof typeData !== "undefined" && typeData[resolvedTypeKey])
+    ? typeData[resolvedTypeKey].name
+    : "バランス型";
+
+  if (typeof typeData !== "undefined" && typeData[resolvedTypeKey] && typeData[resolvedTypeKey].growth) {
+    p.growthRates = { ...typeData[resolvedTypeKey].growth };
+  } else {
+    p.growthRates = { contact: 2.4, power: 2.4, eye: 2.4, speed: 1.2, defense: 2.4, arm: 1.2 };
+  }
+
+  if (typeof generateDeclineProfile === "function") {
+    p.declineProfile = generateDeclineProfile(false);
+  }
+
+  // 投手専用弱点のクリア
+  if (p.weaknessKey && typeof weaknessData !== "undefined" && weaknessData[p.weaknessKey] && weaknessData[p.weaknessKey].isPitcher === true) {
+    p.weaknessKey = null;
+    p.weaknessName = null;
+  }
+
+  if (p.current2ByLevel && typeof ensureMlbMinorByLevelMap === "function") {
+    p.current2ByLevel = null;
+    ensureMlbMinorByLevelMap(p);
+  }
+  if ((p.rehabGamesLeft || 0) > 0) {
+    p.rehabStartStats = { g: 0, ab: 0, h: 0, bb: 0, hbp: 0, sf: 0, tb: 0, hr: 0 };
+  }
+
+  normalizeTwoWayAndConvertFields(p);
+  return true;
 }
 
 function calcPitchSpeedKmh(velocityVal, p = (typeof player !== "undefined" ? player : null)) {
@@ -3599,6 +4178,20 @@ function ensureMlbMinorByLevelMap(p = player) {
     });
   }
   return p.current2ByLevel;
+}
+
+function ensureMlbContractOptionAndDeferredFields(p = player) {
+  if (!p) return p;
+  if (typeof p.hasMlbClubOption !== "boolean") p.hasMlbClubOption = false;
+  if (typeof p.mlbClubOptionSalary !== "number" || !Number.isFinite(p.mlbClubOptionSalary)) p.mlbClubOptionSalary = 0;
+  if (typeof p.mlbClubOptionBuyout !== "number" || !Number.isFinite(p.mlbClubOptionBuyout)) p.mlbClubOptionBuyout = 0;
+  if (typeof p.mlbDeferredBalance !== "number" || !Number.isFinite(p.mlbDeferredBalance)) p.mlbDeferredBalance = 0;
+  if (typeof p.mlbDeferredAnnualAmount !== "number" || !Number.isFinite(p.mlbDeferredAnnualAmount)) p.mlbDeferredAnnualAmount = 0;
+  if (typeof p.mlbDeferredRatio !== "number" || !Number.isFinite(p.mlbDeferredRatio)) p.mlbDeferredRatio = 0;
+  if (typeof p.mlbBuyoutGuaranteedYears !== "number" || !Number.isFinite(p.mlbBuyoutGuaranteedYears)) p.mlbBuyoutGuaranteedYears = 0;
+  if (typeof p.mlbBuyoutGuaranteedAnnual !== "number" || !Number.isFinite(p.mlbBuyoutGuaranteedAnnual)) p.mlbBuyoutGuaranteedAnnual = 0;
+  if (typeof p.mlbBuyoutRetiredSettlement !== "number" || !Number.isFinite(p.mlbBuyoutRetiredSettlement)) p.mlbBuyoutRetiredSettlement = 0;
+  return p;
 }
 
 function addMinorLevelStatDelta(beforeSnap, afterObj) {

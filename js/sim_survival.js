@@ -321,6 +321,10 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
         log: `<span style="color: #b7791f; font-weight: bold; font-size: 14px;">💐 【功労者・引退勧告受諾】 ${teamDisp}の引退勧告を受け入れ「${scLegend}」への転身を決断し、満員のファンに惜しまれながら現役を引退しました。</span><br>`
       };
     }
+    if (player.hasFutureCoachPromise) {
+      player.hasFutureCoachPromise = false;
+      player._declinedCoachPromiseTeamKey = player.teamKey;
+    }
     recordCareerHighlight(`🔥 ${teamDisp}の引退勧告を固辞し、現役続行を懸けて自由契約を選択。`);
     await showAlertModal(
       "🔥 引退勧告を固辞・自由契約へ",

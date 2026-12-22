@@ -1646,30 +1646,55 @@ function evaluateNpbFarmExpRelease(p = player, c2 = {}, opts = {}) {
     }
   }
 
-  if (farmExpYearNo >= 2 && agePlayed >= 25) {
-    return {
-      isReleased: true,
-      isRetentionLine: false,
-      cutProb: 1.0,
-      reason: `${agePlayed}歳でNPB2軍参入球団での在籍${farmExpYearNo}年目を迎え、NPB12球団入り・復帰には至らず構想外判断`
-    };
-  }
-  if (agePlayed >= 28 && farmExpYearNo >= 1) {
-    // 28〜31歳の1年目で2軍エース・主力級（isRetentionLine）の好成績を残した場合は残留を認める
-    if (!(farmExpYearNo === 1 && agePlayed <= 31 && isRetentionLine)) {
+  if (isProNpbExp) {
+    // 元NPB実績組：2軍主力級（isRetentionLine）の成績を残していれば、35歳以下・在籍2年目までは確実残留。
+    // 36〜38歳や在籍3年目でも好成績なら即強制クビにせず下の年齢・在籍年数判定へ流す（高山俊・陽岱鋼型）。
+    if (isRetentionLine) {
+      if (agePlayed <= 35 && farmExpYearNo <= 2) {
+        return { isReleased: false, isRetentionLine: true, cutProb: 0, reason: "" };
+      }
+      if (agePlayed >= 39 || farmExpYearNo >= 4) {
+        return {
+          isReleased: true,
+          isRetentionLine: false,
+          cutProb: 1.0,
+          reason: `${agePlayed}歳・在籍${farmExpYearNo}年目を迎え、NPB2軍参入球団の世代交代・契約満了による退団判断`
+        };
+      }
+    } else if ((agePlayed >= 32 && (isPoorPerf || farmExpYearNo >= 2)) || (agePlayed >= 35 && farmExpYearNo >= 1)) {
       return {
         isReleased: true,
         isRetentionLine: false,
         cutProb: 1.0,
-        reason: `${agePlayed}歳で1年以内にNPB復帰に至らず、NPB2軍参入球団の契約満了・退団判断`
+        reason: `${agePlayed}歳でNPB復帰へのアピール・主力水準に届かず、NPB2軍参入球団の契約満了・退団判断`
       };
     }
-  }
-  if (agePlayed <= 22) {
-    isRetentionLine = true;
-  }
-  if (isRetentionLine) {
-    return { isReleased: false, isRetentionLine: true, cutProb: 0, reason: "" };
+  } else {
+    if (farmExpYearNo >= 2 && agePlayed >= 25) {
+      return {
+        isReleased: true,
+        isRetentionLine: false,
+        cutProb: 1.0,
+        reason: `${agePlayed}歳でNPB2軍参入球団での在籍${farmExpYearNo}年目を迎え、NPB12球団入りには至らず構想外判断`
+      };
+    }
+    if (agePlayed >= 28 && farmExpYearNo >= 1) {
+      // 非NPB出身でも28〜31歳の1年目で2軍主力級（isRetentionLine）なら残留を認める
+      if (!(farmExpYearNo === 1 && agePlayed <= 31 && isRetentionLine)) {
+        return {
+          isReleased: true,
+          isRetentionLine: false,
+          cutProb: 1.0,
+          reason: `${agePlayed}歳で1年以内にNPB入りに至らず、NPB2軍参入球団の契約満了・退団判断`
+        };
+      }
+    }
+    if (agePlayed <= 22) {
+      isRetentionLine = true;
+    }
+    if (isRetentionLine) {
+      return { isReleased: false, isRetentionLine: true, cutProb: 0, reason: "" };
+    }
   }
 
   let cutProb = 0;

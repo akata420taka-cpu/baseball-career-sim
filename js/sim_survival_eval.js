@@ -157,12 +157,42 @@ function checkSenryokugai() {
   const curEra1 = player.isPitcher ? getSurvivalEra(c1Cur) : NaN;
   const curBatRates1 = player.isPitcher ? { avg: 0, ops: 0 } : getSurvivalBatRates(c1Cur);
   const curPa1 = player.isPitcher ? 0 : calcSurvivalPA(c1Cur);
+  const isTwoWayCut = typeof isTwoWayActive === "function" && isTwoWayActive(player);
+  const twBat1Cut = isTwoWayCut && typeof getTwoWayBatSeasonMetrics === "function"
+    ? getTwoWayBatSeasonMetrics(player, player.batCurrent1)
+    : null;
+  const twBat2Cut = isTwoWayCut && typeof getTwoWayBatSeasonMetrics === "function"
+    ? getTwoWayBatSeasonMetrics(player, player.batCurrent2)
+    : null;
+  const isTwoWay1stBatProtected = Boolean(
+    twBat1Cut && (
+      (twBat1Cut.pa >= 80 && twBat1Cut.ops >= 0.680)
+      || (twBat1Cut.pa >= 150 && twBat1Cut.ops >= 0.640)
+    )
+  );
+  const isTwoWayYoungBatProspect = Boolean(
+    twBat1Cut && curAgeCut <= 26 && (
+      twBat1Cut.batOvr >= 58
+      || (twBat2Cut && twBat2Cut.pa >= 150 && twBat2Cut.ops >= 0.760)
+    )
+  );
+  const applyTwoWayForeignCutGuard = (prob) => {
+    if (!isTwoWayCut || prob <= 0) return prob;
+    let pOut = prob;
+    if (isTwoWay1stBatProtected) {
+      pOut = Math.round(pOut * 0.25);
+      if (twBat1Cut.pa >= 200 && twBat1Cut.ops >= 0.780) pOut = Math.min(pOut, 10);
+    } else if (isTwoWayYoungBatProspect) {
+      pOut = Math.round(pOut * 0.25);
+    }
+    return pOut;
+  };
   const foreignAgePenalty = curAgeCut >= 35 ? Math.min(32, (curAgeCut - 34) * 8) : 0;
   let foreignDeclineCutBonus = 0;
   if (curAgeCut >= 35 && Array.isArray(player.history) && player.history.length > 0) {
     const prevH = player.history[player.history.length - 1];
     if (prevH && prevH.stats1) {
-      const curOvrNow = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 50;
+      const curOvrNow = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 50);
       const ovrDropped = typeof prevH.ovr === "number" && curOvrNow < prevH.ovr;
       if (player.isPitcher) {
         const prevEraCut = getSurvivalEra(prevH.stats1);
@@ -193,7 +223,8 @@ function checkSenryokugai() {
       bubbleMin: 50, bubbleMax: 65, bubbleAgeMult: 0.2, bubbleBonus: 0,
       poorMax: 95, poorAgeAdd: 2
     });
-    return Math.random() * 100 < npbForeignCutProb;
+    const guardedNpbForeignProb = applyTwoWayForeignCutGuard(npbForeignCutProb);
+    return Math.random() * 100 < guardedNpbForeignProb;
   }
 
   if (player.leagueMode === "KBO" && (typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, "KBO"))) {
@@ -212,7 +243,8 @@ function checkSenryokugai() {
       bubbleMin: 44, bubbleMax: 60, bubbleAgeMult: 0.15, bubbleBonus: hasSubBattle ? 6 : 0,
       poorMax: 94, poorAgeAdd: 0
     });
-    return Math.random() * 100 < kboCutProb;
+    const guardedKboCutProb = applyTwoWayForeignCutGuard(kboCutProb);
+    return Math.random() * 100 < guardedKboCutProb;
   }
   if (player.leagueMode === "CPBL" && !player.isIkusei && (typeof isForeignPlayerInLeague !== "function" || isForeignPlayerInLeague(player, "CPBL"))) {
     // 🇹🇼 CPBL外国人枠（支配下洋將）：831大限＋オフ査定（投高基準）
@@ -236,8 +268,13 @@ function checkSenryokugai() {
       else if (foreignW0C >= 2.0) cpblCutProb = 0;
     }
     if (cpblCutProb > 0) cpblCutProb = Math.min(96, cpblCutProb + foreignAgePenalty + foreignDeclineCutBonus);
-    else if (foreignDeclineCutBonus > 0 && Math.random() * 100 < foreignDeclineCutBonus) return true;
+    else if (foreignDeclineCutBonus > 0 && !isTwoWay1stBatProtected && Math.random() * 100 < applyTwoWayForeignCutGuard(foreignDeclineCutBonus)) return true;
+    cpblCutProb = applyTwoWayForeignCutGuard(cpblCutProb);
     return cpblCutProb > 0 && (Math.random() * 100 < cpblCutProb);
+  }
+  if (isTwoWay1stBatProtected) {
+    player.benchStreakYears = 0;
+    return false;
   }
   if (proYr <= 1) return false;
 
@@ -290,7 +327,10 @@ function checkSenryokugai() {
   }
 
   const keys = getStatKeys(player.isPitcher);
-  const avgStat = Math.floor(keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length);
+  const rawAvgStat = Math.floor(keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length);
+  const avgStat = isTwoWayCut && typeof getEffectivePlayerOvr === "function"
+    ? Math.max(rawAvgStat, getEffectivePlayerOvr(player))
+    : rawAvgStat;
   let fireProb = 0;
 
   const isCpblLocalCut = player.leagueMode === "CPBL";
@@ -416,7 +456,7 @@ function checkSenryokugai() {
 
   // NPB中堅期（26〜32歳）の見極め・世代交代圧（年齢×出場不足×通算実績薄の連続グラデーション）
   if (player.age >= 26 && player.age <= 32) {
-    const ovrCutMid = typeof getPlayerOvr === "function" ? getPlayerOvr(player) : Math.round(avgStat);
+    const ovrCutMid = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : Math.round(avgStat));
     const ageRampMid = clamp01Cut((player.age - 25) / 6);
     const shortageMid = clamp01Cut(1 - usageRatioCut);
     if (shortageMid > 0.05) {
@@ -614,7 +654,10 @@ function checkSenryokugai() {
     fireProb = Math.min(fireProb, 15);
   }
 
-  const smoothFireProb = Math.max(0, Math.min(98, (fireProb - 18) * 1.15));
+  let smoothFireProb = Math.max(0, Math.min(98, (fireProb - 18) * 1.15));
+  if (isTwoWayYoungBatProspect) {
+    smoothFireProb = Math.round(smoothFireProb * 0.25);
+  }
   if (isNpbYoungSuppressProtected) {
     const suppressedProb = Math.max(0, Math.min(12, Math.round(smoothFireProb * 0.22)));
     return suppressedProb > 0 && (Math.random() * 100 < suppressedProb);
@@ -721,7 +764,7 @@ function classifyNpbReleaseTier(p = player) {
   const avgStat = keys.length > 0
     ? keys.reduce((acc, k) => acc + (p?.stats?.[k] || 0), 0) / keys.length
     : 45;
-  const rawOvr = typeof getPlayerOvr === "function" ? getPlayerOvr(p) : Math.round(avgStat);
+  const rawOvr = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(p) : (typeof getPlayerOvr === "function" ? getPlayerOvr(p) : Math.round(avgStat));
   let ovr = rawOvr;
   if (!isP && p?.stats) {
     const st = p.stats;

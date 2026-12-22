@@ -368,11 +368,39 @@ async function openTeamPetitionModal(fromReview = false) {
     const keys = getStatKeys(player.isPitcher);
     const avgStat = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
 
+    if (player.isPitcher && !player.convertedFromPitcher && !player.hiddenBatterProfile && typeof normalizeTwoWayAndConvertFields === "function") {
+      normalizeTwoWayAndConvertFields(player);
+    }
+
     if (player.isPitcher) {
       const role = player.pitcherRole || "SP";
       if (role !== "SP") choices.push({ label: "⚾ 先発ローテーションへの転向を直訴する（目安: スタミナ52・信頼度55以上）", value: "role_SP" });
       if (role !== "RP") choices.push({ label: "🛡️ 中継ぎ（セットアッパー）への転向を直訴する（目安: 信頼度48以上）", value: "role_RP" });
       if (role !== "CP") choices.push({ label: "🔥 抑え（守護神）への抜擢・転向を直訴する（目安: 信頼度68・平均能力55以上）", value: "role_CP" });
+
+      const twoWayActivePet = typeof isTwoWayActive === "function" && isTwoWayActive(player);
+      const curAgePet = player.age || 25;
+      const curCalYearPet = player.calendarYear || 2026;
+      const hbpPet = player.hiddenBatterProfile;
+      if (!twoWayActivePet
+        && !player.convertedFromPitcher
+        && player.twoWayStatus !== "PAUSED_PITCH_ONLY"
+        && curAgePet <= 27
+        && curCalYearPet >= (player.twoWayPetitionCooldownUntilYear || 0)
+        && hbpPet
+        && (hbpPet.tier === "S" || hbpPet.tier === "A")) {
+        choices.push({ label: "⚡ 二刀流への挑戦を直訴する", value: "req_two_way" });
+      }
+      if (!twoWayActivePet
+        && !player.convertedFromPitcher
+        && curAgePet >= 20
+        && curAgePet <= 28
+        && curCalYearPet >= (player.convertOfferCooldownUntilYear || 0)) {
+        choices.push({ label: "⚾ 野手への完全転向を直訴する", value: "req_convert_batter" });
+      }
+      if (twoWayActivePet) {
+        choices.push({ label: "🔄 二刀流の終了（投手専念／野手専念）を申し出る", value: "req_end_two_way" });
+      }
     } else {
       const curSubs = getSubPositions(player);
       const maxSubSlots = typeof getMaxSubPositionSlots === "function" ? getMaxSubPositionSlots(player) : 3;
@@ -562,6 +590,50 @@ async function openTeamPetitionModal(fromReview = false) {
       }
       resTitle = `${toIcon} 打席変更が承認されました！`;
       resMsg = `監督・打撃コーチの了承を得て、${fromLbl}から【${toLbl}】への転向が決定しました！\n（※来季1年間は適応期間となります）`;
+    } else if (action === "req_end_two_way") {
+      const targetPosKeyEnd = (player.batPosKey && player.batPosKey !== "DH")
+        ? player.batPosKey
+        : ((player.hiddenBatterProfile && player.hiddenBatterProfile.preferredPosKey) || "OF");
+      const targetPosNameEnd = (typeof posData !== "undefined" && posData[targetPosKeyEnd] && !posData[targetPosKeyEnd].isPitcher)
+        ? posData[targetPosKeyEnd].name
+        : "外野手";
+      const endMode = await triggerEvent({
+        title: "🔄 二刀流の終了（専念切替）の申し出",
+        text: `現在の二刀流登録を終了し、投手専念または野手（${targetPosNameEnd}）専念へ切り替えることを球団・監督へ申し出ます。\nどちらの道へ専念しますか？\n（※野手専念への完全転向は元に戻せません）`,
+        choices: [
+          { label: "⚾ 投手専念へ切り替える", value: "pitch_only" },
+          { label: `🏏 野手専念へ完全転向する（${targetPosNameEnd}）`, value: "batter_only" },
+          { label: "💬 やっぱり見送る（直訴権を消費しない）", value: null }
+        ]
+      });
+      if (!endMode) return false;
+
+      player.petitionUsedThisYear = true;
+      if (endMode === "pitch_only") {
+        player.isTwoWay = false;
+        player.twoWayStatus = "PAUSED_PITCH_ONLY";
+        recordCareerHighlight("⚾ 二刀流を終了し、投手専念への切り替えを決断。");
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight("二刀流を終了し投手専念へ切替", { priority: "S", type: "normal" });
+        }
+        resTitle = "⚾ 投手専念への切り替えが決定";
+        resMsg = "球団・監督との話し合いの末、二刀流登録を終了し【投手専念】としてマウンドに集中することが決定しました。";
+      } else {
+        if (fromReview) {
+          player._pendingConvertToBatter = { reason: "TWO_WAY_TO_BATTER", posKey: targetPosKeyEnd };
+        } else if (typeof convertPitcherToBatter === "function") {
+          convertPitcherToBatter(player, { reason: "TWO_WAY_TO_BATTER", posKey: targetPosKeyEnd });
+        }
+        const finalPosNameEnd = (!fromReview && player.posName) ? player.posName : targetPosNameEnd;
+        recordCareerHighlight(`🔄 二刀流を終了し、野手（${finalPosNameEnd}）専念へ完全転向！`);
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight(`二刀流を終了し野手（${finalPosNameEnd}）へ完全転向`, { priority: "S", type: "promotion" });
+        }
+        resTitle = `🏏 野手（${finalPosNameEnd}）専念への完全転向が決定！`;
+        resMsg = fromReview
+          ? `球団・監督の了承を得て、二刀流を終了し来季から【${finalPosNameEnd}】専念へ完全転向することが決定しました！（今季オフの契約処理完了後に野手登録へ切り替わります）`
+          : `球団・監督の了承を得て、二刀流を終了し【${finalPosNameEnd}】専念への完全転向が決定しました！これまで培ってきた打撃力を武器に新たな戦いが始まります。`;
+      }
     } else {
       player.petitionUsedThisYear = true;
     }
@@ -702,6 +774,95 @@ async function openTeamPetitionModal(fromReview = false) {
             ? `\n（目安: 監督信頼度68・平均能力55以上 / 現在: 信頼度${Math.round(player.managerTrust || 0)}・平均能力${Math.round(avgStat)}）`
             : `\n（目安: 監督信頼度48以上 / 現在: 信頼度${Math.round(player.managerTrust || 0)}）`);
         resMsg = `「現在のチーム編成と適性を考えると、もう少し今の役割で結果を出してほしい」と却下されました。${roleHint}`;
+      }
+    } else if (action === "req_two_way") {
+      if (!player.hiddenBatterProfile && typeof generateHiddenBatterProfile === "function") {
+        player.hiddenBatterProfile = generateHiddenBatterProfile(player);
+      }
+      const twProf = player.hiddenBatterProfile;
+      const twTier = twProf ? twProf.tier : "D";
+      const twAge = player.age || 25;
+      const twTrust = player.managerTrust ?? 50;
+      let twProb = 0;
+      if (twTier === "S" && twAge <= 25) {
+        twProb = twTrust >= 70 ? 0.90 : 0.75;
+      } else if (twTier === "S" && twAge >= 26 && twAge <= 27) {
+        twProb = twTrust >= 75 ? 0.65 : 0.45;
+      } else if (twTier === "A" && twAge <= 25 && twTrust >= 68) {
+        twProb = twTrust >= 80 ? 0.60 : 0.40;
+      }
+      const twApproved = twProb > 0 && Math.random() < twProb;
+      if (twProf) twProf.revealed = true;
+
+      if (twApproved) {
+        if (typeof activateMidCareerTwoWay === "function") {
+          activateMidCareerTwoWay(player, { origin: "MID_CAREER_PETITION" });
+        }
+        const batPosNameTw = (typeof posData !== "undefined" && posData[player.batPosKey]) ? posData[player.batPosKey].name : "外野手";
+        recordCareerHighlight(`⚡ 球団フロントへの直訴が認められ、途中からの二刀流（投手＆${batPosNameTw}）に挑戦決定！`);
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight("直訴により途中からの二刀流挑戦が決定", { priority: "S", type: "promotion" });
+        }
+        resTitle = "⚡ 二刀流への挑戦が正式承認されました！";
+        resMsg = `球団フロントと監督があなたの非凡な打撃センスを認め、異例の【途中からの二刀流挑戦】（野手起用目安：${batPosNameTw}）を正式に承認しました！\nマウンドと打席の双方で新たな伝説を切り拓きます。`;
+      } else {
+        player.twoWayPetitionCooldownUntilYear = (player.calendarYear || 2026) + 2;
+        resTitle = "❌ 二刀流挑戦の直訴は却下されました";
+        const twRejectDetail = (twTier === "A" && twAge <= 25 && twTrust < 68)
+          ? "「打撃センス自体は評価されたが、まずは投手として監督・首脳陣の信頼を勝ち取ることに専念せよ」"
+          : (twTier === "A" && twAge > 25)
+            ? "「打撃センス自体は評価されたが、この年齢から二刀流を両立させるリスクは大きすぎる。まずは投手に専念せよ」"
+            : "「打撃センス自体は評価されたが、投手としての負担とチーム編成を考えると今は認められない。まずは投手に専念せよ」";
+        resMsg = `${twRejectDetail}と球団フロント・監督から諭され、見送りとなりました。\n（※再直訴は2年後から可能になります）`;
+      }
+    } else if (action === "req_convert_batter") {
+      if (!player.hiddenBatterProfile && typeof generateHiddenBatterProfile === "function") {
+        player.hiddenBatterProfile = generateHiddenBatterProfile(player);
+      }
+      const convProf = player.hiddenBatterProfile;
+      const convTier = convProf ? convProf.tier : "D";
+      const tierProbMap = { S: 0.92, A: 0.78, B: 0.55, C: 0.30, D: 0.08 };
+      let convProb = tierProbMap[convTier] ?? 0.08;
+
+      const isFarmStalledPet = (player.proYear || 1) >= 2
+        && (evalPetStats.g || 0) < 10
+        && ((player.current2?.g || 0) >= 5 || (player.career1?.g || 0) < 15);
+      const hasArmInjuryHistPet = Boolean(
+        (player.tjSurgeryCount || 0) > 0
+        || player.hadMajorInjuryForComeback
+        || player._offseasonSurgeryApplied
+        || player.hasSevereInjurySequela
+        || (Array.isArray(player.seasonInjuryNames) && player.seasonInjuryNames.some(n => /肩|肘|トミー|UCL|関節唇/.test(String(n || ""))))
+      );
+      if (isFarmStalledPet || player.isIkusei || hasArmInjuryHistPet) {
+        convProb = Math.min(0.98, convProb + 0.18);
+      }
+      if (convProf) convProf.revealed = true;
+
+      const convApproved = Math.random() < convProb;
+      if (convApproved) {
+        const targetPosKeyConv = (convProf && convProf.preferredPosKey) || "OF";
+        const targetPosNameConv = (typeof posData !== "undefined" && posData[targetPosKeyConv] && !posData[targetPosKeyConv].isPitcher)
+          ? posData[targetPosKeyConv].name
+          : "外野手";
+        if (fromReview) {
+          player._pendingConvertToBatter = { reason: "PETITION", posKey: targetPosKeyConv };
+        } else if (typeof convertPitcherToBatter === "function") {
+          convertPitcherToBatter(player, { reason: "PETITION", posKey: targetPosKeyConv });
+        }
+        const finalPosNameConv = (!fromReview && player.posName) ? player.posName : targetPosNameConv;
+        recordCareerHighlight(`🔄 投手から野手（${finalPosNameConv}）へ完全転向！`);
+        if (typeof recordSeasonHighlight === "function") {
+          recordSeasonHighlight(`投手から野手（${finalPosNameConv}）へ完全転向`, { priority: "S", type: "promotion" });
+        }
+        resTitle = `⚾ 野手（${finalPosNameConv}）への完全転向が承認されました！`;
+        resMsg = fromReview
+          ? `球団・首脳陣があなたの野手としての可能性と覚悟を認め、来季から【${finalPosNameConv}】へ完全転向することが決定しました！（今季オフの契約処理完了後に野手登録へ切り替わります）`
+          : `球団・首脳陣があなたの野手としての可能性と覚悟を認め、投手から【${finalPosNameConv}】への完全転向が決定しました！過去の投手実績を胸に、野手として新たなキャリアを切り拓きます。`;
+      } else {
+        player.convertOfferCooldownUntilYear = (player.calendarYear || 2026) + 2;
+        resTitle = "❌ 野手転向の直訴は却下されました";
+        resMsg = "「投手としての可能性をまだ諦める段階ではない。今はマウンドで結果を残すことに集中してほしい」と球団・監督から引き留められ、転向は見送りとなりました。\n（※再直訴は2年後から可能になります）";
       }
     } else if (action === "req_posting") {
       const postRes = evaluatePostingPetitionApproval(player);
@@ -1560,6 +1721,11 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
           player.mlbOptOutYear = !isSplitCamp ? 1 : 0;
           player.mlbOptOutAfterYear1 = !isSplitCamp;
           player.hasMlbNoTradeClause = false;
+          player.hasMlbClubOption = false;
+          player.mlbClubOptionSalary = 0;
+          player.mlbClubOptionBuyout = 0;
+          player.mlbDeferredAnnualAmount = 0;
+          player.mlbDeferredRatio = 0;
           player.hasNoTradeClause = false;
           player.salary = campMinorSal;
           player.contractYearsLeft = 1;
@@ -1972,6 +2138,11 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
   player.mlbOptOutAfterYear1 = Boolean(chosen.mlbOptOutAfterYear1 || chosen.optOutYear === 1);
   player.hasMlbNoTradeClause = Boolean(chosen.hasNTC);
   player.hasNoTradeClause = Boolean(chosen.hasNTC);
+  player.hasMlbClubOption = Boolean(chosen.hasClubOption);
+  player.mlbClubOptionSalary = chosen.hasClubOption ? (chosen.clubOptionSalary || 0) : 0;
+  player.mlbClubOptionBuyout = chosen.hasClubOption ? (chosen.clubOptionBuyout || 0) : 0;
+  player.mlbDeferredAnnualAmount = chosen.isDeferredContract ? (chosen.deferredAnnualAmount || 0) : 0;
+  player.mlbDeferredRatio = chosen.isDeferredContract ? (chosen.deferredRatio || 0) : 0;
   player.nriOptOutCheckedThisYear = false;
   initMLBAdaptationProfile();
   player.teamKey = chosen.teamKey;
