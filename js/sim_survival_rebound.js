@@ -103,7 +103,7 @@ async function simulateWinterLeagueAppeal(p = player) {
   const hasKboForeignPedigreeWL = (player.career1?.g || 0) >= 1 || (player.career1?.ipOuts || 0) >= 3
     || (typeof getMlbMinorLevel === "function" && getMlbMinorLevel(player) === "3A")
     || Boolean(player.hasPlayedNPB || player.hasPlayedKBO || player.hasPlayedCPBL)
-    || avgStat >= 60;
+    || ovr >= 60;
   ["MLB", "NPB", "KBO", "CPBL"].forEach(lg => {
     if (lg === "KBO" && hc !== "KR" && hc !== "JP" && hc !== "TW" && !hasKboForeignPedigreeWL) return;
     if (lg !== "MLB" && calculateCrossLeagueOfferChance(p, lg, wlCtx) === 0) return;

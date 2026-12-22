@@ -1614,8 +1614,10 @@ function isMlbSuperTwoQualified(p = player) {
     : ((typeof p.mlbSeasonServiceDays === "number" && p.mlbSeasonServiceDays > 0)
       ? p.mlbSeasonServiceDays
       : (typeof p.mlbLastSeasonServiceDays === "number" ? p.mlbLastSeasonServiceDays : 0));
-  // 2026年公式境界：サービスタイム2.133年（477日）以上〜3.000年未満 かつ 前年86日以上
-  return days >= 477 && days < 516 && lastDays >= 86;
+  // 年次変動する上位22%境界（2.126〜2.138年＝470〜482日）〜3.000年未満 かつ 前年86日以上
+  const calYr = Number(p.calendarYear) || 2026;
+  const cutoffDays = 470 + (((calYr * 7 + 3) % 13 + 13) % 13);
+  return days >= cutoffDays && days < 516 && lastDays >= 86;
 }
 
 function calculateMLBContractUpdate(playerObj, seasonStats1) {
@@ -1683,9 +1685,20 @@ function calculateMLBContractUpdate(playerObj, seasonStats1) {
         : (arbStep === 1 ? 18000 : (arbStep === 2 ? 28000 : 40000)))
       : 12000;
     const cutFloor20 = Math.max(12000, Math.round(prevBase * 0.80));
+    const curSeasonWarArb = getSeasonTotalWAR(playerObj, playerObj.calendarYear, "MLB", s1);
+    const ratchetMult = curSeasonWarArb >= 3.5 ? 1.12 : (curSeasonWarArb >= 2.0 ? 1.08 : (curSeasonWarArb >= 1.5 ? 1.05 : 0));
+    const ratchetFloor = (arbStep >= 2 && ratchetMult > 0)
+      ? Math.round((prevBase * ratchetMult) / 500) * 500
+      : 0;
     const rawTargetArb = Math.round((marketVal * arbRatio) / 500) * 500;
-    const nextArbSal = Math.min(arbStepCap, Math.max(12000, arbStepFloor, cutFloor20, rawTargetArb));
-    const arbNote = wWAR >= 4.5 ? "主力・タイトル級大昇給" : (wWAR >= 2.5 ? "主力定着・昇給" : (nextArbSal <= cutFloor20 && rawTargetArb < prevBase ? "20%減額下限適用" : "堅実査定"));
+    const nextArbSal = Math.min(arbStepCap, Math.max(12000, arbStepFloor, cutFloor20, ratchetFloor, rawTargetArb));
+    const arbNote = wWAR >= 4.5
+      ? "主力・タイトル級大昇給"
+      : (wWAR >= 2.5
+        ? "主力定着・昇給"
+        : (ratchetFloor > 0 && nextArbSal === Math.min(arbStepCap, ratchetFloor) && rawTargetArb < ratchetFloor
+          ? "前年実績ラチェット昇給"
+          : (nextArbSal <= cutFloor20 && rawTargetArb < prevBase ? "20%減額下限適用" : "堅実査定")));
 
     return {
       newSalary: nextArbSal,
@@ -2160,9 +2173,12 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
       let hearingNote = "";
       if (arbRes.isArbitration) {
         player.mlbArbCount = (player.mlbArbCount || 0) + 1;
-        if (Math.random() < 0.30) {
+        if (Math.random() < 0.18) {
           const clubOffer = Math.max(12000, Math.round((newSalary * 0.88) / 500) * 500);
           const playerAsk = Math.round((newSalary * 1.15) / 500) * 500;
+          const midpointSal = Math.max(clubOffer, Math.round(((clubOffer + playerAsk) * 0.49) / 500) * 500);
+          const arbTmProf = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(player.teamKey, player) : { marketTier: "MID" };
+          const isFileAndTrialClub = arbTmProf.marketTier === "SMALL" ? (Math.random() < 0.55) : (Math.random() < 0.25);
           if (playerAsk > clubOffer) {
             const w0H = getSeasonTotalWAR(player, player.calendarYear, "MLB", c);
             const w1H = getSeasonTotalWAR(player, (player.calendarYear || 2026) - 1, "MLB");
@@ -2179,37 +2195,46 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
               warTrendItems: arbWarTrend,
               evalChips: [
                 { label: `市場価値の${Math.round((arbRes.arbRatio || 0.3) * 100)}%査定`, tone: "neutral" },
+                ...(isFileAndTrialClub ? [{ label: "File-and-Trial球団（歩み寄り不可）", tone: "down" }] : [{ label: "中間値歩み寄り可", tone: "up" }]),
                 ...(tBonusH > 0 ? [{ label: "タイトル獲得評価+", tone: "special" }] : []),
                 ...(injPenH > 0 ? [{ label: `離脱${player.seasonInjuryGames}試合`, tone: "down" }] : [])
               ],
               extraNotes: [
-                `球団提示額：${formatMoney(clubOffer)}円 ／ 選手希望額：${formatMoney(playerAsk)}円`,
-                "※公聴会（完全二者択一）に持ち込むと、第三者パネルがどちらか一方の額のみを裁定します。"
+                `球団提示額：${formatMoney(clubOffer)}円 ／ 選手希望額：${formatMoney(playerAsk)}円${!isFileAndTrialClub ? ` ／ 歩み寄り中間案：${formatMoney(midpointSal)}円` : ""}`,
+                "※公聴会（完全二者択一）に持ち込むと第三者パネルが一方のみを裁定し、球団との関係悪化（監督信頼-3）が生じます。"
               ]
             });
+            const arbChoices = [];
+            if (!isFileAndTrialClub && midpointSal > clubOffer) {
+              arbChoices.push({ label: `🤝 中間案（${formatMoney(midpointSal)}円）で歩み寄り合意し公聴会を回避する`, value: "midpoint" });
+            } else {
+              arbChoices.push({ label: `🤝 球団提示額（${formatMoney(clubOffer)}円）で公聴会を回避し合意する`, value: "settle" });
+            }
+            arbChoices.push({ label: `⚖️ 公聴会（Arbitration Hearing）で勝負する（勝てば ${formatMoney(playerAsk)}円 / 負ければ ${formatMoney(clubOffer)}円・信頼-3）`, value: "hearing" });
             const arbChoice = await triggerEvent({
               title: "⚖️ 【MLB】年俸調停公聴会（Arbitration Hearing）",
               policyKey: "contract_multi_year",
               forceShow: true,
-              text: `📊 年俸調停（${arbRes.arbStep}回目・加重WAR ${(arbRes.wWAR || 0).toFixed(1)}）：市場価値換算${formatMoney(arbRes.marketVal || 0)}円 × ${Math.round((arbRes.arbRatio || 0.3) * 100)}% ➔ 基準額${formatMoney(newSalary)}円\n\n・球団提示額：${formatMoney(clubOffer)}円\n・選手希望額：${formatMoney(playerAsk)}円\n\n※公聴会（完全二者択一）に持ち込むと、第三者パネルがどちらか一方の額のみを裁定します。`,
+              text: `📊 年俸調停（${arbRes.arbStep}回目・加重WAR ${(arbRes.wWAR || 0).toFixed(1)}）：市場価値換算${formatMoney(arbRes.marketVal || 0)}円 × ${Math.round((arbRes.arbRatio || 0.3) * 100)}% ➔ 基準額${formatMoney(newSalary)}円\n\n・球団提示額：${formatMoney(clubOffer)}円\n・選手希望額：${formatMoney(playerAsk)}円${!isFileAndTrialClub ? `\n・歩み寄り中間案：${formatMoney(midpointSal)}円` : "\n（※File-and-Trial方針の球団のため中間値交渉なし）"}\n\n※公聴会（完全二者択一）に持ち込むと第三者パネルが一方のみを裁定し、球団との関係悪化（信頼-3）が生じます。`,
               html: arbModalHtml,
-              choices: [
-                { label: `🤝 球団提示額（${formatMoney(clubOffer)}円）で公聴会を回避し合意する`, value: "settle" },
-                { label: `⚖️ 公聴会（Arbitration Hearing）で勝負する（勝てば ${formatMoney(playerAsk)}円 / 負ければ ${formatMoney(clubOffer)}円）`, value: "hearing" }
-              ]
+              choices: arbChoices
             });
             if (arbChoice === "hearing") {
               const wonHearing = Math.random() < winProbH;
               newSalary = wonHearing ? playerAsk : clubOffer;
+              player.managerTrust = Math.max(10, (player.managerTrust || 50) - 3);
               hearingNote = wonHearing
-                ? ` ⚖️【調停公聴会 勝利！】希望額 ${formatMoney(playerAsk)}円が認められました！`
-                : ` ⚖️【調停公聴会 敗戦】球団提示額 ${formatMoney(clubOffer)}円で裁定されました。`;
+                ? ` ⚖️【調停公聴会 勝利！】希望額 ${formatMoney(playerAsk)}円が認められました！（球団関係やや悪化：信頼-3）`
+                : ` ⚖️【調停公聴会 敗戦】球団提示額 ${formatMoney(clubOffer)}円で裁定されました。（球団関係やや悪化：信頼-3）`;
               await showAlertModal(
                 "⚖️ 年俸調停（公聴会）結果",
-                `${wonHearing ? "🎉 選手側の提示額が認められました！（勝訴）" : "📉 球団側の提示額で裁定されました。（敗訴）"}\n\n・選手側提示額：${formatMoney(playerAsk)}円\n・球団側提示額：${formatMoney(clubOffer)}円\n・勝敗：${wonHearing ? "勝利（選手主張採用）" : "敗戦（球団提示採用）"}\n・確定年俸：${formatMoney(newSalary)}円`,
+                `${wonHearing ? "🎉 選手側の提示額が認められました！（勝訴）" : "📉 球団側の提示額で裁定されました。（敗訴）"}\n\n・選手側提示額：${formatMoney(playerAsk)}円\n・球団側提示額：${formatMoney(clubOffer)}円\n・勝敗：${wonHearing ? "勝利（選手主張採用）" : "敗戦（球団提示採用）"}\n・確定年俸：${formatMoney(newSalary)}円\n（※公聴会での査定応酬により球団・首脳陣との関係がわずかに悪化：信頼-3）`,
                 "結果を確認して進む",
                 { policyKey: "contract_multi_year", forceShow: true }
               );
+            } else if (arbChoice === "midpoint") {
+              newSalary = midpointSal;
+              hearingNote = ` 🤝【調停回避・中間案合意】${formatMoney(midpointSal)}円で円満合意。`;
             } else {
               newSalary = clubOffer;
               hearingNote = ` 🤝【調停回避合意】${formatMoney(clubOffer)}円で合意。`;

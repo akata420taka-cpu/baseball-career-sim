@@ -106,7 +106,7 @@ async function startHighSchool(options = {}) {
       } else if (wModVal < 0) {
         maxPotCap = isPhysWeak ? (isGenius ? 62 : 54) : (isGenius ? 76 : 66);
       }
-      potentials[key] = Math.max(minPotFloor, Math.min(maxPotCap, pot));
+      potentials[key] = Math.min(100, Math.max(initStats[key], minPotFloor, Math.min(maxPotCap, pot)));
     });
 
     const rndCurve = Math.random() * 100;

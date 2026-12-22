@@ -7333,7 +7333,21 @@ function updateUI() {
       : [];
     const rawHistListB = Array.isArray(player.history) ? player.history : [];
     const histListB = player.convertedFromPitcher === true
-      ? rawHistListB.filter(h => !isPitcherHistoryRecord(h))
+      ? rawHistListB.reduce((arr, h) => {
+          if (!h) return arr;
+          if (!isPitcherHistoryRecord(h)) {
+            arr.push(h);
+          } else if (h.batStats1 && ((h.batStats1.g || 0) > 0 || (h.batStats1.ab || 0) > 0)) {
+            arr.push({
+              ...h,
+              stats1: h.batStats1,
+              posName: h.batPosName || "二刀流(打)",
+              war: typeof h.batWar === "number" ? h.batWar : undefined,
+              _isPreConvertTwoWayBat: true
+            });
+          }
+          return arr;
+        }, [])
       : rawHistListB;
     buildHistoryRowsWithSeasonTotals([...histListB, ...inProgressStintsB], false).forEach(h => {
       if (!h || !h.stats1) return;
@@ -7661,7 +7675,20 @@ function buildMinorRowsWithSeasonTotals(rawRows, isP) {
 function getFilteredMinorViewData(isP) {
   const rawHist = (player && player.history) ? player.history : [];
   const hist = (!isP && player && player.convertedFromPitcher === true)
-    ? rawHist.filter(h => !isPitcherHistoryRecord(h))
+    ? rawHist.reduce((arr, h) => {
+        if (!h) return arr;
+        if (!isPitcherHistoryRecord(h)) {
+          arr.push(h);
+        } else if (h.batStats2 && ((h.batStats2.g || 0) > 0 || (h.batStats2.ab || 0) > 0)) {
+          arr.push({
+            ...h,
+            stats2: h.batStats2,
+            posName: h.batPosName || "二刀流(打)",
+            _isPreConvertTwoWayBat: true
+          });
+        }
+        return arr;
+      }, [])
     : rawHist;
   const hasMidStints = Boolean(player && !player.isRetired && !player._inOffseasonWrap && Array.isArray(player.currentSeasonStints) && player.currentSeasonStints.length > 0);
   if (minorLevelFilter === "ALL") {
@@ -10651,7 +10678,8 @@ function renderLeagueSplitRows() {
     let rowsCount = 0;
     hist.forEach((h, idx) => {
       if (h.isSeasonTotalRow) return;
-      if (!isP && player.convertedFromPitcher === true && isPitcherHistoryRecord(h)) return;
+      const isPreConvTwBat1 = !isP && player.convertedFromPitcher === true && isPitcherHistoryRecord(h);
+      if (isPreConvTwBat1 && !(h.batStats1 && ((h.batStats1.g || 0) > 0 || (h.batStats1.ab || 0) > 0))) return;
       let rowLg = h.leagueMode;
       if (isMlbTeamName(h.teamName)) rowLg = "MLB";
       else if (isKboTeamName(h.teamName)) rowLg = "KBO";
@@ -10659,7 +10687,7 @@ function renderLeagueSplitRows() {
       else if (!rowLg) rowLg = "NPB";
       if (rowLg !== targetLg) return;
       rowsCount++;
-      const s = h.stats1 || {};
+      const s = (isPreConvTwBat1 ? h.batStats1 : h.stats1) || {};
       Object.keys(acc).forEach(k => { acc[k] += (s[k] || 0); });
       if (posAcc && (s.g || 0) > 0 && typeof mergeBatterPosGamesMaps === "function") {
         mergeBatterPosGamesMaps(posAcc, getBatterPosGamesMap(s, h.posKey || "", h.posName || ""));
@@ -10750,7 +10778,8 @@ function renderLeagueSplitRows() {
       let titlesCount2 = 0;
       let rowsCount2 = 0;
       hist.forEach(h => {
-        if (!isP && player.convertedFromPitcher === true && isPitcherHistoryRecord(h)) return;
+        const isPreConvTwBat2 = !isP && player.convertedFromPitcher === true && isPitcherHistoryRecord(h);
+        if (isPreConvTwBat2 && !(h.batStats2 && ((h.batStats2.g || 0) > 0 || (h.batStats2.ab || 0) > 0))) return;
         let rowLg = h.leagueMode;
         if (h.leagueMode === "NPB_FARM_EXP") rowLg = "NPB_FARM_EXP";
         else if (isMlbTeamName(h.teamName)) rowLg = "MLB";
@@ -10758,7 +10787,7 @@ function renderLeagueSplitRows() {
         else if (isCpblTeamName(h.teamName)) rowLg = "CPBL";
         else if (!rowLg) rowLg = "NPB";
         if (rowLg !== targetLg) return;
-        const s2 = h.stats2 || {};
+        const s2 = (isPreConvTwBat2 ? h.batStats2 : h.stats2) || {};
         if ((s2.g || 0) === 0 && (s2.ab || 0) === 0 && (s2.ipOuts || 0) === 0) return;
         rowsCount2++;
         Object.keys(acc2).forEach(k => { acc2[k] += (s2[k] || 0); });

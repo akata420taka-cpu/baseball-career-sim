@@ -654,6 +654,72 @@ function checkSenryokugai() {
     fireProb = Math.min(fireProb, 15);
   }
 
+  // ポストシーズン（CS/日本シリーズ/MLB PS等）好投・活躍選手への戦力外プロテクト
+  if (fireProb > 0 && Array.isArray(player.psHistory) && player.psHistory.length > 0) {
+    const curYrPs = player.calendarYear || 0;
+    const curPsEntry = player.psHistory.find(e => e && e.year === curYrPs && e.stats);
+    const prevPsEntry = player.psHistory.find(e => e && e.year === (curYrPs - 1) && e.stats);
+    const evalPsProtectLevel = (entry) => {
+      if (!entry || !entry.stats) return 0;
+      const ps = entry.stats;
+      const hasMvp = Array.isArray(entry.titles) && entry.titles.some(t => /MVP/i.test(String(t)));
+      if (player.isPitcher) {
+        const ipO = ps.ipOuts || 0;
+        const eraPs = ipO > 0 ? ((ps.er || 0) * 27 / ipO) : 99;
+        if (hasMvp || (ipO >= 27 && eraPs <= 1.80)) return 2; // 絶対保護（当年）
+        if ((ipO >= 27 && eraPs <= 2.60) || (ipO >= 15 && eraPs <= 2.00 && ((ps.w || 0) >= 1 || (ps.sv || 0) >= 1 || (ps.hld || 0) >= 2))) return 1;
+      } else {
+        const abPs = ps.ab || 0;
+        const paPs = abPs + (ps.bb || 0) + (ps.hbp || 0) + (ps.sf || 0);
+        const tbPs = (ps.h || 0) + (ps.doubles || 0) + (ps.triples || 0) * 2 + (ps.hr || 0) * 3;
+        const obpPs = paPs > 0 ? ((ps.h || 0) + (ps.bb || 0) + (ps.hbp || 0)) / paPs : 0;
+        const slgPs = abPs > 0 ? tbPs / abPs : 0;
+        const opsPs = obpPs + slgPs;
+        if (hasMvp || (paPs >= 20 && opsPs >= 0.950)) return 2;
+        if ((paPs >= 16 && opsPs >= 0.820) || (ps.hr || 0) >= 2) return 1;
+      }
+      return 0;
+    };
+    const curPsLv = evalPsProtectLevel(curPsEntry);
+    const prevPsLv = evalPsProtectLevel(prevPsEntry);
+    if (curPsLv === 2) {
+      fireProb = Math.max(0, Math.round(fireProb * 0.55) - 8);
+    } else if (curPsLv === 1) {
+      fireProb = Math.max(0, Math.round(fireProb * 0.72) - 4);
+    } else if (prevPsLv >= 1) {
+      fireProb = Math.max(0, fireProb - 6);
+    }
+  }
+
+  // 育成から支配下昇格した直後のシーズン（1年目）で2軍好成績または1軍出場実績がある場合の戦力外軽減
+  if (
+    fireProb > 0
+    && player.leagueMode === "NPB"
+    && !player.isIkusei
+    && player.lastPromotedProYear
+    && (player.proYear || 1) <= player.lastPromotedProYear
+    && (player.age || 25) <= 30
+  ) {
+    const c2Promo = player.current2 || {};
+    let hasStrongFarmPromo = false;
+    if (player.isPitcher) {
+      const ipO2 = c2Promo.ipOuts || 0;
+      const era2 = ipO2 > 0 ? ((c2Promo.er || 0) * 27 / ipO2) : 99;
+      hasStrongFarmPromo = ipO2 >= 90 && era2 <= 3.10;
+    } else {
+      const ab2 = c2Promo.ab || 0;
+      const r2Promo = ab2 >= 120 && typeof calcRates === "function" ? calcRates(c2Promo) : null;
+      const ops2 = r2Promo ? (parseFloat(r2Promo.ops) || 0) : 0;
+      const avg2 = r2Promo ? (parseFloat(r2Promo.avg) || 0) : 0;
+      hasStrongFarmPromo = ab2 >= 120 && (ops2 >= 0.740 || avg2 >= 0.275 || (player.posKey === "C" && ops2 >= 0.700));
+    }
+    if (hasStrongFarmPromo) {
+      fireProb = Math.max(0, Math.round(fireProb * 0.50) - 8);
+    } else if ((c1Cur.g || 0) >= 15) {
+      fireProb = Math.max(0, Math.round(fireProb * 0.72) - 5);
+    }
+  }
+
   let smoothFireProb = Math.max(0, Math.min(98, (fireProb - 18) * 1.15));
   if (isTwoWayYoungBatProspect) {
     smoothFireProb = Math.round(smoothFireProb * 0.25);

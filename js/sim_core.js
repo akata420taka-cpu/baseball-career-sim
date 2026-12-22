@@ -1499,12 +1499,12 @@ function calculateBatterWARBreakdown(stats, p = player, leagueMode = "NPB") {
   // 2) 走塁得点価値
   const sb = stats.sb || 0;
   const cs = typeof stats.batterCs === "number" ? stats.batterCs : (isCatcherPos ? 0 : (stats.cs || 0));
-  const sbRuns = (sb * 0.18) - (cs * 0.42);
+  const sbRuns = (sb * 0.20) - (cs * 0.40);
   let gdpRuns = 0;
   if (pa >= 100) {
     gdpRuns = Math.max(-2.0, Math.min(2.0, ((pa / 600) * 8.5 - (stats.gdp || 0)) * 0.25));
   }
-  const ubrRuns = Math.max(-2.5, Math.min(2.5, (((s.speed || 50) - 55) * 0.06) * (g / baseGames)));
+  const ubrRuns = Math.max(-5.0, Math.min(5.0, (((s.speed || 50) - 55) * 0.11) * (g / baseGames)));
   const baseRunningRuns = sbRuns + gdpRuns + ubrRuns;
 
   // 3) 守備＋位置補正（DHはuzr=0＋DH位置補正）
@@ -2715,7 +2715,8 @@ function evaluateRetirementLegacy(p = player) {
       npbNote = npbVotePct > 0 ? `📋 NPB殿堂有力候補（最高得票率${npbVotePct.toFixed(1)}%・選外）` : "NPB殿堂有力候補";
     }
   }
-  const npbHof = { eligible: npbSeasons >= 5, inducted: npbInducted, meikyukai, meikyukaiSpecial, votePct: npbVotePct, statusText: npbNote };
+  const npbHofEligible = npbInducted || (npbSeasons >= 5 && (npbWar >= 5.0 || npbVotePct > 0 || (lgStats.NPB && ((lgStats.NPB.sv || 0) >= 50 || (lgStats.NPB.h || 0) >= 300 || (lgStats.NPB.w || 0) >= 20))));
+  const npbHof = { eligible: npbHofEligible, inducted: npbInducted, meikyukai, meikyukaiSpecial, votePct: npbVotePct, statusText: npbNote };
 
   // ③ KBO / CPBL レジェンド・殿堂認定
   const kboInducted = byLeague.KBO.seasons >= 8 && (reliever
@@ -4082,22 +4083,142 @@ function getCurrentTeamConsecutiveYears(p = player) {
   return Math.max(1, years.size);
 }
 
-function hasMlbTradeVetoRight(p = player) {
-  if (!p || p.leagueMode !== "MLB") return { canVeto: false, reason: "" };
+function hasMlbTradeVetoRight(p = player, targetTeamKey = null) {
+  if (!p || p.leagueMode !== "MLB") return { canVeto: false, type: "NONE", isLimited: false, reason: "" };
   const srvYears = getMlbServiceYears(p);
   const histYears = getCurrentTeamConsecutiveYears(p);
   const trackedYears = typeof p.mlbSameTeamYears === "number" ? Math.max(0, p.mlbSameTeamYears) : histYears;
   const teamConsYears = p.tradedMidSeasonThisYear ? 0 : trackedYears;
   const is10and5 = srvYears >= 10 && teamConsYears >= 5;
-  const hasNTC = Boolean(p.hasNoTradeClause || p.hasMlbNoTradeClause) ||
-    (p.mlbContractType === "MAJOR_GUARANTEED" && (p.isMultiYearContract || (p.contractYearsLeft || 0) >= 2) && (p.mlbMajorSalary || p.salary || 0) >= 200000);
+  const sal = p.mlbMajorSalary || p.salary || 0;
+  const yrsLeft = p.contractYearsLeft || 0;
+  const hasExplicitNTC = Boolean(p.hasNoTradeClause || p.hasMlbNoTradeClause);
+  const isQualifyingMulti = p.mlbContractType === "MAJOR_GUARANTEED" && (p.isMultiYearContract || yrsLeft >= 2);
+
   if (is10and5) {
-    return { canVeto: true, reason: `10-5ルール（MLB在籍${srvYears}年＆現球団連続${teamConsYears}年）` };
+    return {
+      canVeto: true,
+      type: "10_AND_5",
+      isLimited: false,
+      reason: `10-5ルール（MLB在籍${srvYears}年＆現球団連続${teamConsYears}年）`
+    };
   }
-  if (hasNTC) {
-    return { canVeto: true, reason: "大型契約のノートレード条項（NTC）" };
+
+  // フルNTC（超大型契約：年俸35億円以上または残5年以上のNTC付き契約）
+  const isFullNTC = (hasExplicitNTC && (sal >= 350000 || yrsLeft >= 5)) ||
+    (isQualifyingMulti && sal >= 350000);
+  if (isFullNTC) {
+    return {
+      canVeto: true,
+      type: "FULL_NTC",
+      isLimited: false,
+      reason: "大型契約の完全ノートレード条項（フルNTC）"
+    };
   }
-  return { canVeto: false, reason: "" };
+
+  // 限定NTC（10球団拒否リスト：中堅大型契約 20〜35億円帯または3〜4年NTC）
+  const isLimitedNTC = hasExplicitNTC || (isQualifyingMulti && sal >= 200000);
+  if (isLimitedNTC) {
+    if (!targetTeamKey) {
+      return {
+        canVeto: true,
+        type: "LIMITED_NTC",
+        isLimited: true,
+        onBlockedList: true,
+        reason: "限定ノートレード条項（10球団拒否リスト）"
+      };
+    }
+    const tProf = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(targetTeamKey, p) : { phase: "BALANCED", marketTier: "MID" };
+    // 現実の10球団拒否リスト傾向：再建・小市場球団はリスト入りしやすく、優勝候補ビッグマーケットはリスト外になりやすい
+    let blockProb = 0.35;
+    if (tProf.phase === "SELLER" || tProf.marketTier === "SMALL") blockProb = 0.55;
+    else if (tProf.phase === "BUYER" && tProf.marketTier === "BIG") blockProb = 0.20;
+    const onList = Math.random() < blockProb;
+    if (onList) {
+      return {
+        canVeto: true,
+        type: "LIMITED_NTC",
+        isLimited: true,
+        onBlockedList: true,
+        reason: "限定ノートレード条項（10球団拒否リスト該当）"
+      };
+    }
+    return {
+      canVeto: false,
+      type: "LIMITED_NTC",
+      isLimited: true,
+      onBlockedList: false,
+      reason: "限定NTC（移籍先は10球団拒否リスト外）"
+    };
+  }
+  return { canVeto: false, type: "NONE", isLimited: false, reason: "" };
+}
+
+function pickMlbTradeBuyerTeam(p, candidateKeys, isHighSalary = false) {
+  if (!candidateKeys || candidateKeys.length === 0) return null;
+  const weights = candidateKeys.map(t => {
+    const prof = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(t, p) : { phase: "BALANCED", marketTier: "MID" };
+    let w = 1.0;
+    if (isHighSalary) {
+      if (prof.marketTier === "BIG") w = 4.5;
+      else if (prof.marketTier === "MID") w = 2.2;
+      else w = 0.6;
+    } else {
+      if (prof.marketTier === "BIG") w = 2.5;
+      else if (prof.marketTier === "MID") w = 2.0;
+      else w = 1.4;
+    }
+    if (prof.phase === "BUYER") w *= 1.5;
+    return w;
+  });
+  const totalW = weights.reduce((a, b) => a + b, 0);
+  let r = Math.random() * totalW;
+  for (let i = 0; i < candidateKeys.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return candidateKeys[i];
+  }
+  return candidateKeys[candidateKeys.length - 1];
+}
+
+function evaluateMlbTradeFinancials(p, fromTeamKey, toTeamKey, isDeadline = true) {
+  const sal = p.mlbMajorSalary || p.salary || 0;
+  const yrsLeft = Math.max(1, p.contractYearsLeft || 1);
+  const isRental = Boolean(isDeadline && (p.contractYearsLeft || 0) <= 1);
+  const toProf = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(toTeamKey, p) : { marketTier: "MID", phase: "BUYER" };
+
+  // 売り手球団による年俸負担（Salary Retention / Cash Considerations）
+  // 2023年メッツのシャーザー・バーランダー放出等をモデルに、高額契約・複数年契約で発生
+  let retentionPct = 0;
+  let retainedTotal = 0;
+  const remainingScale = isDeadline ? (0.35 + Math.max(0, yrsLeft - 1)) : yrsLeft;
+  const remainingMoney = Math.round(sal * remainingScale);
+  const needsRetention = (sal >= 250000) || (yrsLeft >= 2 && sal >= 180000);
+  if (needsRetention) {
+    if (toProf.marketTier === "SMALL") {
+      retentionPct = Math.round((50 + Math.random() * 20) / 5) * 5; // 50〜70%
+    } else if (toProf.marketTier === "MID") {
+      retentionPct = Math.round((30 + Math.random() * 25) / 5) * 5; // 30〜55%
+    } else if (!isRental && sal >= 320000) {
+      retentionPct = Math.round((20 + Math.random() * 25) / 5) * 5; // BIG球団でも超高額複数年は20〜45%負担あり
+    }
+    if (retentionPct > 0) {
+      retainedTotal = Math.max(10000, Math.round((remainingMoney * (retentionPct / 100)) / 1000) * 1000);
+    }
+  }
+
+  // NTC/10-5破棄交渉の移籍ボーナス（Assignment Bonus：1.5億〜4.5億円規模）
+  const baseBonus = sal >= 350000 ? 35000 : (sal >= 250000 ? 25000 : 15000);
+  const waiverBonus = Math.round((baseBonus + Math.random() * 10000) / 5000) * 5000;
+  const waiverAcceptProb = toProf.marketTier === "BIG" ? 0.82 : (toProf.marketTier === "MID" ? 0.72 : 0.58);
+
+  return {
+    isRental,
+    retentionPct,
+    retainedTotal,
+    waiverBonus,
+    waiverAcceptProb,
+    buyerMarketTier: toProf.marketTier
+  };
 }
 
 function getMlbMinorLevel(p = player) {
@@ -5164,12 +5285,22 @@ function applyHiddenPotentialCapRelief(p = player) {
       p.potentials[k] = Math.max(minSafe, curPot - penalty);
     });
   }
+  syncPotentialsFloor(p);
 }
 
 /**
  * プロ入り後の正の成長量に掛ける裏補正倍率（隠れポテンシャル＋訳あり急回復ブースト）を返す。
  * 高卒は1年目を抑制して2〜6年目にじっくり大化け、大卒・社卒は育成猶予が短い分1年目から強く効かせる。
  */
+function syncPotentialsFloor(p = (typeof player !== "undefined" ? player : null)) {
+  if (!p || !p.stats || !p.potentials) return;
+  for (const k of Object.keys(p.stats)) {
+    if (typeof p.stats[k] === "number" && typeof p.potentials[k] === "number" && p.potentials[k] < p.stats[k]) {
+      p.potentials[k] = Math.min(100, p.stats[k]);
+    }
+  }
+}
+
 function getProHiddenGrowthMultiplier(p = player) {
   if (!p || (p.proYear || 0) < 1) return 1.0;
   const proYr = p.proYear || 1;
@@ -5285,7 +5416,8 @@ function getEffectiveDeclineStartAge(p = player, curveInfo = null) {
   const delay = (p && p.hiddenPotential === "SUPER_GEM")
     ? 2
     : ((p && p.hiddenPotential === "EARLY_CEILING") ? -1 : 0);
-  return baseDecline + delay;
+  const longevDelay = Math.max(0, Math.min(2, (p && p.longevityShiftYears) || 0));
+  return baseDecline + delay + longevDelay;
 }
 
 /**

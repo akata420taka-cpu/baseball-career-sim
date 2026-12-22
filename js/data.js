@@ -10,7 +10,19 @@ const APP_CHANGELOG = [
       "MLB契約に球団オプション（バイアウト付き）および後払い（繰り延べ払い）契約を導入し、Pre-Arb/調停期の延長契約・マイナー昇格ペース・早期リリース/強豪球団の壁を現実水準へ調整",
       "MLBのDFA・ウェーバーを1モーダル完結フローへ刷新し、CBA準拠のアウトライト拒否権（3年未満/3〜5年/5年以上）、残余保証年俸オフセット精算（引退時精算含む）、クレーム後28試合保護猶予、若手40人枠プロスペクト保護、順位/フェーズ連動のウェーバー移籍先、複数年ベテランのバイアウト判定を実装",
       "KBO/CPBL国内FA市場を現実準拠化（CPBLの年齢別年数キャップ・A級補償の壁/B級優遇、KBOの35〜37歳レジェンド/C級3〜4年契約、球団予算ウェイトによる移籍先選定）",
-      "MLB/NPB/3A/KBO/2A/CPBL/1A/Rのリーグ間レベル差およびMLB打撃・投球環境（BATTER_LEAGUE_ENV.MLB・投手上限値）を複数時代の移籍実例に基づき再調整し、リーグ階層差とMLBトップ層（MVP/サイ・ヤング級）の成績天井を両立"
+      "MLB/NPB/3A/KBO/2A/CPBL/1A/Rのリーグ間レベル差およびMLB打撃・投球環境（BATTER_LEAGUE_ENV.MLB・投手上限値）を複数時代の移籍実例に基づき再調整し、リーグ階層差とMLBトップ層（MVP/サイ・ヤング級）の成績天井を両立",
+      "リリーフ投手の1イニング全力投球・打順1巡目補正、守護神の勝敗バランス（同点サヨナラ勝ち／救援失敗時の敗戦率）と4月早期降格ガード、およびセットアッパーの代役セーブ機会を実装",
+      "MLBベース拡大/牽制制限に準拠した盗塁成功率の適正化、FanGraphs基準の守備位置補正（C +12.0 / SS +7.5 / 1B -12.0 / DH -17.0等）、および盗塁・走塁得点価値（wSB/UBR）のWAR連動を強化",
+      "MLB 7月末トレード・デッドライン＆オフに純レンタル移籍（QO対象外）・売り手球団の年俸負担（Salary Retention）・買い手マーケット重み付けを導入し、10-and-5／フルNTC／限定NTC（10球団拒否リスト）の3段階化および拒否権破棄ボーナス交渉を実装",
+      "国際大会を現実規定準拠化（WBC球数制限65/80/95球相当・3連投禁止・大会後開幕コンディション分岐・日韓台と米国の招集基準分離・捕手/若手剛腕枠新設、プレミア12のMLB非40人枠マイナー解禁・スーパーR3試合の全9試合制・勝率バランス調整）",
+      "ポストシーズン短期決戦を刷新（MLB先発の現代的早期継投4.1〜5.2回＆ブルペン連投強化・王手/最終戦のエース救援待機、MLB12球団制Bye揺らぎ＆NPB CS1位突破率8割準拠化、現代先発/守護神/セットアッパー対応のシリーズMVP基準改定）",
+      "MLB年俸調停・Pre-Arbボーナス・ノンテンダーを現実CBA準拠へ精緻化（調停2年目以降のWAR1.5+前年ラチェット昇給保護、公聴会発生率18%化＋中間案合意/File-and-Trial球団/信頼-3、Pre-Arb表彰枠＋WAR上位100人比例配分、スーパー2年次境界変動、ノンテンダー後の古巣再契約解禁）",
+      "表彰・タイトル選考を現代基準へ精緻化（MLBリリーフのサイ・ヤング賞をガニエ級超希少枠へ厳格化し最優秀救援賞[リベラ/ホフマン賞]を守護神へ解放、MLB新人王のCBAフルサービスタイム172日特例、投手GGの当季失策数/規定回連動）",
+      "加齢カーブの質的変化と延命シフトを実装（衰退期前半の技巧派シフトによる制球・変化球・選球眼・ミート微増、先発→リリーフ転向時の全力投球リバウンド[球速+2〜4・再転向時解除]、遊撃/二塁/捕手の加齢コンバート閾値現実化と低負荷転向時の延命クッション[+1〜2年・疲労軽減]）",
+      "実プレイ・大規模検証で判明した各種バグ・表示を修正（ウィンターリーグ挑戦時の未定義変数クラッシュ、二刀流から野手専念後の専念前打撃成績非表示、同一フォーム改造の重複出現、FA移籍時の指導者手形引き継ぎ漏れ、手術明け育成降格の理由誤表記・来季年俸表記、PS好投時の戦力外確率軽減、好投直後の投げ抹消抑制）",
+      "怪我期間・リハビリ日数・オフ自然回復量・WBC軽傷を全リーグ＆MLBマイナー階層の実効試合数比（MLB 162 / 3A 150 / 2A 138 / 1A 132 / DSL 78 / R 60 / KBO 144 / NPB 143 / NPBファーム参入 130 / CPBL 120 / 日本独立L 68）で統一スケーリングし、マイナー所属時の離脱消費ペースを実試合レートへ同期",
+      "日本独立Lの不具合・復帰挙動を修正（7月電撃NPB復帰時の前半戦成績保存・戦力外古巣球団の除外・育成復帰年俸240〜420万への適正化、元プロ経由時のproYear加算漏れ修正、0試合/負傷中のGCS MVP防止、seasonInjuryGamesリセット漏れ修正、潜在上限<現在値の逆転ガード追加）",
+      "育成・表彰・FA・殿堂資格のリアリズムを微調整（支配下昇格翌年の2軍好成績プロテクト、フレッシュオールスター1年目の選出条件適正化、育成再契約年俸の2軍成績連動[低迷時は現状維持]、優勝チームNPB MVPハードル引き上げ[mvpScore 54→60]、35歳以上NPB FA移籍オファー年俸の年齢ディスカウント強化、npbHof.eligibleの実績要件整理）"
     ]
   },
   {
@@ -1510,7 +1522,7 @@ const seasonEvents = [
             addTrust(15);
             return "痛みに耐えてグラウンドに立ち続け、鉄人ぶりが首脳陣から高く評価された！";
           }
-          player.injuryGamesLeft = 20 + Math.floor(Math.random() * 26);
+          player.injuryGamesLeft = scaleInjuryGames(20 + Math.floor(Math.random() * 26), 5);
           return `<span style="color:#c53030; font-weight:bold;">無理がたたり、故障を悪化させてしまった…！（全治${player.injuryGamesLeft}試合）</span>`;
         }
       },
@@ -1687,7 +1699,7 @@ const seasonEvents = [
             addFan(5);
             return "度胸満点のフルスイングで相手エースを粉砕！球場が大歓声に包まれた！";
           }
-          player.injuryGamesLeft = 10 + Math.floor(Math.random() * 11);
+          player.injuryGamesLeft = scaleInjuryGames(10 + Math.floor(Math.random() * 11), 3);
           return `<span style="color:#c53030; font-weight:bold;">内角球を避けきれず死球を受け、負傷離脱してしまった…！（全治${player.injuryGamesLeft}試合）</span>`;
         }
       },
@@ -2230,7 +2242,7 @@ const seasonEvents = [
             shiftCondition(-1);
             return "【成功】泥まみれになりながらメニューを完遂し、粘り強い姿勢が高く評価された！（疲労は残った）";
           }
-          player.injuryGamesLeft = 7 + Math.floor(Math.random() * 8);
+          player.injuryGamesLeft = scaleInjuryGames(7 + Math.floor(Math.random() * 8), 2);
           shiftCondition(-1);
           return `<span style="color:#c53030; font-weight:bold;">【失敗】オーバーワークで張りが出てしまい、大事をとって軽傷離脱となった…（全治${player.injuryGamesLeft}試合）。</span>`;
         }
@@ -2865,7 +2877,7 @@ const seasonEvents = [
             addFan(5);
             return "【成功】助走とリリースの噛み合いが良くなり、相手走者が二の足を踏む強肩を手に入れた！";
           }
-          player.injuryGamesLeft = 5 + Math.floor(Math.random() * 6);
+          player.injuryGamesLeft = scaleInjuryGames(5 + Math.floor(Math.random() * 6), 2);
           return `【失敗】遠投で無理な力を入れすぎ、肩の張りで${player.injuryGamesLeft}試合の離脱を余儀なくされた…。`;
         }
       },
@@ -4440,7 +4452,7 @@ const pitcherSeasonEvents = [
           }
           shiftCondition(-2);
           if (Math.random() < 0.50) {
-            player.injuryGamesLeft = 7 + Math.floor(Math.random() * 7);
+            player.injuryGamesLeft = scaleInjuryGames(7 + Math.floor(Math.random() * 7), 2);
             return `【失敗】連戦の疲労が限界を超え、肩肘の強い張りで${player.injuryGamesLeft}試合の離脱を余儀なくされてしまった…。`;
           }
           return "【失敗】疲労が抜けきらないまま強行して球威が上がらず、大きくコンディションを落としてしまった…。";
@@ -6257,6 +6269,36 @@ const INJURY_CATALOG = {
   }
 };
 
+function getEffectiveInjurySeasonGames(p = (typeof player !== "undefined" ? player : null), opts = {}) {
+  const target = p || (typeof player !== "undefined" ? player : null);
+  const mode = (opts && opts.leagueMode) || (target && target.leagueMode) || "NPB";
+  if (mode === "JP_INDIE") return 68;
+  if (mode === "CPBL") return 120;
+  if (mode === "NPB_FARM_EXP") return 130;
+  if (mode === "KBO") return 144;
+  if (mode === "MLB") {
+    const isMinor = Boolean(target && target.mlbRosterStatus === "MINORS");
+    if (isMinor && !(opts && opts.forceMajor)) {
+      const lv = typeof getMlbMinorLevel === "function" ? getMlbMinorLevel(target) : (target.mlbMinorLevel || "3A");
+      if (lv === "R") return 60;
+      if (lv === "DSL") return 78;
+      if (lv === "1A") return 132;
+      if (lv === "2A") return 138;
+      return 150;
+    }
+    return 162;
+  }
+  return 143;
+}
+
+function getInjuryDurationScale(p = (typeof player !== "undefined" ? player : null), opts = {}) {
+  return getEffectiveInjurySeasonGames(p, opts) / 143;
+}
+
+function scaleInjuryGames(baseNpbGames, minFloor = 1, p = (typeof player !== "undefined" ? player : null), opts = {}) {
+  return Math.max(minFloor, Math.round(baseNpbGames * getInjuryDurationScale(p, opts)));
+}
+
 function pickInjuryFromCatalog(p, severity, options = {}) {
   const isPitcher = Boolean(p && p.isPitcher);
   const sevKey = (severity === "LIGHT" || severity === "MODERATE" || severity === "SEVERE") ? severity : "LIGHT";
@@ -6295,24 +6337,24 @@ function pickInjuryFromCatalog(p, severity, options = {}) {
     }
   }
 
-  const seasonG = typeof getSeasonGames === "function" ? getSeasonGames() : 143;
-  const isJpIndie = Boolean(p && p.leagueMode === "JP_INDIE");
-  const indScale = isJpIndie ? (68 / 143) : 1.0;
+  const effSeasonG = getEffectiveInjurySeasonGames(p);
+  const durScale = effSeasonG / 143;
   let rawDays = 10;
   if (isOffseason && Array.isArray(picked.offRatioRange)) {
     const [lo, hi] = picked.offRatioRange;
-    rawDays = Math.round(seasonG * (lo + Math.random() * (hi - lo)));
+    rawDays = Math.round(effSeasonG * (lo + Math.random() * (hi - lo)));
   } else if (!isOffseason && Array.isArray(picked.seasonRatioRange)) {
     const [lo, hi] = picked.seasonRatioRange;
-    rawDays = Math.round(seasonG * (lo + Math.random() * (hi - lo)));
+    rawDays = Math.round(effSeasonG * (lo + Math.random() * (hi - lo)));
   } else if (isOffseason && typeof picked.offMinGames === "number" && typeof picked.offMaxGames === "number") {
     rawDays = picked.offMinGames + Math.floor(Math.random() * (picked.offMaxGames - picked.offMinGames + 1));
-    if (isJpIndie) rawDays = Math.max(12, Math.round(rawDays * indScale));
+    rawDays = Math.max(10, Math.round(rawDays * durScale));
   } else {
     const lo = picked.minGames || 5;
     const hi = picked.maxGames || lo;
     rawDays = lo + Math.floor(Math.random() * (hi - lo + 1));
-    if (isJpIndie) rawDays = Math.max(sevKey === "LIGHT" ? 1 : 7, Math.round(rawDays * indScale));
+    const minFloor = sevKey === "LIGHT" ? 1 : (sevKey === "MODERATE" ? Math.max(4, Math.round(7 * durScale)) : Math.max(10, Math.round(15 * durScale)));
+    rawDays = Math.max(minFloor, Math.round(rawDays * durScale));
   }
   return { entry: picked, days: Math.max(1, rawDays) };
 }
