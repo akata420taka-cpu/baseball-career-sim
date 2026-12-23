@@ -2547,6 +2547,22 @@ function determinePitcherAppearance() {
           extraStartChance += isMLB ? 0.0015 : 0.001;
         }
       }
+      if (isTwoWayNow && !isTwoWayVetSpDeclined && player.current1 && (player.current1.ipOuts || 0) >= 36) {
+        const twEraSp = parseFloat(calcPitcherRates(player.current1).era);
+        if (!isNaN(twEraSp)) {
+          if (twEraSp >= 5.50) {
+            rotInterval = Math.max(rotInterval, 11);
+            rotKeepProb *= 0.40;
+            extraStartChance = 0;
+          } else if (twEraSp >= 4.50) {
+            rotInterval = Math.max(rotInterval, 8);
+            rotKeepProb *= 0.68;
+            extraStartChance = 0;
+          } else if (twEraSp <= 2.80 && (player.current1.ipOuts || 0) >= 90) {
+            rotKeepProb = Math.min(0.98, rotKeepProb + 0.06);
+          }
+        }
+      }
       if (isTwoWayVetSpDeclined) {
         rotInterval = Math.max(rotInterval, 18);
         rotKeepProb *= 0.22;
@@ -2588,6 +2604,16 @@ function determinePitcherAppearance() {
       else if (bpTier === "MOPUP") baseChance = 0.24;
 
       let chance = Math.max(0.20, Math.min(0.49, baseChance + (effRecovery - 45) * 0.0015 + perfReliefBoost)) * mlbScale;
+      if (isTwoWayNow && player.current1 && ((player.current1.ipOuts || 0) >= 24 || (player.current1.g || 0) >= 10)) {
+        const twEraRp = parseFloat(calcPitcherRates(player.current1).era);
+        if (!isNaN(twEraRp)) {
+          if (twEraRp >= 5.50) chance *= 0.48;
+          else if (twEraRp >= 4.50) chance *= 0.72;
+          else if (twEraRp <= 2.60 && ((player.current1.ipOuts || 0) >= 36 || (player.current1.g || 0) >= 12)) {
+            chance = Math.min(0.50, chance * 1.12);
+          }
+        }
+      }
       if (isMlbVetMajLowEval) {
         chance *= (evalScore < 42 ? 0.50 : 0.72);
       }
@@ -5805,7 +5831,18 @@ async function processMonthChunk(skipEvent = false) {
             const recTw = player.stats?.recovery ?? 50;
             const condPenTw = (player.conditionIdx || 2) >= 4 ? 0.14 : ((player.conditionIdx || 2) === 3 ? 0.05 : 0);
             const recAdjTw = Math.max(-0.15, Math.min(0.08, (recTw - 55) * 0.004));
-            const pitchDayDhProb = Math.max(0.55, Math.min(0.90, 0.80 + recAdjTw - condPenTw));
+            const mBatP1 = typeof getTwoWayBatSeasonMetrics === "function"
+              ? getTwoWayBatSeasonMetrics(player, player.batCurrent1)
+              : { pa: 0, ops: 0, batOvr: 50 };
+            const lgOpsP1 = (typeof WAR_LEAGUE_CONFIG !== "undefined" && WAR_LEAGUE_CONFIG[player.leagueMode]?.lgOps) || 0.700;
+            let batPerfAdjP1 = 0;
+            if (mBatP1.pa >= 40) {
+              const diffP1 = mBatP1.ops - lgOpsP1;
+              if (diffP1 >= 0.080) batPerfAdjP1 = 0.10;
+              else if (diffP1 <= -0.160) batPerfAdjP1 = -0.38;
+              else if (diffP1 <= -0.080) batPerfAdjP1 = -0.18;
+            }
+            const pitchDayDhProb = Math.max(0.25, Math.min(0.94, 0.80 + recAdjTw - condPenTw + batPerfAdjP1));
             if (Math.random() < pitchDayDhProb) {
               processTwoWayBatterGame(player.batCurrent1, false, { useDh: true, isPitchDay: true, mode: "PITCH_1" });
             }
@@ -5846,12 +5883,26 @@ async function processMonthChunk(skipEvent = false) {
             ? getTwoWayBatSeasonMetrics(player, player.batCurrent1)
             : { pa: 0, ops: 0, batOvr: typeof getTwoWayBatOvr === "function" ? getTwoWayBatOvr(player) : 50 };
           let rest1BatPlayProb;
-          if (mBat.batOvr >= 72 || (mBat.pa >= 40 && mBat.ops >= 0.800)) {
-            rest1BatPlayProb = 0.92;
-          } else if (mBat.batOvr >= 60 || (mBat.pa >= 40 && mBat.ops >= 0.700)) {
-            rest1BatPlayProb = 0.76;
-          } else {
-            rest1BatPlayProb = 0.34;
+          if (mBat.batOvr >= 74) rest1BatPlayProb = 0.88;
+          else if (mBat.batOvr >= 64) rest1BatPlayProb = 0.74;
+          else if (mBat.batOvr >= 54) rest1BatPlayProb = 0.52;
+          else rest1BatPlayProb = 0.30;
+
+          if (mBat.pa >= 40) {
+            const lgOpsR1 = (typeof WAR_LEAGUE_CONFIG !== "undefined" && WAR_LEAGUE_CONFIG[player.leagueMode]?.lgOps) || 0.700;
+            const opsDiffR1 = mBat.ops - lgOpsR1;
+            const sampleW = mBat.pa >= 80 ? 1.0 : 0.65;
+            if (opsDiffR1 >= 0.130) {
+              rest1BatPlayProb = Math.max(rest1BatPlayProb + 0.16 * sampleW, 0.90);
+            } else if (opsDiffR1 >= 0.050) {
+              rest1BatPlayProb = Math.max(rest1BatPlayProb + 0.08 * sampleW, 0.80);
+            } else if (opsDiffR1 <= -0.200) {
+              rest1BatPlayProb = Math.min(rest1BatPlayProb * (1 - 0.72 * sampleW), 0.22);
+            } else if (opsDiffR1 <= -0.140) {
+              rest1BatPlayProb *= (1 - 0.55 * sampleW);
+            } else if (opsDiffR1 <= -0.070) {
+              rest1BatPlayProb *= (1 - 0.28 * sampleW);
+            }
           }
           if (!useDhToday) {
             rest1BatPlayProb *= 0.84;
@@ -5860,7 +5911,7 @@ async function processMonthChunk(skipEvent = false) {
           let batAppearProb = isDayAfterSpStart
             ? (rest1BatPlayProb * 0.62 + recDelta - condPenTw)
             : (rest1BatPlayProb + recDelta - condPenTw);
-          batAppearProb = Math.max(0.14, Math.min(0.95, batAppearProb));
+          batAppearProb = Math.max(0.10, Math.min(0.95, batAppearProb));
           if (Math.random() < batAppearProb) {
             processTwoWayBatterGame(player.batCurrent1, false, { useDh: useDhToday, isPitchDay: false, mode: "REST_1" });
             injParticipationWeight = useDhToday ? 0.55 : 0.85;

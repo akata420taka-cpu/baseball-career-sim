@@ -172,12 +172,12 @@ function evaluateTitles() {
       const isStarterCy = (c1.g || 0) > 0 && ((c1.gs || 0) / c1.g) >= 0.5 && ipP >= 150;
       // 2014年創設のリベラ賞/ホフマン賞（最優秀救援投手賞）：守護神中心＋歴史的セットアッパー
       if (!isStarterCy && !isNaN(era)) {
-        const isCloserRoy = (c1.sv || 0) >= 35 && era <= 1.95 && seasonPitWAR >= 2.2;
-        const isSetupRoy = (c1.hld || 0) >= 30 && era <= 1.80 && seasonPitWAR >= 2.2;
+        const isCloserRoy = (c1.sv || 0) >= 30 && era <= 2.35 && seasonPitWAR >= 1.8;
+        const isSetupRoy = (c1.hld || 0) >= 28 && era <= 2.00 && seasonPitWAR >= 2.0;
         if (isCloserRoy || isSetupRoy) {
           const royRelProb = isCloserRoy
-            ? Math.min(0.88, 0.48 + Math.max(0, 1.95 - era) * 0.25 + Math.max(0, (c1.sv || 0) - 35) * 0.015)
-            : Math.min(0.55, 0.30 + Math.max(0, 1.80 - era) * 0.20);
+            ? Math.min(0.88, 0.42 + Math.max(0, 2.35 - era) * 0.22 + Math.max(0, (c1.sv || 0) - 30) * 0.014)
+            : Math.min(0.55, 0.28 + Math.max(0, 2.00 - era) * 0.20);
           if (Math.random() < royRelProb && !titles.some(t => t && t.name === "最優秀救援(MLB)")) {
             titles.push({ name: "最優秀救援(MLB)", class: "t-run" });
             player.mlbTitlesCount = (player.mlbTitlesCount || 0) + 1;

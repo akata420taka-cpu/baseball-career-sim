@@ -11407,7 +11407,8 @@ function formatDeveloperDebugDumpText(p, ama) {
     ? ` / 後払い=年${p.mlbDeferredAnnualAmount || 0}(比率${Math.round((Number(p.mlbDeferredRatio) || 0) * 100)}% / 累計残高${p.mlbDeferredBalance || 0})`
     : "";
   lines.push(`- 契約・FA: 年俸=${p.salary ?? "-"} / 契約年俸=${p.contractAnnualSalary ?? "-"} / 複数年=${Boolean(p.isMultiYearContract)} (残${p.contractYearsLeft ?? 0}年) / 通算年俸=${p.totalSalary ?? 0}${dumpClubOpt}${dumpDeferred}`);
-  lines.push(`- FA/ポスティング: 国内FA=${Boolean(p.hasDomesticFA)} (日数:${p.faTotalDays ?? 0}/${p.faRequirementDays ?? "-"}) / 海外FA=${Boolean(p.hasOverseasFA)} (日数:${p.overseasFaDays ?? 0}) / ポスティング容認=${Boolean(p.postingApproved)}`);
+  const faUsedNote = p.hasUsedDomesticFA ? "行使済 / " : "";
+  lines.push(`- FA/ポスティング: 国内FA=${Boolean(p.hasDomesticFA)} (${faUsedNote}日数:${p.faTotalDays ?? 0}/${p.faRequirementDays ?? "-"}) / 海外FA=${Boolean(p.hasOverseasFA)} (日数:${p.overseasFaDays ?? 0}) / ポスティング容認=${Boolean(p.postingApproved)}`);
   lines.push("");
 
   // 成長・素質・隠しパラメータ
@@ -11451,38 +11452,11 @@ function formatDeveloperDebugDumpText(p, ama) {
   lines.push(`- 監督・人気・適応: managerTrust=${dumpTrust}, managerStyle=${p.managerStyle ?? "-"}, fanSupport=${dumpFan}, mlbAdapt=${JSON.stringify(p.mlbAdaptationProfile ?? null)}, npbAdapt=${JSON.stringify(p.npbAdaptationProfile ?? null)}, asiaAdapt=${JSON.stringify(p.asiaAdaptationProfile ?? null)}, npbReturnRustMult=${p.npbReturnRustMult ?? "-"}`);
   lines.push("");
 
-  // その他内部フィールド全量（巨大配列のみ除外）
-  const omitKeys = new Set([
-    "history", "logs", "careerHighlights", "monthlyLogs", "yearlyLogs", "seasonStatsLog",
-    "postseasonHistory", "allStarHistory", "awardHistory", "stats", "potentials",
-    "stats1", "stats2", "farmStats", "amateurRecords"
-  ]);
-  const extraSnapshot = {};
-  Object.keys(p).sort().forEach(k => {
-    if (omitKeys.has(k)) return;
-    const v = p[k];
-    if (typeof v === "function" || v === undefined) return;
-    if (Array.isArray(v) && v.length > 25) {
-      extraSnapshot[k] = `[Array(${v.length})]`;
-      return;
-    }
-    extraSnapshot[k] = v;
-  });
-  lines.push("### 4. player 内部フィールド全量 (JSON)");
-  lines.push("```json");
-  try {
-    lines.push(JSON.stringify(extraSnapshot));
-  } catch (e) {
-    lines.push(`{"error":"JSON serialize failed: ${String(e)}"}`);
-  }
-  lines.push("```");
-  lines.push("");
-
-  // 既存の年度別成績表を連結
+  // 既存の年度別成績表を先に出力（長大キャリアでも成績表が途切れないよう優先配置）
   if (typeof formatCareerStatsShareText === "function") {
     const statsText = formatCareerStatsShareText(p, ama);
     if (statsText) {
-      lines.push("### 5. 成績表");
+      lines.push("### 4. 成績表");
       lines.push(statsText);
 
       // 二刀流選手の野手年度別・通算成績を併記（通常投手・通常野手には一切影響しない）
@@ -11664,6 +11638,53 @@ function formatDeveloperDebugDumpText(p, ama) {
       }
     }
   }
+    // 内部フィールド要約（順位表・球団ダイナミクス等の巨大データや既定値0/false/nullを省いて軽量化）
+  const omitKeys = new Set([
+    "history", "logs", "careerHighlights", "monthlyLogs", "yearlyLogs", "seasonStatsLog",
+    "postseasonHistory", "allStarHistory", "awardHistory", "stats", "potentials",
+    "stats1", "stats2", "farmStats", "amateurRecords",
+    "lastNpbStandings", "lastMlbStandings", "lastKboStandings", "lastCpblStandings",
+    "npbTeamDynamics", "mlbTeamDynamics", "kboTeamDynamics", "cpblTeamDynamics",
+    "current2ByLevel", "currentMonthlyStats", "currentSeasonStints", "mlbMinorSeasonHistory",
+    "psHistory", "wbcHistory", "mlbTeamPhases", "npbTeamPhases", "kboTeamPhases", "cpblTeamPhases",
+    "_lastStatSnapshot", "_lastStatDelta", "_preseasonReportQueue", "_notifiedCareerRecordKeys"
+  ]);
+  if (p.isRetired) {
+    ["current1", "current2", "batCurrent1", "batCurrent2", "batStintBase1", "batStintBase2"].forEach(k => omitKeys.add(k));
+  }
+  const extraSnapshot = {};
+  Object.keys(p).sort().forEach(k => {
+    if (omitKeys.has(k)) return;
+    let v = p[k];
+    if (typeof v === "function" || v === undefined || v === null || v === false || v === 0 || v === "") return;
+    if (Array.isArray(v)) {
+      if (v.length === 0) return;
+      if (v.length > 30) {
+        extraSnapshot[k] = `[Array(${v.length})]`;
+        return;
+      }
+    } else if (typeof v === "object") {
+      if (Object.keys(v).length === 0) return;
+      if (k === "careerLegacy" && v.byLeague && typeof v.byLeague === "object") {
+        const activeByLg = {};
+        Object.keys(v.byLeague).forEach(lg => {
+          if (v.byLeague[lg] && (v.byLeague[lg].seasons || 0) > 0) activeByLg[lg] = v.byLeague[lg];
+        });
+        v = { ...v, byLeague: activeByLg };
+      }
+    }
+    extraSnapshot[k] = v;
+  });
+  lines.push("");
+  lines.push("### 5. player 内部フィールド要約 (軽量JSON)");
+  lines.push("```json");
+  try {
+    lines.push(JSON.stringify(extraSnapshot));
+  } catch (e) {
+    lines.push(`{"error":"JSON serialize failed: ${String(e)}"}`);
+  }
+  lines.push("```");
+
   return lines.join("\n");
 }
 

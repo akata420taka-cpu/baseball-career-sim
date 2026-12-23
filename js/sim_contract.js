@@ -43,7 +43,7 @@ function calcSingleSeasonEvaluation(c, c2, titles, teamRank = 4, isMLB = false, 
       }
 
       let titleBonus = 0;
-      (titles || []).forEach(t => {
+      (Array.isArray(titles) ? titles : []).forEach(t => {
         if (t.name.startsWith("MVP") || t.name.includes("沢村賞") || t.name.includes("サイ・ヤング賞")) titleBonus += 22000;
         else if (t.name.includes("最優秀防御率") || t.name.includes("最多勝利") || t.name.includes("最多セーブ")) titleBonus += 8000;
         else titleBonus += 4000;
@@ -118,7 +118,7 @@ function calcSingleSeasonEvaluation(c, c2, titles, teamRank = 4, isMLB = false, 
       evaluation += calcBatterDefenseMarketBonus(player, c, isMLB ? 130 : 120);
 
       let titleBonus = 0;
-      (titles || []).forEach(t => {
+      (Array.isArray(titles) ? titles : []).forEach(t => {
         if (t.name === "MVP" || t.name === "MVP(MLB)") titleBonus += 25000;
         else if (["首位打者", "本塁打王", "打点王", "首位打者(MLB)", "本塁打王(MLB)", "打点王(MLB)"].includes(t.name)) titleBonus += 8000;
         else titleBonus += 4000;

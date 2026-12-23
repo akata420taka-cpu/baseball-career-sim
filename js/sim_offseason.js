@@ -2046,7 +2046,7 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       const optSal = Math.max(12000, Number(player.mlbClubOptionSalary) || Number(player.salary) || 12000);
       const optBuyout = Math.max(0, Number(player.mlbClubOptionBuyout) || 0);
       const mktValClubOpt = typeof calcMlbMarketAnnualSalary === "function"
-        ? calcMlbMarketAnnualSalary(player, lastSeasonStats, lastTitles || [])
+        ? calcMlbMarketAnnualSalary(lastSeasonStats, lastTitles || [])
         : ((typeof getProjectedNextWAR === "function" ? Math.max(0, getProjectedNextWAR(player, "MLB", lastSeasonStats, lastTitles || [])) : 1.5) * 160000);
       const severeInjuryClubOpt = Boolean((player.injuryGamesLeft || 0) >= 60 || (player.rehabGamesLeft || 0) >= 40);
       const worthRatio = optSal > 0 ? (mktValClubOpt / optSal) : 0;
@@ -2704,7 +2704,7 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
     const cpblEffYears = !isKBO && !isForeignCurAsian
       ? ((player.cpblServiceYears || 0) + (!player.isIkusei && lastSeasonStats && ((lastSeasonStats.g || 0) >= 20 || (lastSeasonStats.ipOuts || 0) >= 60) ? 1 : 0))
       : 0;
-    const isCpblKaigaiReady = !isKBO && !isForeignCurAsian && (player.contractYearsLeft || 0) <= 1 && cpblEffYears >= 3 && (goodPerfA || greatPerfA || titleCountA >= 1);
+    const isCpblKaigaiReady = !isKBO && !isForeignCurAsian && (player.contractYearsLeft || 0) <= 1 && cpblEffYears >= 3 && (goodPerfA || greatPerfA || titleCountA >= 1) && (player.cpblPostingCooldownYear || 0) <= (player.calendarYear || 2026);
     let exercisedCpblPosting = false;
     let mlbPrevCpblPost = null;
 
@@ -2729,7 +2729,7 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
         recordCareerHighlight(`✈️ CPBL「旅外球員資格（3年ポスティング）」を行使して海外移籍市場へ！`);
         eventLog += `<span style="color:#b45309; font-weight:bold;">✈️ 【CPBL 旅外球員資格行使】 球団の承認を得て海外ポスティング市場（MLB・NPB・KBO）へ挑戦します！</span><br>`;
         const mlbAttCpblPost = typeof getMlbAttentionProfile === "function" ? getMlbAttentionProfile(player) : { tier: "低" };
-        const cpblPostMlbProb = mlbAttCpblPost.tier === "特" ? 0.65 : (mlbAttCpblPost.tier === "高" ? 0.38 : 0.15);
+        const cpblPostMlbProb = mlbAttCpblPost.tier === "特" ? 0.55 : (mlbAttCpblPost.tier === "高" ? 0.25 : (mlbAttCpblPost.tier === "中" ? 0.08 : 0.0));
         if (Math.random() < cpblPostMlbProb) {
           mlbPrevCpblPost = await startMLBChallenge("CPBL 旅外ポスティング", lastSeasonStats, lastTitles || [], { previewOnly: true, allowStay: true });
         }
@@ -3659,6 +3659,17 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       });
     }
 
+    if (exercisedCpblPosting && asianBoardGroups.length === 0) {
+      player.cpblPostingCooldownYear = (player.calendarYear || 2026) + 1;
+      await showAlertModal(
+        "📭 【CPBL 旅外ポスティング不成立】獲得オファーなし",
+        `旅外球員資格を行使しましたが、MLB・NPB・KBO球団からの獲得オファーが届かず移籍は不成立となりました。\n${curTeamName}へ残留します（翌年は再申請不可）。`,
+        `${curTeamName}へ残留する`,
+        { policyKey: "fa_posting_offers", forceShow: true }
+      );
+      eventLog += `<span style="color:#b45309; font-weight:bold;">📭 【CPBL 旅外不成立】 海外球団からの獲得オファーはなく${curTeamName}へ残留します（翌年は旅外再申請不可）。</span><br>`;
+    }
+
     if (exercisedKboPosting && asianBoardGroups.length === 0) {
       player.kboPostingCooldownYear = (player.calendarYear || 2026) + 1;
       await showAlertModal(
@@ -3723,6 +3734,10 @@ async function checkOffseasonTransferEvents(lastSeasonStats = null, lastTitles =
       if ((!picked || picked === "stay") && exercisedKboPosting) {
         player.kboPostingCooldownYear = (player.calendarYear || 2026) + 1;
         eventLog += `<span style="color:#b45309; font-size:12.5px;">📋 【KBO ポスティング見送り・残留】 ポスティングによる海外移籍を見送り${curTeamName}へ残留します（規約により翌年は再ポスティング不可）。</span><br>`;
+      }
+      if ((!picked || picked === "stay") && exercisedCpblPosting) {
+        player.cpblPostingCooldownYear = (player.calendarYear || 2026) + 1;
+        eventLog += `<span style="color:#b45309; font-size:12.5px;">📋 【CPBL 旅外見送り・残留】 旅外球員資格による海外移籍を見送り${curTeamName}へ残留します（翌年は再申請不可）。</span><br>`;
       }
 
       if (picked && typeof picked === "object" && picked.type === "asian_fa_stay") {
@@ -4913,6 +4928,29 @@ async function checkOffseasonMedicalExam(lastSeasonStats, timing = "POST_CONTRAC
       player.postSevereProtectionUntilYear = (player.calendarYear || 2026) + 2;
       player.pendingRehabGames = typeof scaleInjuryGames === "function" ? scaleInjuryGames(isMajorSurgery ? 28 : 15, 5, player) : (isMajorSurgery ? 28 : 15);
       player.pendingRehabTier = isMajorSurgery ? "MAJOR" : "MODERATE";
+      const offInjScale = typeof getInjuryDurationScale === "function" ? getInjuryDurationScale(player) : 1.0;
+      const twoWayDhMinDaysOff = Math.max(20, Math.round(45 * offInjScale));
+      if (
+        typeof isTwoWayActive === "function"
+        && isTwoWayActive(player)
+        && typeof hasLeagueDhRule === "function"
+        && hasLeagueDhRule(player)
+        && typeof isTwoWayElbowShoulderInjury === "function"
+        && isTwoWayElbowShoulderInjury(player)
+        && surgGames >= twoWayDhMinDaysOff
+      ) {
+        // オフ手術は冬期リハビリを経過して開幕を迎えるため、TJ・大手術は開幕即DH復帰（2024年大谷型）〜開幕10〜25試合遅れの4月下旬〜5月DH復帰（2019年大谷・2023年ハーパー型）を再現
+        const dhOffDelay = Math.random() < 0.50 ? 0 : Math.round((10 + Math.random() * 15) * offInjScale);
+        player._twoWayDhOnlyTriggerAt = (isPitcherTJ || isMajorSurgery) ? Math.max(1, surgGames - dhOffDelay) : Math.max(1, Math.floor(surgGames * 0.75));
+        player._twoWayDhOnlyNotified = false;
+        player._twoWayDhOnlyDeclined = false;
+        player._twoWayDhOnlyRehabCut = 0;
+      } else {
+        player._twoWayDhOnlyTriggerAt = 0;
+        player._twoWayDhOnlyNotified = false;
+        player._twoWayDhOnlyDeclined = false;
+        player._twoWayDhOnlyRehabCut = 0;
+      }
       assignMlbIlOnInjury(surgGames);
       player.hadMajorInjuryForComeback = true;
       player.majorInjuryProYear = player.proYear || 1;
@@ -5849,10 +5887,14 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
         pChoices.push({ label: "🌊 アンダースローに転向する（変化球+7・制球+6 / 球速-7・初見殺し獲得）", value: "UNDER" });
       } else if (curForm === "SIDE") {
         pChoices.push({ label: "🌊 アンダースローへさらに下げる（変化球+6・制球+5 / 球速-5）", value: "UNDER" });
-        pChoices.push({ label: "🔥 スリークォーターへ腕を上げる（球速+3・スタミナ+2 / 制球-2・変化球-1）", value: "THREE_QUARTER" });
+        if (formScene !== "VETERAN") {
+          pChoices.push({ label: "🔥 スリークォーターへ腕を上げる（球速+3・スタミナ+2 / 制球-2・変化球-1）", value: "THREE_QUARTER" });
+        }
       } else {
         // UNDER
-        pChoices.push({ label: "🔥 スリークォーターへ腕を上げる（球速+3・スタミナ+2 / 制球-2・変化球-1）", value: "THREE_QUARTER" });
+        if (formScene !== "VETERAN") {
+          pChoices.push({ label: "🔥 スリークォーターへ腕を上げる（球速+3・スタミナ+2 / 制球-2・変化球-1）", value: "THREE_QUARTER" });
+        }
       }
       pChoices.push({ label: "🛡️ 従来のフォームを貫く（現状維持）", value: "keep" });
 
@@ -6979,6 +7021,18 @@ function resolveOffseasonInjuryRecovery(forceJpIndieScale = null) {
         if ((player.pendingRehabGames || 0) > 0 && typeof startRehabAssignment === "function") {
           player._pendingAftereffectCheck = { sev: prevOffSev || "SEVERE", days: beforeLeft };
           const rMsg = startRehabAssignment("MAJOR");
+          if (
+            typeof isTwoWayActive === "function"
+            && isTwoWayActive(player)
+            && typeof hasLeagueDhRule === "function"
+            && hasLeagueDhRule(player)
+            && !player._twoWayDhOnlyDeclined
+            && (player.rehabGamesLeft || 0) > 0
+            && typeof isTwoWayElbowShoulderInjury === "function"
+            && isTwoWayElbowShoulderInjury(player)
+          ) {
+            player.twoWayDhOnlyGamesLeft = Math.max(player.twoWayDhOnlyGamesLeft || 0, player.rehabGamesLeft);
+          }
           if (rMsg) recLog += `<span style="color: #b45309; font-weight: bold;">${rMsg}</span><br>`;
         } else if (typeof tryTriggerInjuryAftereffectSlump === "function") {
           const aeOffSevMsg = tryTriggerInjuryAftereffectSlump(prevOffSev || "SEVERE", beforeLeft);
@@ -10090,7 +10144,7 @@ function applyTwoWayOffseasonBatGrowthAndDecline(p = player) {
   const twSpeedMult = p.isGenius ? 0.92 : 0.80;
   const speedMult = (p.growthSpeedMult || 1.0) * twSpeedMult;
   const hiddenMult = typeof getProHiddenGrowthMultiplier === "function" ? getProHiddenGrowthMultiplier(p) : 1.0;
-  const declineMods = { speed: 1.45, arm: 1.20, defense: 1.05, power: 1.00, contact: 0.85, eye: 0.50 };
+  const declineMods = { speed: 1.45, arm: 1.25, defense: 1.15, power: 1.10, contact: 0.95, eye: 0.60 };
   const age = p.age || 25;
 
   const upParts = [];
@@ -10119,12 +10173,14 @@ function applyTwoWayOffseasonBatGrowthAndDecline(p = player) {
       }
     } else if (cur > 15) {
       const declineYears = age - effDeclineStart;
-      const baseDecline = 0.65 + declineYears * 0.28 + Math.pow(Math.max(0, declineYears - 4), 1.2) * 0.10;
-      const lowStatTaper = cur <= 28 ? 0.30 : (cur <= 38 ? 0.60 : 1.0);
+      const ageCliff = age >= 40 ? (1.8 + (age - 40) * 0.65) : (age >= 36 ? (age - 35) * 0.42 : 0);
+      const baseDecline = 0.85 + declineYears * 0.36 + Math.pow(Math.max(0, declineYears - 3), 1.3) * 0.16 + ageCliff;
+      const lowStatTaper = cur <= 25 ? 0.30 : (cur <= 35 ? 0.65 : 1.0);
       const expectedDrop = baseDecline * (declineMods[k] || 1.0) * (curveInfo.declineMult ?? 1.0) * lowStatTaper;
+      const maxAnnualLoss = age >= 39 ? 8 : (age >= 36 ? 6 : 5);
       const baseLoss = Math.floor(expectedDrop);
       const fracLoss = Math.random() < (expectedDrop - baseLoss) ? 1 : 0;
-      const loss = Math.min(cur - 15, Math.min(4, baseLoss + fracLoss));
+      const loss = Math.min(cur - 15, Math.min(maxAnnualLoss, baseLoss + fracLoss));
       if (loss > 0) {
         p.batStats[k] = Math.max(15, cur - loss);
         downParts.push(`${jpNames[k]}-${loss}`);
@@ -10463,8 +10519,8 @@ async function checkOffseasonTwoWaySpecializationOffer(seasonSnapshot = null, se
       return await runBatterSpecializationOffer({ isVeteran: true });
     }
 
-    const matchesVetPitcherOffer = batOvr <= 48
-      && (pitchOvr - batOvr) >= 8
+    const matchesVetPitcherOffer = batOvr <= 54
+      && (pitchOvr - batOvr) >= 6
       && pitchOvr >= 52
       && (g1 >= 15 || (!isNaN(eraVal) && eraVal <= 4.10));
     if (matchesVetPitcherOffer) {
@@ -10488,12 +10544,12 @@ async function checkOffseasonTwoWaySpecializationOffer(seasonSnapshot = null, se
     }
 
     const matchesPrimePitcherOffer = ((gs1 >= 12 && !isNaN(eraVal) && eraVal <= 3.80) || (g1 >= 30 && !isNaN(eraVal) && eraVal <= 3.50))
-      && batOvr <= 54
-      && (b1.pa < 40 || b1.ops < 0.630)
-      && b2.ops < 0.680
-      && (pitchOvr - batOvr >= 8);
+      && batOvr <= 58
+      && (b1.pa < 50 || b1.ops < 0.660)
+      && (b2.pa < 60 || b2.ops < 0.740)
+      && (pitchOvr - batOvr >= 6);
     if (matchesPrimePitcherOffer) {
-      const probPrimePitch = (pitchOvr - batOvr >= 12) ? 0.50 : 0.35;
+      const probPrimePitch = (pitchOvr - batOvr >= 10) ? 0.55 : 0.40;
       if (Math.random() >= probPrimePitch) return "";
       return await runPitcherSpecializationOffer({ isVeteran: false });
     }
@@ -10520,11 +10576,11 @@ async function checkOffseasonTwoWaySpecializationOffer(seasonSnapshot = null, se
   // パターンB：投手専念の打診（打撃が伸び悩み、投手適性が高い）
   const isPitcherEstablished = (gs1 >= 10 && !isNaN(eraVal) && eraVal <= 4.00)
     || (g1 >= 25 && !isNaN(eraVal) && eraVal <= 3.80);
-  const isBatterStruggling = batOvr <= 52 && (b1.pa < 20 || b1.ops < 0.600) && b2.ops < 0.660;
-  const matchesPitcherOffer = (pitchOvr - batOvr >= 8 || pitchOvr >= 62) && isPitcherEstablished && isBatterStruggling;
+  const isBatterStruggling = batOvr <= 56 && (b1.pa < 30 || b1.ops < 0.640) && (b2.pa < 60 || b2.ops < 0.720);
+  const matchesPitcherOffer = (pitchOvr - batOvr >= 6 || pitchOvr >= 62) && isPitcherEstablished && isBatterStruggling;
 
   if (matchesPitcherOffer) {
-    const probB = (pitchOvr - batOvr >= 12) ? 0.55 : 0.35;
+    const probB = (pitchOvr - batOvr >= 10) ? 0.60 : 0.42;
     if (Math.random() >= probB) return "";
     return await runPitcherSpecializationOffer({ isVeteran: false });
   }

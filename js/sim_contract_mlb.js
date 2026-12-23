@@ -1449,9 +1449,9 @@ function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, rout
     let faHasClubOption = false;
     let faClubOptionSalary = 0;
     let faClubOptionBuyout = 0;
-    const clubOptEligible = !faHasOptOut && faYears >= 2 && faYears <= 4 && (faAgeM >= 32 || isRelieverMlb || hasRecentInjury);
+    const clubOptEligible = !faHasOptOut && faYears >= 1 && faYears <= 4 && (faAgeM >= 31 || isRelieverMlb || hasRecentInjury);
     if (clubOptEligible) {
-      const clubOptProb = (isRelieverMlb || hasRecentInjury) ? 0.35 : 0.28;
+      const clubOptProb = (isRelieverMlb || hasRecentInjury) ? 0.38 : 0.30;
       if (Math.random() < clubOptProb) {
         faHasClubOption = true;
         faClubOptionSalary = Math.round((faAav * (1.05 + Math.random() * 0.15)) / 1000) * 1000;
