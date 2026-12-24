@@ -11674,7 +11674,7 @@ function formatDeveloperDebugDumpText(p, ama) {
             lines.push(formatTwoWayBatDumpRow("通算", "-", "-", carBat2));
           }
         }
-      } else if (p.convertedFromPitcher === true && !String(reportText || "").includes("（転向前・投手時代）")) {
+      } else if (p.convertedFromPitcher === true && !String(statsText || "").includes("（転向前・投手時代）")) {
         const hasPitDumpRec = (s) => Boolean(
           s && typeof s === "object" && ((s.g || 0) > 0 || (s.gs || 0) > 0 || (s.ipOuts || 0) > 0)
         );

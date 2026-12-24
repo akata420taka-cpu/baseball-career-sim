@@ -1649,16 +1649,20 @@ function checkGrowth(isFarmDay = false, options = {}) {
       const pDefLoad = (!isP && posData[player.posKey]?.defLoad) ? posData[player.posKey].defLoad : 1.0;
       const loadDeclineMult = !isP ? (0.88 + (pDefLoad - 1.0) * 0.45) : 1.0;
 
-      // 基礎の能力別衰え係数（走力・球速は早く、選球眼・制球は緩やか）と個人の衰えタイプを乗算合成
+      // 基礎の能力別衰え係数（走力・球速は早く、選球眼・制球は緩やか）と個人の衰えタイプ×成長型を乗算合成
       const baseStatMod = declineModifiers[key] || 1.0;
       const profileMod = player.declineProfile?.mods ? (player.declineProfile.mods[key] ?? 1.0) : 1.0;
-      let declineMod = Math.min(2.10, Math.max(0.12, baseStatMod * profileMod));
+      const curveDeclineMult = curveInfo.declineMult ?? 1.0;
+      // 複合減衰倍率（declineMult × profileMod）に下限0.55を設け、超晩成×一発長打残存等の極端な残存暴走を防止
+      const combinedProfileCurveMult = Math.max(0.55, profileMod * curveDeclineMult);
+      let declineMod = Math.min(2.25, Math.max(0.12, baseStatMod * combinedProfileCurveMult));
 
-      // 38歳以降の下限引き上げを緩和し、選球眼・守備・技術残存型の個性を晩年まで維持
+      // 38歳以降の下限引き上げ（40歳以降のパワー・球速は残存型でも段階的に衰えを加速）
+      const isPowerOrVelo = (!isP && key === "power") || (isP && key === "velocity");
       if (player.age >= 42) {
-        declineMod = Math.max(0.65, declineMod);
+        declineMod = Math.max(isPowerOrVelo ? 0.88 : 0.65, declineMod);
       } else if (player.age >= 40) {
-        declineMod = Math.max(0.45, declineMod);
+        declineMod = Math.max(isPowerOrVelo ? 0.68 : 0.45, declineMod);
       } else if (player.age >= 38) {
         declineMod = Math.max(0.30, declineMod);
       }
@@ -1670,13 +1674,17 @@ function checkGrowth(isFarmDay = false, options = {}) {
       const isIronCurve = player.growthCurve === "super_late";
       let ageAccelMult = player.age >= 36 ? 1.0 + (player.age - 35) * 0.10 : 1.0;
       if (isIronCurve && ageAccelMult > 1.0) {
-        ageAccelMult = 1.0 + (ageAccelMult - 1.0) * 0.72;
+        // 41歳までは超晩成の粘りを維持しつつ、42歳以降の超過分は通常以上の加齢加速を適用
+        const cappedAge = Math.min(player.age, 41);
+        const ironBaseAccel = 1.0 + Math.max(0, cappedAge - 35) * 0.10 * 0.72;
+        const post41Extra = player.age > 41 ? (player.age - 41) * 0.14 : 0;
+        ageAccelMult = ironBaseAccel + post41Extra;
       }
 
       const curStatVal = player.stats[key] || 0;
       // 能力が既に38以下・28以下まで低下している項目は衰え速度を漸近的に緩め、晩年の下限ベタ張りを防ぐ
       const lowStatTaper = curStatVal <= 28 ? 0.25 : (curStatVal <= 38 ? 0.55 : 1.0);
-      let actualDeclineProb = statBaseDeclineProb * declineMod * (isPrePhysDecline ? 1.0 : cliffMult) * (curveInfo.declineMult ?? 1.0) * loadDeclineMult * ageAccelMult * seasonNorm * lowStatTaper;
+      let actualDeclineProb = statBaseDeclineProb * declineMod * (isPrePhysDecline ? 1.0 : cliffMult) * loadDeclineMult * ageAccelMult * seasonNorm * lowStatTaper;
       
       if (Math.random() * 100 < actualDeclineProb) {
         let dropVal = 1;

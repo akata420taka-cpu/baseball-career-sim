@@ -1261,6 +1261,28 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
           ? 9500
           : (isCPBL ? cpblLocalCap : (isNpbForeign ? 120000 : (isOutstandingSeason ? 100000 : Math.min(finance.maxCap, 70000))))));
     rawProposed = Math.min(rawProposed, effectiveTeamCap);
+
+    // NPBローカル 42歳以上のベテラン年俸インフレ抑制（単年タイトル時でも昇給率・年俸上限に年齢×OVRキャップ）
+    if (!isKBO && !isCPBL && !isNpbForeign) {
+      const vetAgeCap = playerObj.age || 25;
+      if (vetAgeCap >= 42) {
+        const vetStatKeys = typeof getStatKeys === "function"
+          ? getStatKeys(Boolean(playerObj.isPitcher))
+          : (playerObj.isPitcher ? ["velocity", "control", "stamina", "breaking", "recovery", "defense"] : ["contact", "power", "eye", "speed", "arm", "defense"]);
+        const vetOvr = vetStatKeys.reduce((acc, k) => acc + (Number(playerObj.stats?.[k]) || 40), 0) / vetStatKeys.length;
+        const isLowOvrVet = vetOvr < 48;
+        const vetMaxRaiseMult = vetAgeCap >= 44
+          ? (isLowOvrVet ? 1.00 : 1.10)
+          : (isLowOvrVet ? 1.05 : 1.20);
+        const vetAbsCap = vetAgeCap >= 45
+          ? (isLowOvrVet ? 22000 : 35000)
+          : (vetAgeCap === 44
+            ? (isLowOvrVet ? 28000 : 45000)
+            : (isLowOvrVet ? 35000 : 55000));
+        const vetRaiseCap = Math.round(prevSalary * vetMaxRaiseMult);
+        rawProposed = Math.min(rawProposed, vetRaiseCap, vetAbsCap);
+      }
+    }
   }
   if (isKboForeign && playerObj.kboSlotType === "FOREIGN") {
     const isKboStarRe = hasMajorAward || titlesCount >= 1 || w0 >= 3.8;

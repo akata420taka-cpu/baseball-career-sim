@@ -569,7 +569,7 @@ async function startHighSchool(options = {}) {
   }
 }
 
-async function maybeOfferAmateurTwoWaySpecialization(stageLabel) {
+async function maybeOfferAmateurTwoWaySpecialization(stageLabel, currentAge = null) {
   if (!player || typeof isTwoWayActive !== "function" || !isTwoWayActive(player)) return;
   if (!amateur || amateur._twoWayAmatSpecOffered) return;
   if (typeof triggerEvent !== "function") return;
@@ -601,7 +601,7 @@ async function maybeOfferAmateurTwoWaySpecialization(stageLabel) {
     logAmateur(`⚾ 【${stageLabel}・投手一本化】 監督の助言を受け入れ、二刀流から投手専念へ舵を切った！（球速・制球・変化球+2）`);
     if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
   } else if (choice === "batter" && typeof convertPitcherToBatter === "function") {
-    convertPitcherToBatter(player, { targetPosKey: batPosKey, reason: "AMATEUR_SPECIALIZE" });
+    convertPitcherToBatter(player, { posKey: batPosKey, targetPosKey: batPosKey, convertAge: currentAge || player.age || 20, reason: "AMATEUR_SPECIALIZE" });
     ["contact", "power", "eye"].forEach(k => {
       if (player.stats) player.stats[k] = Math.min(100, (player.stats[k] || 45) + 2);
     });
@@ -1408,8 +1408,10 @@ function evaluateAmateurDraftPerformance(bgLabel = "高卒") {
         else if (effEra >= 3.85 && !isSpecialist) perfAdj -= 5;
         return { perfAdj, summary: `${Math.round(totIp)}回 ${totW}勝 防御率${careerEra.toFixed(2)} K/9 ${k9.toFixed(1)}` };
       } else {
+        const batSliceRecs = sliceRecs.filter(r => r && typeof r.ab === "number");
+        const activeBatRecs = batSliceRecs.length > 0 ? batSliceRecs : sliceRecs;
         let totAB = 0, totH = 0, totHR = 0, weightedOps = 0;
-        sliceRecs.forEach(r => {
+        activeBatRecs.forEach(r => {
           const ab = r.ab || 0;
           totAB += ab;
           totH += (r.h || 0);
@@ -1420,7 +1422,7 @@ function evaluateAmateurDraftPerformance(bgLabel = "高卒") {
         const careerAvg = totAB > 0 ? (totH / totAB) : 0.220;
         const careerOps = totAB > 0 ? (weightedOps / totAB) : 0.620;
         const effAvg = careerAvg - avgOffset;
-        const scale = sliceRecs.length <= 2 ? 0.55 : 1.0;
+        const scale = activeBatRecs.length <= 2 ? 0.55 : (activeBatRecs.length === 3 ? 0.78 : 1.0);
         let perfAdj = 0;
         if (totAB >= Math.round(220 * scale) && effAvg >= 0.320 && careerOps >= 0.930 && totHR >= Math.round(10 * scale)) perfAdj += 11;
         else if (totAB >= Math.round(170 * scale) && effAvg >= 0.290 && careerOps >= 0.810) perfAdj += 6;
@@ -2993,8 +2995,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     ? (collegeCountry === "TW" ? "大卒(台湾留学)" : "大卒(日本留学)")
     : "大卒";
   const hsScoutPt = amateur.scoutPoint || 0;
-  const s = player.stats;
-  const keys = getStatKeys(player.isPitcher);
+  let s = player.stats;
+  let keys = getStatKeys(player.isPitcher);
   const avgStat = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
   const maxStat = Math.max(...keys.map(k => s[k] || 0));
 
@@ -3136,14 +3138,14 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   // 高校時代のスカウト評価と基礎能力が高いほど、大学野球でも上位の活躍をしやすい
   const scoutBonus = Math.max(-0.12, Math.min(0.25, (hsScoutPt - 40) * 0.006));
   const statBonus = Math.max(-0.10, Math.min(0.15, (avgStat - 45) * 0.008));
-  const perfRoll = Math.random() + scoutBonus + statBonus;
+  let perfRoll = Math.random() + scoutBonus + statBonus;
 
   const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor(hsScoutPt * 0.72);
   const colActionEl = document.getElementById("amatActionArea");
   if (colActionEl) colActionEl.innerHTML = "";
   const colPhaseEl = document.getElementById("amatPhaseTitle");
   if (colPhaseEl) colPhaseEl.innerText = `${collegeProfile.teamLabel} 進学`;
-  const mainKeys = player.isPitcher ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
+  let mainKeys = player.isPitcher ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
 
   let mainMin = 2, mainSpan = 4, subMin = 2, subSpan = 3;
   let potBonusProb = 0;
@@ -3153,7 +3155,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   if (resolvedStartYear === 1) {
     amateur.collegeEntryAvg = avgStat;
   }
-  const entryAvg = (typeof amateur.collegeEntryAvg === "number") ? amateur.collegeEntryAvg : avgStat;
+  let entryAvg = (typeof amateur.collegeEntryAvg === "number") ? amateur.collegeEntryAvg : avgStat;
   const gCurve = player.growthCurve || "normal";
   const baseBreakoutProb = gCurve === "super_late" ? 0.14
     : (gCurve === "late" ? 0.10
@@ -3197,19 +3199,48 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   let relegatedTo2ndDiv = resolvedStartYear > 1 ? Boolean(amateur.collegeRelegatedTo2ndDiv) : false;
   for (let cy = resolvedStartYear; cy <= maxCollegeYears; cy++) {
     const curColAge = 18 + cy;
+    if (cy === 2) {
+      const prevColIsP = player.isPitcher;
+      const prevColTw = Boolean(player.isTwoWay);
+      await maybeOfferAmateurTwoWaySpecialization("大学野球", curColAge);
+      if (player.isPitcher !== prevColIsP || (prevColTw && !player.isTwoWay)) {
+        s = player.stats;
+        keys = getStatKeys(player.isPitcher);
+        mainKeys = player.isPitcher ? ["velocity", "control", "breaking"] : ["contact", "power", "eye"];
+        const specNewAvg = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+        entryAvg = specNewAvg;
+        amateur.collegeEntryAvg = specNewAvg;
+        // 専念後の実能力ベースで perfRoll と addPt を再評価（投手時代の低ロール引きずりによる評価停滞を解消）
+        const specStatBonus = Math.max(-0.08, Math.min(0.24, (specNewAvg - 44) * 0.014));
+        perfRoll = Math.max(0.38, Math.min(1.15, Math.random() * 0.72 + 0.24 + scoutBonus * 0.65 + specStatBonus));
+        if (perfRoll >= 0.88) {
+          mainMin = 7 + collegeProfile.growthBonus; mainSpan = 5; subMin = 4; subSpan = 4;
+          addPt = Math.max(addPt, Math.round((22 + Math.floor(Math.random() * 9)) * collegeProfile.scoutMult));
+        } else if (perfRoll >= 0.45) {
+          mainMin = 5 + collegeProfile.growthBonus; mainSpan = 4; subMin = 3; subSpan = 3;
+          addPt = Math.max(addPt, Math.round((15 + Math.floor(Math.random() * 7)) * collegeProfile.scoutMult));
+        }
+        keys.forEach(k => {
+          const isMainNew = mainKeys.includes(k);
+          const rawNew = isMainNew
+            ? (Math.floor(Math.random() * mainSpan) + mainMin)
+            : (Math.floor(Math.random() * subSpan) + subMin);
+          totalGains[k] = Math.max(1, Math.round(rawNew * colCurveMult));
+        });
+      }
+    }
     const jpNames = getStatNamesJP(player.isPitcher);
     const upLogs = [];
     keys.forEach(k => {
       const stepGain = Math.floor((totalGains[k] * cy) / maxCollegeYears) - Math.floor((totalGains[k] * (cy - 1)) / maxCollegeYears);
       if (stepGain > 0) {
         s[k] = Math.min(100, (s[k] || 0) + stepGain);
-        upLogs.push(`${jpNames[k]}+${stepGain}`);
+        upLogs.push(`${jpNames[k] || k}+${stepGain}`);
       }
     });
     const twColUps = growTwoWayBatStatsInAmateur(player, { minUp: 1, maxUp: 3, potBoostChance: 0.20 });
     if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
     if (twColUps.length > 0) upLogs.push(`⚡打撃(${twColUps.slice(0, 3).join("・")})`);
-    if (cy === 2) await maybeOfferAmateurTwoWaySpecialization("大学野球");
 
     // 下級生の壁と保護：名門大(1年+5 / 2年+2)、中堅大(1年+2 / 2年0)、特待生は1〜2年次-2緩和
     let gradeWall = 0;
@@ -3225,7 +3256,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     const curColAvg = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
     const colGrownDelta = Math.max(0, curColAvg - entryAvg);
     const growthPerfBoost = Math.min(0.18, Math.max(0, (colGrownDelta - 5) * 0.014));
-    const yearPerf = Math.max(0.15, Math.min(1.15, perfRoll * (0.68 + cy * 0.09) + growthPerfBoost + (Math.random() * 0.16 - 0.08)));
+    const abilityPerfBoost = Math.min(0.18, Math.max(0, (curColAvg - (46 + collegeProfile.reqShift)) * 0.016));
+    const yearPerf = Math.max(0.15, Math.min(1.15, perfRoll * (0.68 + cy * 0.09) + growthPerfBoost + abilityPerfBoost + (Math.random() * 0.16 - 0.08)));
     const activeTeamLabel = relegatedTo2ndDiv
       ? collegeProfile.teamLabel.replace("1部", "2部")
       : (collegeTier === "SHINKO" && promotedTo1stDiv
@@ -3579,8 +3611,8 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
     logAmateur(`🏢 【${corpProfile.teamLabel}へ入社】${firstYearPriority ? "事前の内定・約束通り入社し、1年目から出場機会が優遇（ハードル-2緩和）されます。" : ""}`);
   }
 
-  const s = player.stats;
-  const keys = getStatKeys(player.isPitcher);
+  let s = player.stats;
+  let keys = getStatKeys(player.isPitcher);
   const growthTier = Math.random();
   const minUp = Math.max(1, (growthTier < 0.25 ? 2 : 3) + corpProfile.growthMinAdj);
   const spanUp = corpProfile.growthSpan;
@@ -3596,7 +3628,7 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
   const carryRate = label.includes("高卒") ? 0.68 : 0.78;
   const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor((amateur.scoutPoint || 0) * carryRate);
   const endAvgEst = keys.reduce((acc, k) => acc + Math.min(100, (s[k] || 0) + corpGains[k]), 0) / keys.length;
-  const perfRoll = Math.random() + Math.max(-0.15, (endAvgEst - 55) * 0.01);
+  let perfRoll = Math.random() + Math.max(-0.15, (endAvgEst - 55) * 0.01);
 
   let baseAddPt = 0;
   let corpMsg = "";
@@ -3614,22 +3646,42 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
   let totalCorpTournamentBonus = 0;
   let accumulatedCorpRolePt = 0;
   let corpRegularYearsCount = 0;
-  const jpNames = getStatNamesJP(player.isPitcher);
   const isHsEntry = label.includes("高卒");
 
   for (let y = resolvedStartYear; y <= years; y++) {
+    if (y === 1) {
+      const prevCorpIsP = player.isPitcher;
+      const prevCorpTw = Boolean(player.isTwoWay);
+      await maybeOfferAmateurTwoWaySpecialization("社会人野球", startCorpAge + y - 1);
+      if (player.isPitcher !== prevCorpIsP || (prevCorpTw && !player.isTwoWay)) {
+        s = player.stats;
+        keys = getStatKeys(player.isPitcher);
+        const specCorpAvg = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+        const specCorpStatBonus = Math.max(-0.08, Math.min(0.22, (specCorpAvg - 48) * 0.014));
+        perfRoll = Math.max(0.38, Math.min(1.15, Math.random() * 0.72 + 0.24 + specCorpStatBonus));
+        if (perfRoll >= 0.85) {
+          baseAddPt = Math.max(baseAddPt, Math.round((14 + Math.floor(Math.random() * 6)) * corpProfile.scoutMult));
+        } else if (perfRoll >= 0.45) {
+          baseAddPt = Math.max(baseAddPt, Math.round((8 + Math.floor(Math.random() * 5)) * corpProfile.scoutMult));
+        }
+        keys.forEach(k => {
+          const rawCorpNew = Math.floor(Math.random() * spanUp) + minUp;
+          corpGains[k] = Math.max(1, Math.round(rawCorpNew * corpCurveMult));
+        });
+      }
+    }
+    const jpNames = getStatNamesJP(player.isPitcher);
     const upLogs = [];
     keys.forEach(k => {
       const stepGain = Math.floor((corpGains[k] * y) / years) - Math.floor((corpGains[k] * (y - 1)) / years);
       if (stepGain > 0) {
         s[k] = Math.min(100, (s[k] || 0) + stepGain);
-        upLogs.push(`${jpNames[k]}+${stepGain}`);
+        upLogs.push(`${jpNames[k] || k}+${stepGain}`);
       }
     });
     const twCorpUps = growTwoWayBatStatsInAmateur(player, { minUp: 1, maxUp: 2, potBoostChance: 0.15 });
     if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
     if (twCorpUps.length > 0) upLogs.push(`⚡打撃(${twCorpUps.slice(0, 3).join("・")})`);
-    if (y === 1) await maybeOfferAmateurTwoWaySpecialization("社会人野球");
 
     const yrAge = startCorpAge + y - 1;
     const yrPerf = Math.max(0.15, Math.min(1.15, perfRoll * (0.80 + y * 0.09) + (Math.random() * 0.14 - 0.07)));

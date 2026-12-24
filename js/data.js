@@ -1,7 +1,18 @@
-const APP_VERSION = "Ver 4.19";
+const APP_VERSION = "Ver 4.20";
 
 // 新しい順（配列先頭）に追加してください
 const APP_CHANGELOG = [
+  {
+    version: "Ver 4.20",
+    date: "2026-12-24",
+    title: "超晩成×長打残存の40代衰え・42歳以上年俸上限・アマ野手専念時の評価/成績バグ修正",
+    items: [
+      "衰え計算の複合減衰倍率（declineMult × declineProfile.mods）に下限0.55を設け、40歳以降のパワー・球速および42歳以降の超晩成型の加齢加速を引き上げて43〜45歳の非現実的な本塁打量産を抑制",
+      "NPB 42歳以上（特にOVR40台）の契約更改において、単年タイトル獲得時でも昇給率上限（最大+5%〜+20%、44歳以上OVR48未満は上限据置）と年齢別年俸上限キャップ（42〜43歳5.5億／44歳4.5億／45歳以上3.5億、低OVR帯はさらに抑制）を適用",
+      "大学・社会人での二刀流→野手（投手）一本化時に、転向後の実能力で perfRoll・addPt・entryAvg を再計算し、ドラフト実績評価（evaluateAmateurDraftPerformance）で転向前の投手レコードが野手成績に混入しないよう修正",
+      "アマチュア転向時の convertAge / convertYear と守備位置指定（targetPosKey）の引き継ぎズレを修正"
+    ]
+  },
   {
     version: "Ver 4.19",
     date: "2026-12-24",

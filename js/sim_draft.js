@@ -72,6 +72,9 @@ function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trus
   const _eraPresetStart = typeof getActiveEraPreset === "function" ? getActiveEraPreset(player) : null;
   const _baseStartYr = (_eraPresetStart && _eraPresetStart.startYear) ? _eraPresetStart.startYear : 2027;
   player.calendarYear = _baseStartYr + (startAge - 18);
+  if (player.convertedFromPitcher && typeof player.convertAge === "number" && player.convertAge > 0) {
+    player.convertYear = Math.max(1950, player.calendarYear - Math.max(0, startAge - player.convertAge));
+  }
   player.salary = salary;
   player.totalSalary = signBonus;
   player.funds = signBonus;

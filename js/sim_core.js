@@ -3373,7 +3373,7 @@ function convertPitcherToBatter(p = player, opts = {}) {
   }
 
   // 守備位置の決定
-  const rawTargetPosKey = (opts && opts.posKey)
+  const rawTargetPosKey = (opts && (opts.posKey || opts.targetPosKey))
     || (wasTwoWay && p.batPosKey && p.batPosKey !== "DH" ? p.batPosKey : null)
     || (p.hiddenBatterProfile && p.hiddenBatterProfile.preferredPosKey)
     || "OF";
@@ -3396,8 +3396,8 @@ function convertPitcherToBatter(p = player, opts = {}) {
   p.isTwoWay = false;
   p.twoWayStatus = "CONVERTED_BATTER";
   p.convertedFromPitcher = true;
-  p.convertYear = p.calendarYear || 2026;
-  p.convertAge = p.age || 23;
+  p.convertAge = (opts && typeof opts.convertAge === "number" && opts.convertAge > 0) ? opts.convertAge : (p.age || 23);
+  p.convertYear = (opts && typeof opts.convertYear === "number" && opts.convertYear > 0) ? opts.convertYear : (p.calendarYear || 2026);
   p.convertOriginPitcherRole = prevRole;
 
   p.current1 = createStatObject(false);
