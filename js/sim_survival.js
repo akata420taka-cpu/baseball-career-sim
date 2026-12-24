@@ -498,7 +498,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
           });
           player.managerTrust = 55;
         }
-        const newTeamName = teamsData[chosen.teamKey].name;
+        const newTeamName = (typeof getEraTeamName === "function" ? getEraTeamName(chosen.teamKey) : null) || teamsData[chosen.teamKey].name;
         const moveReasonTxt = isIkuseiReject ? "育成降格打診" : (isRecommendReject ? "引退勧告" : "大幅減俸提示");
         const contractKind = chosen.isIkuseiOffer ? "育成契約" : "支配下契約";
         recordCareerHighlight(`🔥 ${oldTeamName}の${moveReasonTxt}を辞退し自由契約→${newTeamName}へ${contractKind}で移籍（背番号#${player.uniformNumber}・年俸${formatMoney(chosen.salary)}円）。`);
@@ -772,7 +772,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
           managerTrust: chosenPre.isIkuseiOffer ? 40 : 54,
           resetSeasonStats: !chosenPre.isIkuseiOffer
         });
-        const newTeamName = teamsData[chosenPre.teamKey].name;
+        const newTeamName = (typeof getEraTeamName === "function" ? getEraTeamName(chosenPre.teamKey) : null) || teamsData[chosenPre.teamKey].name;
         const contractTag = chosenPre.isIkuseiOffer ? `育成契約・年俸${formatMoney(chosenPre.salary)}円` : `支配下契約・年俸${formatMoney(chosenPre.salary)}円`;
         const preHlText = fromIkuseiAutoFa
           ? `📩 育成規約による自由契約→${newTeamName}と契約（${chosenPre.isIkuseiOffer ? "育成移籍" : "支配下獲得"}・年俸${formatMoney(chosenPre.salary)}円）。`
@@ -795,7 +795,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
     const availCampTeams = availCampUnrel.length > 0 ? availCampUnrel : availCampAll;
     if (campTestEligible && availCampTeams.length > 0 && Math.random() < campTestProb) {
       const testTeamKey = availCampTeams[Math.floor(Math.random() * availCampTeams.length)];
-      const testTeamName = teamsData[testTeamKey].name;
+      const testTeamName = (typeof getEraTeamName === "function" ? getEraTeamName(testTeamKey) : null) || teamsData[testTeamKey].name;
       const campIntroTxt = (!skipTryoutConfirm && npbCutPhaseInfo)
         ? `【${npbCutPhaseInfo.waveLabel}】\n${npbCutPhaseInfo.leadText}${cutReasonText ? `\n\n【戦力外の主な理由】\n${cutReasonText}${npbCutPhaseInfo.extraReason ? `（${npbCutPhaseInfo.extraReason}）` : ""}` : ""}\n\nそんな中、11月の選手会主催 合同トライアウト／球団個別テストを待たずに、`
         : "戦力外通告を受けて現役続行を模索する中、11月の選手会主催 合同トライアウト／球団個別テストを待たずに、";
@@ -1703,7 +1703,7 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
         const ikPool = Object.keys(teamsData).filter(t => t !== player.teamKey && (typeof isReleasedByTeam !== "function" || !isReleasedByTeam(player, t)));
         const ikTeamKey = ikPool[Math.floor(Math.random() * ikPool.length)];
         if (ikTeamKey) {
-          const ikTeamName = teamsData[ikTeamKey]?.name || "他球団";
+          const ikTeamName = (typeof getEraTeamName === "function" ? getEraTeamName(ikTeamKey) : null) || teamsData[ikTeamKey]?.name || "他球団";
           offerOnlyChoices.push({
             label: `${ikTeamName}（育成・単年 年俸350万円）\n💬「${scoutTxtT}」`,
             value: `NPB_IKUSEI_VET:${ikTeamKey}`

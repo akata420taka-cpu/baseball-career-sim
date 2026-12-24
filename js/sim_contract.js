@@ -234,37 +234,44 @@ function calcMlbMarketAnnualSalary(seasonStats1, titles = []) {
   return applyMlbSuperstarScale(evaluation * ageEvalMult * 2.65);
 }
 
-function calculateDraftEntryContract(draftRank, background = "高卒") {
+function scaleEraYen(amount, scale, minVal = 30) {
+  if (!Number.isFinite(amount) || amount <= 0) return minVal;
+  if (scale === 1.0) return amount;
+  const raw = amount * scale;
+  const unit = raw < 300 ? 5 : (raw < 2000 ? 10 : 50);
+  return Math.max(minVal, Math.round(raw / unit) * unit);
+}
+
+function calculateDraftEntryContract(draftRank, background = "高卒", targetYear = null) {
   const isHighSchool = background === "高卒" || background === "HIGH_SCHOOL";
+  let base;
   switch (Number(draftRank)) {
     case 1:
-      return {
-        salary: isHighSchool ? 1300 : 1600,
-        signingBonus: isHighSchool ? 8500 : 10000
-      };
+      base = { salary: isHighSchool ? 1300 : 1600, signingBonus: isHighSchool ? 8500 : 10000 };
+      break;
     case 2:
-      return {
-        salary: isHighSchool ? 750 : 1200,
-        signingBonus: isHighSchool ? 6000 : 7500
-      };
+      base = { salary: isHighSchool ? 750 : 1200, signingBonus: isHighSchool ? 6000 : 7500 };
+      break;
     case 3:
     case 4:
-      return {
-        salary: isHighSchool ? 600 : 900,
-        signingBonus: isHighSchool ? 4000 : 5000
-      };
+      base = { salary: isHighSchool ? 600 : 900, signingBonus: isHighSchool ? 4000 : 5000 };
+      break;
     case 5:
     case 6:
-      return {
-        salary: isHighSchool ? 520 : 700,
-        signingBonus: isHighSchool ? 2800 : 3500
-      };
+      base = { salary: isHighSchool ? 520 : 700, signingBonus: isHighSchool ? 2800 : 3500 };
+      break;
     default:
-      return {
-        salary: isHighSchool ? 480 : 600,
-        signingBonus: isHighSchool ? 1800 : 2200
-      };
+      base = { salary: isHighSchool ? 480 : 600, signingBonus: isHighSchool ? 1800 : 2200 };
+      break;
   }
+  const eraScale = typeof getHistoricalSalaryScale === "function"
+    ? getHistoricalSalaryScale(targetYear, typeof player !== "undefined" ? player : null)
+    : 1.0;
+  if (eraScale === 1.0) return base;
+  return {
+    salary: scaleEraYen(base.salary, eraScale, 30),
+    signingBonus: scaleEraYen(base.signingBonus, eraScale, 50)
+  };
 }
 
 function calculateMinimumSalaryBonus(playerObj, salaryPlayed, gamesPlayedInTeam1) {
@@ -337,28 +344,66 @@ function calcBatterSeasonMarketValue(playerObj, batStats, opts = {}) {
       value *= Math.max(0.62, 1.0 - (0.560 - ops) * 2.0);
     }
   } else {
-    const opsScore = Math.max(0, (ops - 0.650) * 19000);
-    const paRatio = Math.min(1.35, pa / 443);
-    const gRatio = Math.min(1.20, g / 120);
+    const _eraU = (playerObj && playerObj.leagueMode === "NPB" && typeof getEraUsageProfile === "function")
+      ? getEraUsageProfile(playerObj)
+      : null;
+    const _eraBand = _eraU ? _eraU.eraBand : "MODERN";
+    const _eraGames = (playerObj && playerObj.leagueMode === "NPB" && typeof getEraNpbSeasonGames === "function")
+      ? getEraNpbSeasonGames(playerObj)
+      : 143;
+    const _qualPa = Math.round(_eraGames * 3.1);
+    const _refG = Math.round(_eraGames * 0.84);
+    const avgVal = parseFloat(calcRates(s).avg) || 0.220;
+    const hits = s.h || 0;
+
+    const paRatio = Math.min(1.35, pa / Math.max(300, _qualPa));
+    const gRatio = Math.min(1.20, g / Math.max(90, _refG));
     let workloadMult = paRatio * 0.82 + gRatio * 0.18;
-    if (pa < 250 || g < 75) workloadMult *= 0.65;
-    else if (pa < 360 || g < 95) workloadMult *= 0.80;
-    const countingBonus = hr * 135 + rbi * 38 + sb * 34 + g * 2.5 + pa * 2.2;
-    value = (opsScore + countingBonus) * workloadMult;
-    if (pa >= 443) {
-      value += Math.max(0, g - 120) * 12 + (pa - 443) * 6;
+    if (pa < Math.round(_qualPa * 0.56) || g < Math.round(_eraGames * 0.52)) workloadMult *= 0.65;
+    else if (pa < Math.round(_qualPa * 0.81) || g < Math.round(_eraGames * 0.66)) workloadMult *= 0.80;
+
+    if (_eraBand === "SHOWA") {
+      // 昭和査定：打率（.280〜.300の大台）・安打・打点・盗塁を重視、OPS/四球の比重は小さめ
+      const avgScore = Math.max(0, (avgVal - 0.240) * 32000) + (avgVal >= 0.300 ? 1200 : 0);
+      const opsScore = Math.max(0, (ops - 0.680) * 7500);
+      const countingBonus = hits * 18 + hr * 135 + rbi * 52 + sb * 50 + g * 3.0 + pa * 1.8;
+      value = (avgScore + opsScore + countingBonus) * workloadMult;
+    } else if (_eraBand === "HEISEI_EARLY") {
+      // 平成前期（1990〜2009）：打率＋本塁打＋打点の三冠指標を重視
+      const avgScore = Math.max(0, (avgVal - 0.245) * 18000) + (avgVal >= 0.300 ? 800 : 0);
+      const opsScore = Math.max(0, (ops - 0.660) * 12500);
+      const countingBonus = hits * 10 + hr * 155 + rbi * 48 + sb * 38 + g * 2.5 + pa * 2.0;
+      value = (avgScore + opsScore + countingBonus) * workloadMult;
+    } else if (_eraBand === "FUTURE") {
+      // 未来（2030+）：OPS・出塁・長打と守備指標を強く評価
+      const opsScore = Math.max(0, (ops - 0.640) * 23000);
+      const countingBonus = hr * 130 + rbi * 22 + sb * 28 + g * 2.2 + pa * 2.5;
+      value = (opsScore + countingBonus) * workloadMult;
+    } else {
+      // 現代標準（MODERN_2026）：Ver 4.18 互換
+      const opsScore = Math.max(0, (ops - 0.650) * 19000);
+      const countingBonus = hr * 135 + rbi * 38 + sb * 34 + g * 2.5 + pa * 2.2;
+      value = (opsScore + countingBonus) * workloadMult;
     }
-    if (ops < 0.640 && sb < 15 && (s.uzr || 0) < 3.5 && defStat < 75) {
+
+    if (pa >= _qualPa) {
+      value += Math.max(0, g - _refG) * 12 + (pa - _qualPa) * 6;
+    }
+    const lowPerfGate = _eraBand === "SHOWA"
+      ? (avgVal < 0.235 && ops < 0.660 && sb < 15 && defStat < 75)
+      : (ops < 0.640 && sb < 15 && (s.uzr || 0) < 3.5 && defStat < 75);
+    if (lowPerfGate) {
       value *= Math.max(0.58, 1.0 - (0.640 - ops) * 1.8);
     }
     if (!isTwoWay && effPosKey === "DH" && ops < 0.720) {
       value *= 0.70;
     }
 
-    if (effPosKey === "C" && pa >= 250) value *= 1.16;
-    else if ((effPosKey === "SS" || effPosKey === "2B") && pa >= 350) value *= 1.06;
+    if (effPosKey === "C" && pa >= Math.round(_qualPa * 0.56)) value *= 1.16;
+    else if ((effPosKey === "SS" || effPosKey === "2B") && pa >= Math.round(_qualPa * 0.79)) value *= 1.06;
 
-    value += defBonus * 0.62;
+    const defWeight = _eraBand === "FUTURE" ? 0.80 : (_eraBand === "SHOWA" ? 0.72 : 0.62);
+    value += defBonus * defWeight;
   }
   return value;
 }
@@ -385,29 +430,66 @@ function evaluateSingleSeasonMarketValue(playerObj, stats1, titles = []) {
     const g = s.g || 0;
     const isStarter = (playerObj.pitcherRole || "SP") === "SP";
 
+    const _eraUPM = (playerObj && playerObj.leagueMode === "NPB" && typeof getEraUsageProfile === "function")
+      ? getEraUsageProfile(playerObj)
+      : null;
+    const _eraBandP = _eraUPM ? _eraUPM.eraBand : "MODERN";
+    const _eraGamesP = (playerObj && playerObj.leagueMode === "NPB" && typeof getEraNpbSeasonGames === "function")
+      ? getEraNpbSeasonGames(playerObj)
+      : 143;
+    const cg = s.cg || 0;
+
     if (isStarter) {
       if (ip < 15 && g < 5) {
         value = 550 + g * 45 + ip * 35;
       } else {
         const eraFactor = Math.max(0.30, (4.20 - era) / 1.80);
-        const ipRatio = Math.min(1.40, ip / 143);
-        const gRatio = Math.min(1.20, g / 24);
+        const ipRatio = Math.min(1.40, ip / Math.max(115, _eraGamesP));
+        const refGs = Math.round(_eraGamesP * 0.168);
+        const gRatio = Math.min(1.20, g / Math.max(20, refGs));
         let workloadMult = ipRatio * 0.72 + gRatio * 0.28;
-        if (ip < 100 || g < 16) workloadMult *= 0.68;
-        value = (3600 * eraFactor + wins * 310 + so * 10 + g * 40 + ip * 18) * workloadMult;
-        if (ip >= 143 && g >= 22) {
-          value += (ip - 140) * 24 + (g - 20) * 50;
+        if (ip < Math.round(_eraGamesP * 0.70) || g < Math.round(refGs * 0.67)) workloadMult *= 0.68;
+        if (_eraBandP === "SHOWA") {
+          // 昭和査定：勝利数（10勝・15勝・20勝）と完投数・投球回を強く評価
+          const winMilestone = wins >= 20 ? 2200 : (wins >= 15 ? 1200 : (wins >= 10 ? 500 : 0));
+          value = (2900 * eraFactor + wins * 430 + winMilestone + cg * 130 + so * 7 + g * 35 + ip * 22) * workloadMult;
+        } else if (_eraBandP === "HEISEI_EARLY") {
+          // 平成前期査定：勝利数＋防御率＋完投少し
+          const winMilestone = wins >= 15 ? 900 : (wins >= 10 ? 400 : 0);
+          value = (3300 * eraFactor + wins * 365 + winMilestone + cg * 65 + so * 9 + g * 38 + ip * 20) * workloadMult;
+        } else if (_eraBandP === "FUTURE") {
+          // 未来査定：勝利数（運要素）の比重を抑え、防御率と奪三振を強く評価
+          value = (4400 * eraFactor + wins * 165 + so * 18 + g * 35 + ip * 18) * workloadMult;
+        } else {
+          // 現代標準（MODERN_2026）：Ver 4.18 互換
+          value = (3600 * eraFactor + wins * 310 + so * 10 + g * 40 + ip * 18) * workloadMult;
+        }
+        if (ip >= _eraGamesP && g >= Math.max(20, refGs - 2)) {
+          value += (ip - (_eraGamesP - 3)) * 24 + (g - (refGs - 4)) * 50;
           if (era < 2.00) {
             value += (2.00 - era) * 3500;
           }
         }
       }
     } else {
-      const leveragePoints = hld + sv * 1.25;
+      const _instC = (playerObj.leagueMode === "NPB" && typeof getEraInstitutionalRules === "function")
+        ? getEraInstitutionalRules(playerObj)
+        : null;
+      let eraReliefCredit = 0;
+      if (_instC && _instC.useHistoricalRules) {
+        if (!_instC.hasSave) {
+          // 1973年以前（セーブ・ホールド未制定）：救援勝利とイニング跨ぎを主軸評価
+          eraReliefCredit = wins * 2.4 + Math.max(0, ip - g) * 0.50;
+        } else if (!_instC.hasHold) {
+          // 1974〜2004年（ホールド未制定）：救援勝利と複数回登板を補完評価
+          eraReliefCredit = wins * 1.5 + Math.max(0, ip - g) * 0.32;
+        }
+      }
+      const leveragePoints = hld + sv * 1.25 + eraReliefCredit;
       if (g < 15 && ip < 15) {
         value = 550 + g * 45 + ip * 35;
       } else {
-        const cpblGScale = playerObj.leagueMode === "CPBL" ? 36 : 48;
+        const cpblGScale = playerObj.leagueMode === "CPBL" ? 36 : Math.max(42, Math.round(_eraGamesP * 0.336));
         const eraFactor = Math.max(0.40, (3.70 - era) / 1.50);
         let rpWorkloadMult = Math.max(0.60, Math.min(1.36, (g / cpblGScale) * 0.65 + (ip / cpblGScale) * 0.35));
         if (g < Math.round(cpblGScale * 0.66)) rpWorkloadMult *= 0.68;
@@ -834,6 +916,32 @@ function evaluateEarlyProSalaryPlan(playerObj, seasonStats1, options = {}) {
 }
 
 function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], options = {}) {
+  const _eraSalScale = (playerObj && playerObj.leagueMode === "NPB" && typeof getHistoricalSalaryScale === "function")
+    ? getHistoricalSalaryScale(playerObj.calendarYear, playerObj)
+    : 1.0;
+  if (_eraSalScale !== 1.0 && !options._eraNormalized) {
+    const _origPrev = playerObj.salary || 1000;
+    const _origPeak = playerObj.careerPeakSalary || 0;
+    const _normPrev = Math.max(420, Math.round(_origPrev / _eraSalScale));
+    const _normPeak = _origPeak > 0 ? Math.round(_origPeak / _eraSalScale) : 0;
+    const _proxyPlayer = { ...playerObj, salary: _normPrev, careerPeakSalary: _normPeak };
+    const _res = calculateNPBContractRenewal(_proxyPlayer, seasonStats1, titles, { ...options, _eraNormalized: true });
+    const _scaledNew = scaleEraYen(_res.newSalary, _eraSalScale, 30);
+    const _scaledUncapped = scaleEraYen(_res.uncappedSalary, _eraSalScale, 30);
+    const _scaledMarket = scaleEraYen(_res.marketValue, _eraSalScale, 30);
+    const _scaledMulti = _res.multiYearOffer
+      ? { ..._res.multiYearOffer, annualSalary: scaleEraYen(_res.multiYearOffer.annualSalary, _eraSalScale, 30) }
+      : null;
+    playerObj.careerPeakSalary = Math.max(playerObj.careerPeakSalary || 0, _origPrev, _scaledNew);
+    return {
+      ..._res,
+      newSalary: _scaledNew,
+      uncappedSalary: _scaledUncapped,
+      diff: _scaledNew - _origPrev,
+      multiYearOffer: _scaledMulti,
+      marketValue: _scaledMarket
+    };
+  }
   const prevSalary = playerObj.salary || 1000;
   const justExpiredMultiYear = Boolean(options.justExpiredMultiYear);
   // 生涯最高年俸を記録（大幅減俸後のV字回復査定に使用）
@@ -946,7 +1054,10 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
   }
 
   const legacyMarketValue = baseMarketValue * consistencyMult * finance.budgetFactor * npbClubEvalMod * leagueSalScale;
-  let marketValue = Math.round(warMarketValue * 0.62 + legacyMarketValue * 0.38);
+  const _eraWarW = (playerObj && playerObj.leagueMode === "NPB" && typeof getEraMedicalAndEnvRules === "function")
+    ? (getEraMedicalAndEnvRules(playerObj).warEvalWeight ?? 0.62)
+    : 0.62;
+  let marketValue = Math.round(warMarketValue * _eraWarW + legacyMarketValue * (1 - _eraWarW));
   if (earlyPlan.minMarketFloor > 0) {
     marketValue = Math.max(marketValue, earlyPlan.minMarketFloor);
   }
@@ -1488,7 +1599,11 @@ function calculateNPBContractRenewal(playerObj, seasonStats1, titles = [], optio
   const isRelieverMulti = Boolean(playerObj.isPitcher && (playerObj.pitcherRole || "SP") !== "SP");
   const hasMajorInjuryRiskMulti = Boolean(playerObj.hadMajorInjuryForComeback || playerObj._offseasonSurgeryApplied || playerObj.hasSevereInjurySequela);
   const isVetMultiQualified = age < 35 || ((w0 >= 1.2 || isSolidGoodSeason || titlesCount >= 1 || hasMajorAward) && marketValue >= prevSalary * 0.65);
-  if (allowMultiYear && finalSalary >= prevSalary && isVetMultiQualified && (age <= 37 || isLegend38MultiOk) && !(isAnyForeignRenewal && age >= 35) && !playerObj.hasSevereInjurySequela) {
+  const _eraContractCult = (playerObj && playerObj.leagueMode === "NPB" && typeof getEraCultureAndContractRules === "function")
+    ? getEraCultureAndContractRules(playerObj)
+    : null;
+  const _eraAllowMulti = !_eraContractCult || (_eraContractCult.allowMultiYear && (_eraContractCult.multiYearProbMult >= 1.0 || Math.random() < _eraContractCult.multiYearProbMult));
+  if (_eraAllowMulti && allowMultiYear && finalSalary >= prevSalary && isVetMultiQualified && (age <= 37 || isLegend38MultiOk) && !(isAnyForeignRenewal && age >= 35) && !playerObj.hasSevereInjurySequela) {
     let offerYears = age <= 30 ? 3 : 2;
     const isFranchiseFaceUltra = !isAnyForeignRenewal && !isRelieverMulti && !hasMajorInjuryRiskMulti
       && age >= 27 && age <= 31
@@ -2596,7 +2711,11 @@ async function negotiateSalary(titles, teamRank = 4, options = {}) {
 
       newSalary = curSal + rawIncrease;
       
-      const multiYearProb = player.fanSupport >= 75 ? 0.45 : 0.30;
+      const _eraCultNeg = (!isMLB && typeof getEraCultureAndContractRules === "function")
+        ? getEraCultureAndContractRules(player)
+        : null;
+      const _eraMultiMult = _eraCultNeg ? _eraCultNeg.multiYearProbMult : 1.0;
+      const multiYearProb = (player.fanSupport >= 75 ? 0.45 : 0.30) * _eraMultiMult;
       const multiYearThresh = isMLB ? 60000 : 25000;
       const hasMajorInjuryRiskNeg = Boolean(player.hadMajorInjuryForComeback || player._offseasonSurgeryApplied || player.hasSevereInjurySequela);
       if (evaluation >= multiYearThresh && player.age >= 25 && player.age <= 38 && !player.hasSevereInjurySequela && Math.random() < multiYearProb) {
@@ -2727,11 +2846,15 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   const stayAge = player.age || 28;
   const stayAgeDecay = stayAge >= 38 ? 0.88 : (stayAge >= 35 ? 0.94 : (stayAge >= 33 ? 0.98 : 1.00));
   const rankStayMult = (faRankInfo.faRank === "A" ? 1.12 : (faRankInfo.faRank === "B" ? 1.08 : 1.05)) * stayAgeDecay;
+  const _eraStayScale = (player.leagueMode === "NPB" && typeof getHistoricalSalaryScale === "function")
+    ? getHistoricalSalaryScale(player.calendarYear, player)
+    : 1.0;
   const isRelieverOnly = player.isPitcher && (player.pitcherRole || "SP") !== "SP";
-  const faStayCap = isRelieverOnly
+  const faStayCapRaw = isRelieverOnly
     ? Math.min(finance.maxCap || 60000, hasRecentTitles ? 30000 : 24000)
     : Math.max(finance.maxCap || 60000, 62000);
-  const curSalStay = Math.max(1000, player.salary || 1000);
+  const faStayCap = _eraStayScale !== 1.0 ? Math.max(300, Math.round(faStayCapRaw * _eraStayScale)) : faStayCapRaw;
+  const curSalStay = Math.max(Math.round(420 * _eraStayScale), player.salary || Math.round(1000 * _eraStayScale));
   const stayMarketVal = renewal.marketValue || renewal.newSalary;
   const stayMarketBase = isRelieverOnly ? stayMarketVal * 0.85 : stayMarketVal;
   const marketStayTarget = Math.round((stayMarketBase * Math.max(1.00, rankStayMult + 0.04)) / 100) * 100;
@@ -2760,11 +2883,16 @@ function buildNpbStayOffer(lastSeasonStats, lastTitles) {
   const allowStayMultiAge = age <= 37 || (age === 38 && (hasRecentTitles || avgAbility >= 64) && singleSal >= 20000);
   const stayW0 = typeof getSeasonTotalWAR === "function" ? getSeasonTotalWAR(player, player.calendarYear || null, player.leagueMode || "NPB", c) : 0;
   const isStayVetMultiQualified = age < 35 || ((stayW0 >= 1.2 || hasRecentTitles || avgAbility >= 62) && stayMarketVal >= curSalStay * 0.65);
-  if (allowStayMultiAge && isStayVetMultiQualified && !player.hasSevereInjurySequela && (singleSal >= 5000 || avgAbility >= 54 || hasRecentTitles)) {
+  const _eraStayCult = (player.leagueMode === "NPB" && typeof getEraCultureAndContractRules === "function")
+    ? getEraCultureAndContractRules(player)
+    : null;
+  const _eraMaxStayYrs = (_eraStayCult && typeof _eraStayCult.maxMultiYears === "number") ? _eraStayCult.maxMultiYears : 7;
+  if (_eraMaxStayYrs >= 2 && allowStayMultiAge && isStayVetMultiQualified && !player.hasSevereInjurySequela && (singleSal >= Math.round(5000 * _eraStayScale) || avgAbility >= 54 || hasRecentTitles)) {
     const perfLevel = hasRecentTitles ? 3 : (avgAbility >= 62 ? 2 : 1);
     let maxCapYrs = faRankInfo.faRank === "A"
       ? 5
       : (faRankInfo.faRank === "B" ? (age <= 31 && perfLevel >= 2 ? 5 : 4) : (age <= 31 && perfLevel >= 2 ? 4 : 3));
+    maxCapYrs = Math.min(maxCapYrs, _eraMaxStayYrs);
     const isStayFranchiseUltra = !isRelieverOnly && !hasMajorInjuryRiskStay
       && age >= 27 && age <= 31
       && pRankStay.tier === "SS"

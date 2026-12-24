@@ -847,7 +847,33 @@ function calculateMlbChallengeOffer(p = player, opts = {}) {
   };
 }
 
+function applyEraMlbOfferScale(terms) {
+  if (!terms || typeof terms !== "object") return terms;
+  const sc = typeof getHistoricalMlbSalaryScale === "function"
+    ? getHistoricalMlbSalaryScale(player ? player.calendarYear : null, player)
+    : 1.0;
+  if (!sc || Math.abs(sc - 1.0) < 0.001) return terms;
+  const scaleSal = (v, floorVal) => {
+    const num = Number(v);
+    if (!Number.isFinite(num) || num <= 0) return v;
+    return Math.max(floorVal, Math.round((num * sc) / 100) * 100);
+  };
+  const minMajFloor = Math.max(2000, Math.round((12000 * sc) / 100) * 100);
+  const minMinFloor = Math.max(400, Math.round((1400 * sc) / 100) * 100);
+  if (typeof terms.majorSalary === "number") terms.majorSalary = scaleSal(terms.majorSalary, minMajFloor);
+  if (typeof terms.minorSalary === "number") terms.minorSalary = scaleSal(terms.minorSalary, minMinFloor);
+  if (typeof terms.annualSalary === "number") {
+    const isMaj = terms.contractType === "MAJOR_GUARANTEED" || terms.startStatus === "MAJOR";
+    terms.annualSalary = scaleSal(terms.annualSalary, isMaj ? minMajFloor : minMinFloor);
+  }
+  return terms;
+}
+
 function buildMlbOfferTerms(lastSeasonStats, lastTitles, customMult = null, routeLabel = "", forcedContractTier = null) {
+  return applyEraMlbOfferScale(_buildMlbOfferTermsRaw(lastSeasonStats, lastTitles, customMult, routeLabel, forcedContractTier));
+}
+
+function _buildMlbOfferTermsRaw(lastSeasonStats, lastTitles, customMult = null, routeLabel = "", forcedContractTier = null) {
   const keys = getStatKeys(player.isPitcher);
   const avgAbility = keys.reduce((acc, k) => acc + (player.stats[k] || 0), 0) / keys.length;
   const hasRecentTitles = Array.isArray(lastTitles) && lastTitles.length > 0;

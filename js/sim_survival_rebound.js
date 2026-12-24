@@ -891,7 +891,7 @@ async function simulateOverseasSurvivalForNPBReturn(routeType) {
         offeredYears = 1;
       }
 
-      const newTeamName = teamsData[newTeamKey].name;
+      const newTeamName = (typeof getEraTeamName === "function" ? getEraTeamName(newTeamKey) : null) || teamsData[newTeamKey].name;
       const oldTagSurv = isExceptionalSurv ? "【異例の再獲得打診】" : (isFormerSurv ? "【古巣】" : "");
       const contractKindLabel = isIkuseiContract ? "育成選手契約" : "支配下選手契約";
       const yrSurvTxt = offeredYears === 1 ? "単年" : `${offeredYears}年`;
@@ -1087,7 +1087,7 @@ async function simulateCorporateReturnFromPro(corpTier = "CHUKEN") {
       if (Math.random() * 100 < npbReturnProb) {
         const availableTeams = Object.keys(teamsData);
         const newTeamKey = availableTeams[Math.floor(Math.random() * availableTeams.length)];
-        const newTeamName = teamsData[newTeamKey].name;
+        const newTeamName = (typeof getEraTeamName === "function" ? getEraTeamName(newTeamKey) : null) || teamsData[newTeamKey].name;
         const isIkuseiContract = avgStat < 51 && !wonMajorTitle;
         const offeredSalary = isIkuseiContract ? 400 : Math.max(800, Math.round((900 + Math.max(0, avgStat - 48) * 80) / 100) * 100);
         const contractKindLabel = isIkuseiContract ? "育成選手契約" : "支配下選手契約";
@@ -1293,7 +1293,7 @@ async function simulateIndependentLeagueForNPBReturn(opts = {}) {
       const npbKeysMid = Object.keys(teamsData).filter(k => typeof isReleasedByTeam !== "function" || !isReleasedByTeam(player, k));
       if (npbKeysMid.length > 0 && midProbRet > 0 && Math.random() < midProbRet) {
         const midTeamKey = npbKeysMid[Math.floor(Math.random() * npbKeysMid.length)];
-        const midTeamName = teamsData[midTeamKey].name;
+        const midTeamName = (typeof getEraTeamName === "function" ? getEraTeamName(midTeamKey) : null) || teamsData[midTeamKey].name;
         const midIsIkusei = (avgStat <= 57 || (player.age || 25) < 30) && Math.random() < 0.65;
         const midSalary = midIsIkusei
           ? (Math.round((300 + Math.random() * 300) / 50) * 50)

@@ -57,6 +57,18 @@ async function startHighSchool(options = {}) {
     // 選手ごとの素質バイアス（上下に広く分布させ、伸び悩む控え級〜球界を代表する怪物級まで幅を出す）
     const playerTalentShift = Math.round(((Math.random() + Math.random()) / 2 - 0.5) * 40);
 
+    // 入学時の初期能力ティア（S:2% / A:8% / B:25% / C:38% / D:27%｜プロ志望・強豪層準拠）
+    const initTierRoll = Math.random() * 100;
+    const initTierObj = initTierRoll < 2
+      ? { tier: "S", delta: 8, potBonus: 6, scoutBonus: 8, label: "全国区のスーパー1年生", jhBg: "硬式全国4強・U-15代表級", comment: "1年生離れした別格の完成度。入学初日から上級生を脅かす逸材と早くも話題だ。" }
+      : (initTierRoll < 10
+        ? { tier: "A", delta: 4, potBonus: 3, scoutBonus: 4, label: "即戦力1年生", jhBg: "硬式全国出場・県選抜", comment: "中学時代から名が知られた実力者。1年春からベンチ入り争いに加わる水準だ。" }
+        : (initTierRoll < 35
+          ? { tier: "B", delta: 0, potBonus: 0, scoutBonus: 0, label: "標準スタート", jhBg: "硬式主力・軟式県上位", comment: "高校野球の標準的なスタートライン。日々の練習次第でどこまででも伸ばせる。" }
+          : (initTierRoll < 73
+            ? { tier: "C", delta: -4, potBonus: 0, scoutBonus: -4, label: "叩き上げスタート", jhBg: "地元軟式・地区上位", comment: "中学軟式からの挑戦で今はまだ粗削りだが、体づくりと基礎練習から伸びる余地は大きい。" }
+            : { tier: "D", delta: -8, potBonus: 0, scoutBonus: -8, label: "地元軟式・未完スタート", jhBg: "地元軟式・地区出場", comment: "全国的には無名で硬式への適応もこれからだが、高校3年間で大きく化ける可能性を秘めている。" })));
+
     const baseInitMap = (typeof getPosAdjustedInitStats === "function")
       ? getPosAdjustedInitStats(posKey, typeKey, weaknessKey)
       : tData.init;
@@ -65,7 +77,7 @@ async function startHighSchool(options = {}) {
     statsKeys.forEach(key => {
       const wModVal = wInitMod[key] || 0;
       const wJitter = wModVal !== 0 ? (Math.floor(Math.random() * 5) - 2) : 0;
-      let base = (baseInitMap[key] ?? tData.init[key]) + wJitter + Math.floor(Math.random() * 9) - 4;
+      let base = (baseInitMap[key] ?? tData.init[key]) + initTierObj.delta + wJitter + Math.floor(Math.random() * 9) - 4;
       if (isGenius) {
         base += wModVal <= -8 ? 3 : (wModVal < 0 ? 5 : 10);
       }
@@ -73,7 +85,7 @@ async function startHighSchool(options = {}) {
 
       // 基本潜在は25〜90の山型＋素質補正（15%で一芸・大器跳ね / 10%で伸び悩み天井）
       const bell = Math.floor(((Math.random() + Math.random()) / 2) * 66) + 25;
-      let pot = bell + playerTalentShift;
+      let pot = bell + playerTalentShift + (initTierObj.potBonus || 0);
       const spikeRoll = Math.random();
       if (spikeRoll < 0.15) pot += Math.floor(Math.random() * 14) + 7;
       else if (spikeRoll > 0.90) pot -= Math.floor(Math.random() * 8) + 5;
@@ -96,7 +108,7 @@ async function startHighSchool(options = {}) {
       } else if (wModVal > 0) {
         pot += Math.round(wModVal * 0.8);
       }
-      pot = Math.max(pot, initStats[key] + 3);
+      pot = Math.max(pot, initStats[key] + 8);
       const minPotFloor = wModVal < 0
         ? (isPhysWeak ? 20 : (isGenius ? 35 : 26))
         : 25;
@@ -109,7 +121,10 @@ async function startHighSchool(options = {}) {
       potentials[key] = Math.min(100, Math.max(initStats[key], minPotFloor, Math.min(maxPotCap, pot)));
     });
 
-    const rndCurve = Math.random() * 100;
+    const curveShift = (initTierObj.tier === "S" || initTierObj.tier === "A")
+      ? -6
+      : ((initTierObj.tier === "C" || initTierObj.tier === "D") ? 6 : 0);
+    const rndCurve = Math.max(0, Math.min(99.9, Math.random() * 100 + curveShift));
     let gCurve = "normal";
     if (rndCurve < 10) gCurve = "super_early";       // 10%
     else if (rndCurve < 32) gCurve = "early";        // 22%
@@ -170,7 +185,11 @@ async function startHighSchool(options = {}) {
       else if (pitchFormVal === "SIDE") initStats.velocity = Math.min(80, Math.max(1, initStats.velocity - 2));
     }
 
+    const isJapanStart = nationality === "JPN";
+    const rawEraId = isJapanStart ? (document.getElementById("inputEraId")?.value || "MODERN_2026") : "MODERN_2026";
+    const eraId = (isJapanStart && typeof ERA_PRESETS !== "undefined" && ERA_PRESETS[rawEraId]) ? rawEraId : "MODERN_2026";
     player = {
+      eraId: eraId,
       name: nameInput,
       nationality: nationality,
       homeCountry: normalizeHomeCountry({ nationality }),
@@ -189,6 +208,9 @@ async function startHighSchool(options = {}) {
       potentials: potentials,
       growthCurve: gCurve,
       stats: initStats,
+      initAbilityTier: initTierObj.tier,
+      initAbilityTierLabel: initTierObj.label,
+      jhBackground: initTierObj.jhBg,
       isGenius: isGenius,
       throws: throwsHand,
       bats: batsHand,
@@ -316,7 +338,7 @@ async function startHighSchool(options = {}) {
           ? { tier: "MUMEI", label: "地方公立校", mult: 1.00, powerAdj: -16 }
           : { tier: "CHUKEN", label: "州立強豪校", mult: 1.00, powerAdj: 0 });
       const initScoutBase = isGenius ? 18 + Math.floor(Math.random() * 14) : 4 + Math.floor(Math.random() * 12);
-      const initScoutPoint = Math.max(2, Math.round(initScoutBase * usProfile.mult));
+      const initScoutPoint = Math.max(2, Math.round((initScoutBase + (initTierObj.scoutBonus || 0)) * usProfile.mult));
       amateur = {
         stage: "US_HS",
         year: 1,
@@ -348,9 +370,26 @@ async function startHighSchool(options = {}) {
       const jpMapInitUs = getStatNamesJP(isPitcher);
       const weaknessTagUs = (wData && weaknessKey !== "none") ? ` / 弱点・クセ: ${wData.name}` : "";
       const bestStatHintUs = (bestGrowthKey && jpMapInitUs[bestGrowthKey]) ? `・特に「${jpMapInitUs[bestGrowthKey]}」の素質に注目` : "";
-      logAmateur(`🇺🇸 【${usProfile.label}】に入学！アメリカ高校野球の舞台が幕を開けました。（素質: ${player.type}${weaknessTagUs} / 初期評価: ${initScoutPoint}pt）<br><span style="color:#475569; font-size:12px;">📝 スカウト評：${bestStatHintUs}</span>`);
+      logAmateur(`🇺🇸 【${usProfile.label}】に入学！アメリカ高校野球の舞台が幕を開けました。（素質: ${player.type}${weaknessTagUs} / 中学実績: ${initTierObj.jhBg} / 初期評価: ${initScoutPoint}pt）<br><span style="color:#475569; font-size:12px;">📝 スカウト評：「${initTierObj.comment}${bestStatHintUs}」</span>`);
       renderAmateurUI();
       saveGameState("amateur");
+      if (typeof showAlertModal === "function") {
+        await showAlertModal(
+          `🇺🇸 【米国高校入学・スカウト初見レポート】`,
+          `${usProfile.label} への入学が決まりました！
+
+` +
+          `・タイプ：${player.type}${weaknessTagUs}
+` +
+          `・中学時代の実績：${initTierObj.jhBg}\n` +
+          `・初期スカウト評価：${initScoutPoint}pt
+
+` +
+          `📝 スカウト評：
+「${initTierObj.comment}${bestStatHintUs}」`,
+          "高校野球をスタート！"
+        );
+      }
       return;
     }
 
@@ -438,7 +477,7 @@ async function startHighSchool(options = {}) {
     const initScoutBase = isGenius
       ? 18 + Math.floor(Math.random() * 14)
       : 4 + Math.floor(Math.random() * 12);
-    const initScoutPoint = Math.max(2, Math.round(initScoutBase * hsProfile.mult));
+    const initScoutPoint = Math.max(2, Math.round((initScoutBase + (initTierObj.scoutBonus || 0)) * hsProfile.mult));
 
     amateur = {
       stage: "HS", 
@@ -490,17 +529,125 @@ async function startHighSchool(options = {}) {
       ? "（全学年木製バット / 105球制限・週末リーグ制）"
       : (hsCountry === "TW" ? (hsRules.woodBat ? "（木棒組：木製バット制）" : "（鋁棒組：金属バット制）") : "");
     const hsEnterFlag = hsCountry === "KR" ? "🇰🇷" : (hsCountry === "TW" ? "🇹🇼" : "🌸");
-    logAmateur(`${hsEnterFlag} 【${hsProfile.label}】に入学！高校野球の舞台に足を踏み入れました。${hsRuleNote}（素質: ${player.type}${weaknessTag} / 入学時スカウト評価: ${initScoutPoint}pt）<br><span style="color:#475569; font-size:12px;">📝 スカウト評：「${speedHint}${bestStatHint}」</span>`);
+    logAmateur(`${hsEnterFlag} 【${hsProfile.label}】に入学！高校野球の舞台に足を踏み入れました。${hsRuleNote}（素質: ${player.type}${weaknessTag} / 中学実績: ${initTierObj.jhBg} / 入学時スカウト評価: ${initScoutPoint}pt）<br><span style="color:#475569; font-size:12px;">📝 スカウト評：「${initTierObj.comment} ${speedHint}${bestStatHint}」</span>`);
     renderAmateurUI();
     saveGameState("amateur");
+    if (typeof showAlertModal === "function") {
+      await showAlertModal(
+        `${hsEnterFlag} 【高校入学・スカウト初見レポート】`,
+        `${hsProfile.label} への入学が決まりました！${hsRuleNote ? "\n" + hsRuleNote : ""}
+
+` +
+        `・タイプ：${player.type}${weaknessTag}
+` +
+        `・中学時代の実績：${initTierObj.jhBg}\n` +
+        `・入学時スカウト評価：${initScoutPoint}pt
+
+` +
+        `📝 スカウト評：
+「${initTierObj.comment} ${speedHint}${bestStatHint}」`,
+        "高校野球をスタート！"
+      );
+    }
   } finally {
     isProcessing = false;
   }
 }
 
+async function maybeOfferAmateurTwoWaySpecialization(stageLabel) {
+  if (!player || typeof isTwoWayActive !== "function" || !isTwoWayActive(player)) return;
+  if (!amateur || amateur._twoWayAmatSpecOffered) return;
+  if (typeof triggerEvent !== "function") return;
+  const pitKeys = ["velocity", "control", "stamina", "breaking", "recovery", "defense"];
+  const batKeys = ["contact", "power", "eye", "speed", "arm", "defense"];
+  const pitAvg = pitKeys.reduce((a, k) => a + (Number(player.stats?.[k]) || 40), 0) / pitKeys.length;
+  const batAvg = batKeys.reduce((a, k) => a + (Number(player.batStats?.[k]) || 40), 0) / batKeys.length;
+  const diff = pitAvg - batAvg;
+  if (Math.abs(diff) < 4 && Math.random() >= 0.35) return;
+  amateur._twoWayAmatSpecOffered = true;
+  const batPosKey = player.batPosKey || (player.hiddenBatterProfile && player.hiddenBatterProfile.preferredPosKey) || "OF";
+  const batPosName = (typeof posData !== "undefined" && posData[batPosKey]) ? posData[batPosKey].name : "外野手";
+  const recSide = diff >= 2 ? "投手への一本化" : (diff <= -2 ? `${batPosName}（野手）への一本化` : "どちらかに一本化");
+  const choice = await triggerEvent({
+    title: `⚡ 【${stageLabel}・二刀流進路相談】監督からの一本化打診`,
+    text: `${stageLabel}の監督から「プロを目指すなら、ここで${recSide}した方がドラフト評価が伸びるかもしれない。二刀流を続けるか、一本化するか考えてみないか？」と打診されました。\n（現在 投手平均:${Math.round(pitAvg)} / 打撃平均:${Math.round(batAvg)}）`,
+    choices: [
+      { label: "⚡ 二刀流を貫く（投打両面でプロを目指す）", value: "keep" },
+      { label: "⚾ 投手に一本化する（投手能力+2・打撃練習から完全移行）", value: "pitcher" },
+      { label: `🏏 ${batPosName}（野手）に一本化する（野手能力+2・野手登録へ転向）`, value: "batter" }
+    ]
+  });
+  if (choice === "pitcher") {
+    player.isTwoWay = false;
+    player.twoWayStatus = "SPECIALIZED_PITCHER";
+    ["velocity", "control", "breaking"].forEach(k => {
+      if (player.stats) player.stats[k] = Math.min(100, (player.stats[k] || 45) + 2);
+    });
+    logAmateur(`⚾ 【${stageLabel}・投手一本化】 監督の助言を受け入れ、二刀流から投手専念へ舵を切った！（球速・制球・変化球+2）`);
+    if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
+  } else if (choice === "batter" && typeof convertPitcherToBatter === "function") {
+    convertPitcherToBatter(player, { targetPosKey: batPosKey, reason: "AMATEUR_SPECIALIZE" });
+    ["contact", "power", "eye"].forEach(k => {
+      if (player.stats) player.stats[k] = Math.min(100, (player.stats[k] || 45) + 2);
+    });
+    logAmateur(`🏏 【${stageLabel}・野手一本化】 監督の助言を受け入れ、二刀流から【${batPosName}】専念へ転向した！（ミート・パワー・選球眼+2）`);
+    if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
+  } else {
+    logAmateur(`⚡ 【${stageLabel}・二刀流継続】 一本化の打診を断り、投打二刀流のままプロを目指す決断を下した！`);
+  }
+}
+
+function growTwoWayBatStatsInAmateur(p = player, opts = {}) {
+  if (!p || typeof isTwoWayActive !== "function" || !isTwoWayActive(p)) return [];
+  if (!p.batStats || typeof p.batStats !== "object") return [];
+  const batJp = { contact: "ミート", power: "パワー", eye: "選球眼", speed: "走力", arm: "肩力", defense: "守備" };
+  const allKeys = ["contact", "power", "eye", "speed", "arm", "defense"];
+  const targetKeys = Array.isArray(opts.keys) && opts.keys.length > 0 ? opts.keys : allKeys;
+  const minUp = typeof opts.minUp === "number" ? opts.minUp : 1;
+  const maxUp = typeof opts.maxUp === "number" ? opts.maxUp : 2;
+  const potBoostChance = typeof opts.potBoostChance === "number" ? opts.potBoostChance : 0;
+  const batUps = [];
+  targetKeys.forEach(k => {
+    const cur = Number(p.batStats[k]) || 40;
+    const potCap = (p.batPotentials && typeof p.batPotentials[k] === "number") ? Math.min(100, p.batPotentials[k]) : 95;
+    const gain = minUp + Math.floor(Math.random() * Math.max(1, maxUp - minUp + 1));
+    const next = Math.min(potCap, Math.min(100, cur + gain));
+    if (next > cur) {
+      p.batStats[k] = next;
+      batUps.push(`${batJp[k] || k}+${next - cur}`);
+    }
+  });
+  if (potBoostChance > 0 && p.batPotentials && typeof p.batPotentials === "object") {
+    let potUp = false;
+    allKeys.forEach(k => {
+      if (Math.random() < potBoostChance) {
+        p.batPotentials[k] = Math.min(96, (Number(p.batPotentials[k]) || 65) + 1);
+        potUp = true;
+      }
+    });
+    if (potUp) batUps.push("打撃潜在上限UP");
+  }
+  return batUps;
+}
+
+function getAmateurGrowthCurveMult(p = player, stage = "HS") {
+  const curve = (p && p.growthCurve) || "normal";
+  const stageMap = {
+    HS:        { super_early: 1.22, early: 1.12, normal: 1.00, steady: 0.98, late: 0.86, super_late: 0.78 },
+    COLLEGE:   { super_early: 0.88, early: 0.96, normal: 1.00, steady: 1.04, late: 1.14, super_late: 1.22 },
+    CORPORATE: { super_early: 0.82, early: 0.90, normal: 1.00, steady: 1.05, late: 1.16, super_late: 1.25 }
+  };
+  const table = stageMap[stage] || stageMap.HS;
+  const curveMult = table[curve] ?? 1.0;
+  const spd = (p && typeof p.growthSpeedMult === "number" && Number.isFinite(p.growthSpeedMult)) ? p.growthSpeedMult : 1.0;
+  const blended = curveMult * (0.55 + 0.45 * spd);
+  return Math.max(0.75, Math.min(1.32, blended));
+}
+
 function doAmateurPractice(type) {
   let upLogs = [];
   const s = player.stats;
+  const _beforePracticeStats = { ...s };
   if (player.isPitcher) {
     if (type === 'pitching') {
       const vUp = Math.floor(Math.random() * 3) + 3;
@@ -534,7 +681,33 @@ function doAmateurPractice(type) {
       s.recovery = Math.min(100, s.recovery + rUp);
       amateur.scoutPoint += 5;
       upLogs.push(`守備+${dUp}`, `回復+${rUp}`, `スカウト評価+5`);
+    } else if (type === 'tw_hybrid') {
+      const vUp = Math.floor(Math.random() * 2) + 2;
+      const bUp = Math.floor(Math.random() * 2) + 1;
+      s.velocity = Math.min(100, s.velocity + vUp);
+      s.breaking = Math.min(100, s.breaking + bUp);
+      amateur.scoutPoint += 5;
+      upLogs.push(`球速+${vUp}`, `変化球+${bUp}`, `スカウト評価+5`);
+    } else if (type === 'tw_batting') {
+      const vUp = Math.random() < 0.6 ? 1 : 0;
+      const cUp = Math.random() < 0.6 ? 1 : 0;
+      if (vUp > 0) s.velocity = Math.min(100, s.velocity + vUp);
+      if (cUp > 0) s.control = Math.min(100, s.control + cUp);
+      amateur.scoutPoint += 5;
+      if (vUp > 0) upLogs.push(`球速+${vUp}`);
+      if (cUp > 0) upLogs.push(`制球+${cUp}`);
+      upLogs.push(`スカウト評価+5`);
     }
+    const twPracticeMap = {
+      pitching: { keys: ["contact", "eye"], minUp: 1, maxUp: 2, potBoostChance: 0 },
+      stamina: { keys: ["power", "arm"], minUp: 1, maxUp: 2, potBoostChance: 0.35 },
+      breaking: { keys: ["contact", "power"], minUp: 1, maxUp: 2, potBoostChance: 0 },
+      fielding: { keys: ["defense", "speed"], minUp: 1, maxUp: 2, potBoostChance: 0 },
+      tw_hybrid: { keys: ["contact", "power", "eye"], minUp: 2, maxUp: 3, potBoostChance: 0.25 },
+      tw_batting: { keys: ["contact", "power", "eye", "speed"], minUp: 2, maxUp: 4, potBoostChance: 0.40 }
+    };
+    const twBatUps = growTwoWayBatStatsInAmateur(player, twPracticeMap[type] || { keys: ["contact", "power"], minUp: 1, maxUp: 2 });
+    if (twBatUps.length > 0) upLogs.push(`⚡二刀流打撃(${twBatUps.join("・")})`);
   } else {
     if (type === 'batting') {
       const cUp = Math.floor(Math.random() * 3) + 3;
@@ -573,6 +746,22 @@ function doAmateurPractice(type) {
     }
   }
 
+  const _hsCurveMult = getAmateurGrowthCurveMult(player, "HS");
+  if (Math.abs(_hsCurveMult - 1.0) >= 0.02) {
+    let _netDelta = 0;
+    Object.keys(_beforePracticeStats).forEach(k => {
+      const rawG = (s[k] || 0) - (_beforePracticeStats[k] || 0);
+      if (rawG > 0) {
+        const exact = rawG * _hsCurveMult;
+        const adjG = Math.max(1, Math.floor(exact) + (Math.random() < (exact - Math.floor(exact)) ? 1 : 0));
+        s[k] = Math.min(100, (_beforePracticeStats[k] || 0) + adjG);
+        _netDelta += (adjG - rawG);
+      }
+    });
+    if (_netDelta > 0) upLogs.push(`成長型ボーナス(+${_netDelta})`);
+    if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
+    else if (_netDelta < 0) upLogs.push(`晩成ペース(${_netDelta})`);
+  }
   logAmateur(`💪 【高校${amateur.year}年・練習成果】 ${upLogs.join(" / ")}`);
   amateur.seasonStep = amateur.stage === "US_HS" ? "US_SPRING_STATE" : "SUMMER_TOURNAMENT";
   renderAmateurUI();
@@ -949,6 +1138,25 @@ async function playHSTournament(season) {
       const hsSO = Math.max(kCount, Math.round(hsIP * (0.75 + (s.velocity + s.breaking - 70) * 0.008)));
       const rawEra = Math.max(0.45, Math.min(4.80, 3.60 - (totalAbility - 35) * 0.065 + (Math.random() * 0.7 - 0.35)));
       const rawWhip = Math.max(0.68, Math.min(1.55, 1.32 - (totalAbility - 35) * 0.012 + (Math.random() * 0.14 - 0.07)));
+      let twHsBatNote = "";
+      let twHsBatObj = null;
+      if (typeof isTwoWayActive === "function" && isTwoWayActive(player) && player.batStats) {
+        const bs = player.batStats;
+        const twG = Math.max(2, Math.round((13 + (teamPower / 9) + Math.random() * 4) * usageMult));
+        const twAB = Math.max(2, twG * (roleStatus === "ベンチ外" ? 1 : (roleStatus === "控え" ? 2 : 4)));
+        const twRawAvg = Math.max(0.210, Math.min(0.510, 0.270 + ((bs.contact || 40) - 35) * 0.0045 + (Math.random() * 0.06 - 0.03)));
+        const twH = Math.max(0, Math.round(twAB * twRawAvg));
+        const twRawHR = Math.max(0, Math.round((Math.floor(Math.max(0, (bs.power || 40) - 32) * 0.14 + Math.random() * 3)) * usageMult));
+        const twHR = isWoodBatHS ? Math.round(twRawHR * 0.72) : twRawHR;
+        amateur.hsHR = (amateur.hsHR || 0) + twHR;
+        const twRBI = Math.max(twHR, Math.round(twH * 0.55 + twHR * 1.4));
+        const twSB = Math.max(0, Math.round((Math.max(0, (bs.speed || 40) - 38) * 0.30 + Math.random() * 3) * usageMult));
+        const twAvgStr = (twH / twAB).toFixed(3).replace(/^0/, "");
+        const twOpsStr = Math.min(1.500, (twH / twAB) * 2.15 + (twHR / twAB) * 2.8 + 0.08).toFixed(3).replace(/^0/, "");
+        twHsBatObj = { g: twG, ab: twAB, h: twH, hr: twHR, rbi: twRBI, sb: twSB, avg: twAvgStr, ops: twOpsStr };
+        twHsBatNote = ` / ⚡打撃: ${twG}試 ${twAvgStr} ${twHR}本 ${twRBI}点 OPS${twOpsStr}`;
+        if ((twH / twAB) >= 0.380 || twHR >= 5) amateur.scoutPoint += 2;
+      }
       amateur.seasonRecords.push({
         category: "高校野球",
         yearLabel: `高校${amateur.year}年`,
@@ -963,10 +1171,11 @@ async function playHSTournament(season) {
         so: hsSO,
         era: rawEra.toFixed(2),
         whip: rawWhip.toFixed(2),
+        batStatsRec: twHsBatObj,
         titles: teamPower >= 75 ? [hsStageNote] : [],
-        note: `${roleStatus} / ${hsStageNote}（${kCount}奪三振${isPitchLimit105 ? " / 105球制限" : ""}）`
+        note: `${roleStatus} / ${hsStageNote}（${kCount}奪三振${isPitchLimit105 ? " / 105球制限" : ""}）${twHsBatNote}`
       });
-      logAmateur(`☀️ 【${sumLogTag}（${roleStatus}）】 ${resultMsg} (今大会 ${kCount}奪三振 / 年間${hsG}登板 ${hsW}勝${hsL}敗 防御率${rawEra.toFixed(2)} / スカウト評価+${scoutAdd})${growthStr}`);
+      logAmateur(`☀️ 【${sumLogTag}（${roleStatus}）】 ${resultMsg} (今大会 ${kCount}奪三振 / 年間${hsG}登板 ${hsW}勝${hsL}敗 防御率${rawEra.toFixed(2)}${twHsBatNote} / スカウト評価+${scoutAdd})${growthStr}`);
     } else {
       const hsG = Math.max(2, Math.round((14 + (teamPower / 8) + Math.random() * 5) * usageMult));
       const hsAB = Math.max(2, hsG * (roleStatus === "ベンチ外" ? 1 : (roleStatus === "控え" ? 2 : 4)));
@@ -1245,6 +1454,17 @@ function evaluateAmateurDraftPerformance(bgLabel = "高卒") {
       forceSnubBoost = 0.12;
       snubProbCap = 0.72;
       maxDraftRankFloor = 4;
+    }
+    // 大学タイトル・代表・全国大会実績ボーナス（主力レギュラー以上・最大+8pt）
+    if (maxDraftRankFloor === 1 && Array.isArray(amateur && amateur.collegeTitles) && amateur.collegeTitles.length > 0) {
+      let colTitleBonus = 0;
+      const cTitles = amateur.collegeTitles;
+      if (cTitles.some(t => /大学日本代表|韓国大学代表|台湾大学代表/.test(t))) colTitleBonus += 4;
+      if (cTitles.some(t => /大学全国大会ベスト4/.test(t))) colTitleBonus += 3;
+      else if (cTitles.some(t => /大学全国大会出場/.test(t))) colTitleBonus += 2;
+      const leaguePersonalTitles = cTitles.filter(t => !/大学日本代表|韓国大学代表|台湾大学代表|大学全国大会|入替戦勝利/.test(t));
+      colTitleBonus += Math.min(4, leaguePersonalTitles.length * 2);
+      bestPerfAdj += Math.min(8, colTitleBonus);
     }
     return { perfAdj: bestPerfAdj, forceSnubBoost, snubProbCap, maxDraftRankFloor, isSpecialist, summary: bestSummary };
   }
@@ -1622,14 +1842,45 @@ function generateAmateurOrIndieSeasonRecord({ category, yearLabel, age, teamLabe
 
     const eraStr = g > 0 ? rawEra.toFixed(2) : "-.--";
     const whipStr = g > 0 ? rawWhip.toFixed(2) : "-.--";
-    const summaryText = g === 0
+    let twBatSummaryText = "";
+    let twBatRecObj = null;
+    if (typeof isTwoWayActive === "function" && isTwoWayActive(player) && player.batStats) {
+      const bs = player.batStats;
+      const bG = Math.max(0, Math.round((gamesBase || 28) * Math.min(0.95, Math.max(0.25, usageRatio * 0.92))));
+      if (bG > 0) {
+        const bAB = Math.max(bG, Math.round(bG * (roleTier === "ACE_MAIN" || roleTier === "REGULAR" ? 3.5 : 2.3)));
+        const bRawAvg = Math.max(0.185, Math.min(0.415, 0.255 + ((bs.contact || 45) - 46) * 0.0028 + (perfRoll - 0.5) * 0.06));
+        const bH = Math.max(0, Math.round(bAB * bRawAvg));
+        const bHR = Math.max(0, Math.round((bAB / 42) * Math.max(0.2, ((bs.power || 45) - 36) / 14) * (0.85 + Math.random() * 0.35)));
+        const bRBI = Math.max(bHR, Math.round(bH * 0.45 + bHR * 1.5));
+        const bSB = Math.max(0, Math.round(bG * Math.max(0, (bs.speed || 45) - 46) * 0.006));
+        const bAvgVal = bH / bAB;
+        const bAvgStr = bAvgVal.toFixed(3).replace(/^0/, "");
+        const bOpsVal = Math.min(1.300, bAvgVal * 2.15 + (bHR / bAB) * 2.9 + ((bs.eye || 45) - 45) * 0.002 + 0.07);
+        const bOpsStr = bOpsVal.toFixed(3).replace(/^0/, "");
+        twBatRecObj = { g: bG, ab: bAB, h: bH, hr: bHR, rbi: bRBI, sb: bSB, avg: bAvgStr, ops: bOpsStr };
+        twBatSummaryText = ` ／ ⚡打撃: ${bG}試 ${bAvgStr} ${bHR}本 ${bRBI}点 OPS${bOpsStr}`;
+        if (category === "大学野球" && bAB >= 65 && bAvgVal >= 0.365) {
+          titles.push("リーグ首位打者(二刀流)");
+        } else if (category === "大学野球" && bAB >= 65 && bHR >= 6) {
+          titles.push("大学リーグ本塁打王(二刀流)");
+        } else if (category === "社会人野球" && bAB >= 65 && (bAvgVal >= 0.355 || bOpsVal >= 0.960)) {
+          titles.push("社会人ベストナイン(打)");
+        } else if (isIndie && bAB >= 140 && bAvgVal >= 0.365) {
+          titles.push("独立L打撃タイトル(二刀流)");
+          indieTitleBonusPt = Math.min(16, indieTitleBonusPt + 4);
+        }
+      }
+    }
+    const summaryText = (g === 0
       ? `0登板(${roleNote}) 公式戦登板なし`
       : (isReliever
         ? `${g}登板(${roleNote}) ${w}勝${l}敗${sv}S / ${ip}.0回 ${so}奪三振 / 防御率${eraStr}`
-        : `${g}登板(${roleNote}) ${w}勝${l}敗 / ${ip}.0回 ${so}奪三振 / 防御率${eraStr}`);
+        : `${g}登板(${roleNote}) ${w}勝${l}敗 / ${ip}.0回 ${so}奪三振 / 防御率${eraStr}`)) + twBatSummaryText;
 
     return {
       summaryText,
+      batStatsRec: twBatRecObj,
       titles,
       indieTitleBonusPt,
       usageRatio,
@@ -1897,9 +2148,12 @@ function generateDraftQuestionnaires(bgLabel, p = player, a = amateur, stageOver
     }
     const chosen = pool.splice(pickIdx, 1)[0];
     const slot = interestSlots[i];
+    const eraQName = (typeof getEraTeamName === "function"
+      ? getEraTeamName(chosen.teamKey, (safeP && safeP.calendarYear) || null, safeP)
+      : null) || chosen.base.name;
     pickedTeams.push({
       teamKey: chosen.teamKey,
-      name: chosen.base.name,
+      name: eraQName,
       bg: chosen.base.bg || "#334155",
       interest: slot.interest,
       label: slot.label,
@@ -2868,7 +3122,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   const statBonus = Math.max(-0.10, Math.min(0.15, (avgStat - 45) * 0.008));
   const perfRoll = Math.random() + scoutBonus + statBonus;
 
-  const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor(hsScoutPt * 0.78);
+  const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor(hsScoutPt * 0.90);
   const colActionEl = document.getElementById("amatActionArea");
   if (colActionEl) colActionEl.innerHTML = "";
   const colPhaseEl = document.getElementById("amatPhaseTitle");
@@ -2893,12 +3147,14 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   }
 
   // 4年間の成長総量を決定し、1年次〜4年次にかけて毎年段階的に成長させる
+  const colCurveMult = getAmateurGrowthCurveMult(player, "COLLEGE");
   const totalGains = {};
   keys.forEach(k => {
     const isMain = mainKeys.includes(k);
-    totalGains[k] = isMain
+    const rawColGain = isMain
       ? (Math.floor(Math.random() * mainSpan) + mainMin)
       : (Math.floor(Math.random() * subSpan) + subMin);
+    totalGains[k] = Math.max(1, Math.round(rawColGain * colCurveMult));
     if (resolvedStartYear === 1 && potBonusProb > 0 && Math.random() < potBonusProb) {
       const capK = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, k, { baseCap: 100 }) : 100;
       player.potentials[k] = Math.min(capK, (player.potentials[k] || 60) + 2);
@@ -2922,6 +3178,10 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
         upLogs.push(`${jpNames[k]}+${stepGain}`);
       }
     });
+    const twColUps = growTwoWayBatStatsInAmateur(player, { minUp: 1, maxUp: 3, potBoostChance: 0.20 });
+    if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
+    if (twColUps.length > 0) upLogs.push(`⚡打撃(${twColUps.slice(0, 3).join("・")})`);
+    if (cy === 2) await maybeOfferAmateurTwoWaySpecialization("大学野球");
 
     // 下級生の壁と保護：名門大(1年+5 / 2年+2)、中堅大(1年+2 / 2年0)、特待生は1〜2年次-2緩和
     let gradeWall = 0;
@@ -3060,8 +3320,13 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     // 4年次に実際に主力レギュラー／主戦エースとして高パフォーマンスを発揮した場合のみ大学代表選出
     const colRepTitle = collegeCountry === "TW" ? "台湾大学代表" : (collegeCountry === "KR" ? "韓国大学代表" : "大学日本代表");
     if (cy === 4 && uRatio >= 0.85 && (perfRoll >= 0.88 || isMiracleBreakout || yearPerf >= 0.92)) {
-      if (!amateur.collegeTitles.includes(colRepTitle)) amateur.collegeTitles.push(colRepTitle);
+      const isNewRep = !amateur.collegeTitles.includes(colRepTitle);
+      if (isNewRep) amateur.collegeTitles.push(colRepTitle);
       if (!recRes.record.titles.includes(colRepTitle)) recRes.record.titles.push(colRepTitle);
+      if (isNewRep) {
+        totalUsageBonusPt += 5;
+        yearEventNote += `\n🇯🇵【${colRepTitle}選出】大学球界トップクラスの実績が評価されスカウト評価+5pt！`;
+      }
     }
     if (recRes.record.titles.length > 0) {
       recRes.record.note = `${recRes.record.note.split(" / ")[0]} / ${recRes.record.titles.join("・")}`;
@@ -3269,9 +3534,11 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
   const growthTier = Math.random();
   const minUp = Math.max(1, (growthTier < 0.25 ? 2 : 3) + corpProfile.growthMinAdj);
   const spanUp = corpProfile.growthSpan;
+  const corpCurveMult = getAmateurGrowthCurveMult(player, "CORPORATE");
   const corpGains = {};
   keys.forEach(k => {
-    corpGains[k] = Math.floor(Math.random() * spanUp) + minUp;
+    const rawCorpGain = Math.floor(Math.random() * spanUp) + minUp;
+    corpGains[k] = Math.max(1, Math.round(rawCorpGain * corpCurveMult));
   });
 
   if (!Array.isArray(amateur.seasonRecords)) amateur.seasonRecords = [];
@@ -3308,6 +3575,10 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
         upLogs.push(`${jpNames[k]}+${stepGain}`);
       }
     });
+    const twCorpUps = growTwoWayBatStatsInAmateur(player, { minUp: 1, maxUp: 2, potBoostChance: 0.15 });
+    if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
+    if (twCorpUps.length > 0) upLogs.push(`⚡打撃(${twCorpUps.slice(0, 3).join("・")})`);
+    if (y === 1) await maybeOfferAmateurTwoWaySpecialization("社会人野球");
 
     const yrAge = startCorpAge + y - 1;
     const yrPerf = Math.max(0.15, Math.min(1.15, perfRoll * (0.80 + y * 0.09) + (Math.random() * 0.14 - 0.07)));
@@ -3619,6 +3890,7 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
           const up = Math.floor(Math.random() * 3) + 1;
           s[k] = Math.min(100, (s[k] || 0) + up);
         });
+        growTwoWayBatStatsInAmateur(player, { minUp: 1, maxUp: 2, potBoostChance: 0.15 });
         const newAvg = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
         const extraRoll = Math.random() + Math.max(-0.10, (newAvg - 56) * 0.01);
         const recRes = generateAmateurOrIndieSeasonRecord({
@@ -4042,6 +4314,8 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
       s[k] = Math.min(100, (s[k] || 0) + up);
       upLogs.push(`${jpNames[k]}+${up}`);
     });
+    const twIndieUps = growTwoWayBatStatsInAmateur(player, { minUp: 1, maxUp: 3, potBoostChance: 0.15 });
+    if (twIndieUps.length > 0) upLogs.push(`⚡打撃(${twIndieUps.slice(0, 3).join("・")})`);
 
     const avgStat = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
     const maxStat = Math.max(...keys.map(k => s[k] || 0));
@@ -5689,7 +5963,7 @@ async function startCubaCareer() {
   if (branchChoice === "official_dispatch") {
     const npbKeys = Object.keys(teamsData).sort(() => Math.random() - 0.5);
     const pickKey = npbKeys[0];
-    const teamName = teamsData[pickKey].name;
+    const teamName = (typeof getEraTeamName === "function" ? getEraTeamName(pickKey) : null) || teamsData[pickKey].name;
     const isShihaika = ovr >= 58;
     const initSal = isShihaika ? Math.round((1000 + Math.max(0, ovr - 58) * 180) / 50) * 50 : 380;
     const subPick = isShihaika

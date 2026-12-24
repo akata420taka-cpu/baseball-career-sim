@@ -10,7 +10,8 @@ async function enterDirectNpbFromTaiwan(bgLabel, startAge) {
   const isIkuseiEntry = !isDominant;
   const npbKeys = Object.keys(teamsData);
   const pickedKey = npbKeys[Math.floor(Math.random() * npbKeys.length)];
-  const teamInfo = teamsData[pickedKey] || { name: "不明" };
+  const _rawTeamInfoTw = teamsData[pickedKey] || { name: "不明" };
+  const teamInfo = { ..._rawTeamInfoTw, name: (typeof getEraTeamName === "function" ? getEraTeamName(pickedKey) : null) || _rawTeamInfoTw.name };
   const initSal = isIkuseiEntry ? 450 : Math.max(1200, Math.round((1200 + Math.max(0, pt - 65) * 80) / 100) * 100);
   const signBonus = isIkuseiEntry ? 500 : Math.max(2000, Math.round((2000 + Math.max(0, pt - 65) * 150) / 100) * 100);
   const uniformNum = assignRealisticUniformNumber(player, {
@@ -47,6 +48,7 @@ async function enterDirectNpbFromTaiwan(bgLabel, startAge) {
   player.ikuseiType = isIkuseiEntry ? "DRAFT" : "NONE";
   player.uniformNumber = uniformNum;
   initNPBAdaptationProfile(bgLabel);
+  if (typeof syncPotentialsFloorToStats === "function") syncPotentialsFloorToStats(player);
   updatePlayerRank(player);
 
   recordCareerHighlight(`🇹🇼→🇯🇵 台湾${bgLabel}から直接NPB ${teamInfo.name}へ旅外挑戦（${isIkuseiEntry ? "育成" : "支配下"}・年俸${formatMoney(initSal)}円）。`);
@@ -67,7 +69,9 @@ function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trus
   player.rivalRating = generateRivalRating(leagueMode === "MLB");
   player.age = startAge;
   player.proYear = 1;
-  player.calendarYear = 2027 + (startAge - 18);
+  const _eraPresetStart = typeof getActiveEraPreset === "function" ? getActiveEraPreset(player) : null;
+  const _baseStartYr = (_eraPresetStart && _eraPresetStart.startYear) ? _eraPresetStart.startYear : 2027;
+  player.calendarYear = _baseStartYr + (startAge - 18);
   player.salary = salary;
   player.totalSalary = signBonus;
   player.funds = signBonus;
@@ -787,9 +791,27 @@ function calculateDraftEvalPt(bgLabel, startAge) {
     && amateur.corpTitles.some(t => /都市対抗|橋戸賞|久慈賞|若獅子賞|小野賞|日本選手権|社会人/.test(t));
   const corpOver25NoTitlePenalty = (isCorpDraft && (startAge || 21) >= 25 && !hasMajorCorpTitle) ? 6 : 0;
   const extraIndieAgePenalty = bgLabel.includes("独立") ? Math.max(0, (startAge || 19) - 21) * 2 : 0;
-  const agePenalty = (bgLabel === "高卒" ? 0 : (bgLabel === "大卒" ? 2 : (isYoungHsCorp ? 1 : 3))) + extraCorpAgePenalty + corpOver25NoTitlePenalty + extraIndieAgePenalty;
+  const corpBasePenalty = isYoungHsCorp ? 1 : (hasMajorCorpTitle ? 4 : 6);
+  const agePenalty = (bgLabel === "高卒" ? 0 : (bgLabel === "大卒" ? 0 : corpBasePenalty)) + extraCorpAgePenalty + corpOver25NoTitlePenalty + extraIndieAgePenalty;
   const leftyPitcherBonus = (player.isPitcher && player.throws === "L") ? 2 : 0;
-  let evalPt = pt - agePenalty + abilityAdj + amatPerf.perfAdj + leftyPitcherBonus;
+  let twoWayDraftBonus = 0;
+  if (typeof isTwoWayActive === "function" && isTwoWayActive(player) && player.batStats) {
+    const bKeys = ["contact", "power", "eye", "speed", "arm", "defense"];
+    const batAvg = bKeys.reduce((acc, k) => acc + (Number(player.batStats[k]) || 40), 0) / bKeys.length;
+    if (batAvg >= 68) twoWayDraftBonus += 4;
+    else if (batAvg >= 62) twoWayDraftBonus += 3;
+    else if (batAvg >= 56) twoWayDraftBonus += 2;
+    else if (batAvg >= 50) twoWayDraftBonus += 1;
+    const twTitles = [
+      ...(Array.isArray(amateur && amateur.collegeTitles) ? amateur.collegeTitles : []),
+      ...(Array.isArray(amateur && amateur.corpTitles) ? amateur.corpTitles : []),
+      ...(Array.isArray(amateur && amateur.indieTitles) ? amateur.indieTitles : [])
+    ].filter(t => /二刀流|ベストナイン\(打\)/.test(String(t)));
+    if (twTitles.length >= 2) twoWayDraftBonus += 2;
+    else if (twTitles.length === 1) twoWayDraftBonus += 1;
+    twoWayDraftBonus = Math.min(6, twoWayDraftBonus);
+  }
+  let evalPt = pt - agePenalty + abilityAdj + amatPerf.perfAdj + leftyPitcherBonus + twoWayDraftBonus;
   if (player && player.stealReason) {
     // 訳あり大物（評価落ち）：ドラフト評価に一時的なマイナス補正を掛けて5位〜育成の下位指名圏へ落とす
     evalPt = Math.min(39, evalPt - 16);
@@ -1173,6 +1195,13 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
     }
   }
 
+  const _draftInstYr = (typeof getActiveEraPreset === "function" ? getActiveEraPreset(player).startYear : 2027) + ((startAge || 18) - 18);
+  const _draftInstRules = typeof getEraInstitutionalRules === "function" ? getEraInstitutionalRules(player, _draftInstYr) : null;
+  if (_draftInstRules && !_draftInstRules.hasIkusei && isIkuseiDraft) {
+    isIkuseiDraft = false;
+    draftRank = Math.max(5, Math.min(8, draftRank || 6));
+  }
+
   // 育成ドラフト指名時は全ルート共通で育成1〜5位（中心は1〜3位）へ再設定
   if (isIkuseiDraft) {
     if (evalPt >= 37 || (isIndieBg && evalPt >= 35)) {
@@ -1209,9 +1238,14 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
       logAmateur(`🔥 【ドラフト当日・滑り込み成功！】ボーダーライン上の評価から他球団の指名状況が噛み合い、見事ドラフト${draftRank}位に滑り込みました！`);
     }
   }
+  const _draftStartYr = (typeof getActiveEraPreset === "function" ? getActiveEraPreset(player).startYear : 2027) + ((startAge || 18) - 18);
+  const _ikuseiEraScale = typeof getHistoricalSalaryScale === "function" ? getHistoricalSalaryScale(_draftStartYr, player) : 1.0;
+  const _rawIkuseiSal = bgLabel === "高卒" ? 270 : 300;
+  const _ikuseiSal = _ikuseiEraScale === 1.0 ? _rawIkuseiSal : Math.max(20, Math.round((_rawIkuseiSal * _ikuseiEraScale) / 5) * 5);
+  const _ikuseiBonus = _ikuseiEraScale === 1.0 ? 300 : Math.max(20, Math.round((300 * _ikuseiEraScale) / 5) * 5);
   const entryContract = isIkuseiDraft
-    ? { salary: (bgLabel === "高卒" ? 270 : 300), signingBonus: 300 }
-    : calculateDraftEntryContract(draftRank, bgLabel);
+    ? { salary: _ikuseiSal, signingBonus: _ikuseiBonus }
+    : calculateDraftEntryContract(draftRank, bgLabel, _draftStartYr);
   const initSal = entryContract.salary;
   const signBonus = entryContract.signingBonus;
   const initTrust = isIkuseiDraft ? 30 : (trustMap[draftRank] || 40);
@@ -1248,44 +1282,100 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
     });
   }
 
-  // 1位指名の公言球団がある場合は、公言球団を必ず1位指名・抽選に参加させた上で交渉権獲得球団を決定
-  let draft1stType = "SINGLE"; // SINGLE | COMPETE | HAZURE
+  // 時代別ドラフト制度ルール（1958-64自由獲得 / 1965-77ウェーバー / 1978-92抽選 / 1993-2006逆指名・自由枠 / 2007+現行）
+  const _eraDraftRules = typeof getEraDraftRules === "function"
+    ? getEraDraftRules(player, _draftStartYr)
+    : { mode: "MODERN", hasDraft: true, hasLottery: true, hasReverseDraft: false, reverseDraftLabel: "", hasIkusei: true };
+  const _resolveDraftTeamName = (tk) => {
+    if (typeof getEraTeamName === "function") {
+      const en = getEraTeamName(tk, _draftStartYr, player);
+      if (en) return en;
+    }
+    return (teamsData[tk] && teamsData[tk].name) || "不明";
+  };
+
+  let draft1stType = "SINGLE"; // SINGLE | COMPETE | HAZURE | FREE_SIGNING | REVERSE_DRAFT
   let competeTeamNames = [];
   let draftedTeamKey = null;
 
-  if (!isIkuseiDraft && draftRank === 1 && publicizedFirstKeys.length > 0) {
-    const lotteryTeamKeys = [...publicizedFirstKeys];
-    const shouldAddSurpriseRivals = publicizedFirstKeys.length === 1
-      ? ((isGeniusDraft && Math.random() < 0.72) || (evalPt >= 75 && Math.random() < 0.42))
-      : (isGeniusDraft && publicizedFirstKeys.length < 4 && Math.random() < 0.45);
-    if (shouldAddSurpriseRivals && qTeams && qTeams.length > 0) {
-      const interestPriority = { TOP: 0, NORMAL: 1, LOW: 2 };
-      const extraCount = publicizedFirstKeys.length === 1
-        ? (isGeniusDraft ? (1 + Math.floor(Math.random() * 2)) : 1)
-        : 1;
-      const extraPool = qTeams
-        .filter(qt => !lotteryTeamKeys.includes(qt.teamKey))
-        .sort((a, b) => {
-          const diff = (interestPriority[a.interest] ?? 1) - (interestPriority[b.interest] ?? 1);
-          return diff !== 0 ? diff : (Math.random() - 0.5);
-        });
-      extraPool.slice(0, extraCount).forEach(qt => lotteryTeamKeys.push(qt.teamKey));
+  // ① 1958〜1964年：ドラフト制度導入前（自由獲得・入団交渉で球団を直接選択）
+  if (!_eraDraftRules.hasDraft) {
+    const uniqueCandidates = Array.from(new Set([
+      ...((qTeams || []).map(qt => qt.teamKey)),
+      ...availableTeams.slice().sort(() => Math.random() - 0.5)
+    ])).filter(k => teamsData[k]).slice(0, 4);
+    const chosenFreeTk = await triggerEvent({
+      title: `✍️ ${_draftStartYr}年 プロ野球 自由獲得・入団交渉（ドラフト制度導入前）`,
+      text: `${_draftStartYr}年はドラフト会議導入前の自由競争時代です！
+以下の球団から熱烈な入団オファーが届いています。入団先球団を自由に選んでください。`,
+      choices: uniqueCandidates.map(tk => ({
+        label: `⚾ ${_resolveDraftTeamName(tk)} と入団契約を結ぶ`,
+        value: tk
+      }))
+    });
+    draftedTeamKey = (chosenFreeTk && teamsData[chosenFreeTk]) ? chosenFreeTk : (uniqueCandidates[0] || availableTeams[0]);
+    draft1stType = "FREE_SIGNING";
+  } else if (_eraDraftRules.hasReverseDraft && !isIkuseiDraft && draftRank === 1 && (bgLabel.includes("大卒") || bgLabel.includes("社会人")) && evalPt >= 65) {
+    // ② 1993〜2006年：大学・社会人トップ候補の逆指名／自由獲得枠／希望入団枠
+    const revLabel = _eraDraftRules.reverseDraftLabel || "逆指名";
+    const uniqueCandidates = Array.from(new Set([
+      ...((qTeams || []).map(qt => qt.teamKey)),
+      ...availableTeams.slice().sort(() => Math.random() - 0.5)
+    ])).filter(k => teamsData[k]).slice(0, 4);
+    const revChoice = await triggerEvent({
+      title: `🎯 ${_draftStartYr}年 ドラフト【${revLabel}】行使の確認`,
+      text: `大学・社会人トップクラスの評価を受け、${revLabel}による事前入団決定の権利を得ました！
+希望球団を指名して1位入団を決めますか？（通常ドラフトへ進むことも可能です）`,
+      choices: [
+        ...uniqueCandidates.map(tk => ({
+          label: `🎯 ${_resolveDraftTeamName(tk)} を${revLabel}する`,
+          value: tk
+        })),
+        { label: "🎲 通常のドラフト会議で指名を待つ", value: "__NORMAL_DRAFT__" }
+      ]
+    });
+    if (revChoice && revChoice !== "__NORMAL_DRAFT__" && teamsData[revChoice]) {
+      draftedTeamKey = revChoice;
+      draft1stType = "REVERSE_DRAFT";
     }
-    draftedTeamKey = lotteryTeamKeys[Math.floor(Math.random() * lotteryTeamKeys.length)] || availableTeams[0];
-    if (lotteryTeamKeys.length >= 2) {
-      draft1stType = "COMPETE";
-      competeTeamNames = lotteryTeamKeys.map(k => teamsData[k].name);
-      for (let i = competeTeamNames.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [competeTeamNames[i], competeTeamNames[j]] = [competeTeamNames[j], competeTeamNames[i]];
+  }
+
+  // ③ 通常ドラフトの1位指名・抽選・ウェーバー選出
+  if (!draftedTeamKey) {
+    if (!isIkuseiDraft && draftRank === 1 && publicizedFirstKeys.length > 0 && _eraDraftRules.hasLottery) {
+      const lotteryTeamKeys = [...publicizedFirstKeys];
+      const shouldAddSurpriseRivals = publicizedFirstKeys.length === 1
+        ? ((isGeniusDraft && Math.random() < 0.72) || (evalPt >= 75 && Math.random() < 0.42))
+        : (isGeniusDraft && publicizedFirstKeys.length < 4 && Math.random() < 0.45);
+      if (shouldAddSurpriseRivals && qTeams && qTeams.length > 0) {
+        const interestPriority = { TOP: 0, NORMAL: 1, LOW: 2 };
+        const extraCount = publicizedFirstKeys.length === 1
+          ? (isGeniusDraft ? (1 + Math.floor(Math.random() * 2)) : 1)
+          : 1;
+        const extraPool = qTeams
+          .filter(qt => !lotteryTeamKeys.includes(qt.teamKey))
+          .sort((a, b) => {
+            const diff = (interestPriority[a.interest] ?? 1) - (interestPriority[b.interest] ?? 1);
+            return diff !== 0 ? diff : (Math.random() - 0.5);
+          });
+        extraPool.slice(0, extraCount).forEach(qt => lotteryTeamKeys.push(qt.teamKey));
       }
+      draftedTeamKey = lotteryTeamKeys[Math.floor(Math.random() * lotteryTeamKeys.length)] || availableTeams[0];
+      if (lotteryTeamKeys.length >= 2) {
+        draft1stType = "COMPETE";
+        competeTeamNames = lotteryTeamKeys.map(k => _resolveDraftTeamName(k));
+        for (let i = competeTeamNames.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [competeTeamNames[i], competeTeamNames[j]] = [competeTeamNames[j], competeTeamNames[i]];
+        }
+      }
+    } else {
+      draftedTeamKey = weightedPool[Math.floor(Math.random() * weightedPool.length)] || availableTeams[0];
     }
-  } else {
-    draftedTeamKey = weightedPool[Math.floor(Math.random() * weightedPool.length)] || availableTeams[0];
   }
 
   const draftedTeamInfo = teamsData[draftedTeamKey] || { name: "不明", bg: "#1d4ed8", identity: "バランス型" };
-  const draftedTeamName = draftedTeamInfo.name;
+  const draftedTeamName = _resolveDraftTeamName(draftedTeamKey);
   const assignedUniform = assignRealisticUniformNumber(player, {
     teamKey: draftedTeamKey,
     leagueMode: "NPB",
@@ -1296,8 +1386,8 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   });
   const allAmatTitles = [...amateur.hsTitles, ...amateur.collegeTitles, ...amateur.corpTitles, ...(amateur.indTitles || [])];
 
-  // 1位指名の競合抽選・外れ1位演出（公言球団なしの従来フロー）
-  if (!isIkuseiDraft && draftRank === 1 && publicizedFirstKeys.length === 0) {
+  // 1位指名の競合抽選・外れ1位演出（抽選制導入済かつ公言球団なしの従来フロー）
+  if (_eraDraftRules.hasLottery && draft1stType === "SINGLE" && !isIkuseiDraft && draftRank === 1 && publicizedFirstKeys.length === 0) {
     const corpCompProb = isCorporateBg
       ? ((player.isGenius || rankEvalPt >= 84) ? 0.62 : (rankEvalPt >= 74 ? 0.34 : 0.16))
       : null;
@@ -1323,7 +1413,7 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
       }
       if (others.length > 0) {
         draft1stType = "COMPETE";
-        competeTeamNames = [draftedTeamName, ...others.map(k => teamsData[k].name)];
+        competeTeamNames = [draftedTeamName, ...others.map(k => _resolveDraftTeamName(k))];
         // 表示順をシャッフル
         for (let i = competeTeamNames.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
@@ -1336,11 +1426,15 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   }
 
   // テレビ中継風ライブ速報ステップの組み立て
-  const broadcastSteps = ["🎙️ 運命のドラフト会議が開幕しました。"];
+  const broadcastSteps = [
+    draft1stType === "FREE_SIGNING"
+      ? `✍️ ${_draftStartYr}年（ドラフト制度導入前）自由獲得・入団交渉が開幕！`
+      : `🎙️ ${_draftStartYr}年 運命のドラフト会議が開幕しました。`
+  ];
   const qTeamNames = (qTeams && qTeams.length > 0)
-    ? [...new Set(qTeams.map(qt => (teamsData[qt.teamKey] && teamsData[qt.teamKey].name) || "").filter(Boolean))]
+    ? [...new Set(qTeams.map(qt => _resolveDraftTeamName(qt.teamKey)).filter(Boolean))]
     : [];
-  if (qTeamNames.length > 0) {
+  if (qTeamNames.length > 0 && draft1stType !== "FREE_SIGNING") {
     const qLabel = qTeamNames.length <= 4
       ? qTeamNames.join("・")
       : `${qTeamNames.slice(0, 3).join("・")}など${qTeamNames.length}球団`;
@@ -1349,7 +1443,12 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   const otherQTeamName = qTeamNames.find(name => name !== draftedTeamName) || qTeamNames[0] || "";
   const draftPosLabel = player.posName || (player.isPitcher ? "投手" : "野手");
 
-  if (!isIkuseiDraft && draftRank === 1) {
+  if (draft1stType === "FREE_SIGNING") {
+    broadcastSteps.push(`💼 各球団スカウトとの激しい獲得合戦の末……`);
+    broadcastSteps.push(`🎊 【自由獲得契約】${draftedTeamName}への入団が正式決定しました！！`);
+  } else if (draft1stType === "REVERSE_DRAFT") {
+    broadcastSteps.push(`🎯 【${_eraDraftRules.reverseDraftLabel}】事前合意の通り、${draftedTeamName}が1位指名を確定！！`);
+  } else if (!isIkuseiDraft && draftRank === 1) {
     if (draft1stType === "COMPETE") {
       broadcastSteps.push(`📢 【1巡目入札】${competeTeamNames.join("・")}の${competeTeamNames.length}球団が重複指名！`);
       broadcastSteps.push("✉️ 運命の抽選へ……");
@@ -1357,6 +1456,8 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
     } else if (draft1stType === "HAZURE") {
       broadcastSteps.push("📋 【1巡目入札】最初の入札では名前が呼ばれず……");
       broadcastSteps.push(`🔥 【外れ1位】抽選を外した${draftedTeamName}が1位指名！！`);
+    } else if (!_eraDraftRules.hasLottery) {
+      broadcastSteps.push(`🎊 【ウェーバー順1巡目】${draftedTeamName}が単独1位指名！！（抽選制導入前）`);
     } else {
       broadcastSteps.push(`🎊 【1巡目入札】${draftedTeamName}が単独1位指名！！`);
     }
@@ -1549,6 +1650,47 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   player.hiddenRankScore = null;
   updatePlayerRank(player);
 
+  let twoWayEntryNote = "";
+  if (typeof isTwoWayActive === "function" && isTwoWayActive(player) && typeof triggerEvent === "function") {
+    const pitKeys = ["velocity", "control", "stamina", "breaking", "recovery", "defense"];
+    const batKeys = ["contact", "power", "eye", "speed", "arm", "defense"];
+    const pitAvg = Math.round(pitKeys.reduce((acc, k) => acc + (Number(player.stats?.[k]) || 40), 0) / pitKeys.length);
+    const batAvg = Math.round(batKeys.reduce((acc, k) => acc + (Number(player.batStats?.[k]) || 40), 0) / batKeys.length);
+    const batPosKey = player.batPosKey || (player.hiddenBatterProfile && player.hiddenBatterProfile.preferredPosKey) || "OF";
+    const batPosName = (typeof posData !== "undefined" && posData[batPosKey]) ? posData[batPosKey].name : "外野手";
+    const entryChoice = await triggerEvent({
+      title: `⚡ 【入団交渉・育成方針】${draftedTeamName}との起用法確認`,
+      text: `${draftedTeamName}の編成担当から、プロ入り後の育成方針について確認がありました。
+「アマチュア時代は投打二刀流で活躍してきましたが、プロの世界ではどう挑戦しますか？ 球団としてもあなたの意思を尊重します。」
+（現在 投手平均:${pitAvg} / 打撃平均:${batAvg}）`,
+      choices: [
+        { label: "⚡ 二刀流でプロに挑戦する（投打両面で育成・出場を目指す）", value: "keep" },
+        { label: "⚾ 投手専念で入団する（球速・制球・変化球+2／二刀流を封印）", value: "pitcher" },
+        { label: `🏏 ${batPosName}（野手）専念で入団する（ミート・パワー・選球眼+2／野手転向）`, value: "batter" }
+      ]
+    });
+    if (entryChoice === "pitcher") {
+      player.isTwoWay = false;
+      player.twoWayStatus = "SPECIALIZED_PITCHER";
+      ["velocity", "control", "breaking"].forEach(k => {
+        if (player.stats) player.stats[k] = Math.min(100, (player.stats[k] || 45) + 2);
+      });
+      player.hiddenRankScore = null;
+      updatePlayerRank(player);
+      twoWayEntryNote = "⚾ 入団交渉で【投手専念】を決断（球速・制球・変化球+2）";
+    } else if (entryChoice === "batter" && typeof convertPitcherToBatter === "function") {
+      convertPitcherToBatter(player, { targetPosKey: batPosKey, reason: "DRAFT_ENTRY_SPECIALIZE" });
+      ["contact", "power", "eye"].forEach(k => {
+        if (player.stats) player.stats[k] = Math.min(100, (player.stats[k] || 45) + 2);
+      });
+      player.hiddenRankScore = null;
+      updatePlayerRank(player);
+      twoWayEntryNote = `🏏 入団交渉で【${batPosName}（野手）専念】へ転向（ミート・パワー・選球眼+2）`;
+    } else {
+      twoWayEntryNote = "⚡ 入団交渉で【投打二刀流】でのプロ挑戦を宣言！";
+    }
+  }
+
   let draftLog = `<div style="background: ${isIkuseiDraft ? "#065f46" : "#2b6cb0"}; color: white; padding: 15px; border-radius: 6px; margin-bottom: 10px;">`;
   if (isGeniusDraft) {
     draftLog += `<b style="font-size:16px;">🎉【運命のドラフト会議】超目玉選手として複数球団からドラフト1位競合！！</b><br>`;
@@ -1563,6 +1705,7 @@ async function enterProDraft(bgLabel, startAge, forceIkusei = false, draftOption
   draftLog += `（出身: ${bgLabel} / ${isIkuseiDraft ? "支度金" : "契約金"}: ${formatMoney(signBonus)}円 / 初年度年俸: ${formatMoney(initSal)}円）<br>`;
   if (allAmatTitles.length > 0) draftLog += `[アマ実績: ${allAmatTitles.join("、")}] `;
   if (npbStealComment) draftLog += `<br>💬 ${npbStealComment}`;
+  if (twoWayEntryNote) draftLog += `<br>${twoWayEntryNote}`;
   draftLog += `</div>`;
 
   document.getElementById("gameLog").innerHTML = draftLog;

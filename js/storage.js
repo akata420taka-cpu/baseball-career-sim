@@ -46,8 +46,23 @@ function getActiveChallengesCatalog(unlockedIds = []) {
  * @returns {object}
  */
 function getTeamInfo(teamKey) {
-  return teamsData[teamKey]
-    || mlbTeamsData[teamKey]
+  if (teamsData[teamKey]) {
+    const baseT = teamsData[teamKey];
+    const eraName = typeof getEraTeamName === "function" ? getEraTeamName(teamKey) : baseT.name;
+    const eraPark = typeof getEraBallparkInfo === "function" ? getEraBallparkInfo(teamKey) : null;
+    const nameChanged = Boolean(eraName && eraName !== baseT.name);
+    const parkChanged = Boolean(eraPark && eraPark.name && eraPark.pfHR !== baseT.pfHR);
+    if (nameChanged || parkChanged) {
+      return {
+        ...baseT,
+        name: eraName || baseT.name,
+        pfHR: (eraPark && eraPark.pfHR) ? eraPark.pfHR : baseT.pfHR,
+        eraParkName: (eraPark && eraPark.name) ? eraPark.name : ""
+      };
+    }
+    return baseT;
+  }
+  return mlbTeamsData[teamKey]
     || (typeof kboTeamsData !== "undefined" && kboTeamsData[teamKey])
     || (typeof cpblTeamsData !== "undefined" && cpblTeamsData[teamKey])
     || (typeof indieTeamsData !== "undefined" && indieTeamsData[teamKey])
@@ -610,7 +625,7 @@ function getSeasonGames() {
   if (player.leagueMode === "CPBL") return 120;
   if (player.leagueMode === "JP_INDIE") return 68;
   if (player.leagueMode === "NPB_FARM_EXP") return 130;
-  return 143;
+  return typeof getEraNpbSeasonGames === "function" ? getEraNpbSeasonGames(player) : 143;
 }
 
 /**
@@ -785,6 +800,9 @@ function loadGameState() {
     const p = data.player;
     if (!p.homeCountry) {
       p.homeCountry = normalizeHomeCountry(p);
+    }
+    if (!p.eraId || (typeof ERA_PRESETS !== "undefined" && !ERA_PRESETS[p.eraId])) {
+      p.eraId = "MODERN_2026";
     }
     if (data.amateur) {
       const a = data.amateur;
@@ -1147,6 +1165,7 @@ function getDefaultStartSettings() {
     pitchForm: "THREE_QUARTER",
     type: "slugger",
     weakness: "none",
+    eraId: "MODERN_2026",
     agentPolicy: "BALANCED",
     challengeMode: false,
     challengeTargetId: "CH01_WORLD_TRAVELER",
@@ -1206,6 +1225,8 @@ function sanitizeStartSettings(raw) {
     }
   }
 
+  const validEraIds = (typeof ERA_PRESETS !== "undefined" && ERA_PRESETS) ? Object.keys(ERA_PRESETS) : ["MODERN_2026"];
+  const eraId = validEraIds.includes(raw.eraId) ? raw.eraId : def.eraId;
   const agentPolicy = ["BALANCED", "MONEY", "LOYAL"].includes(raw.agentPolicy) ? raw.agentPolicy : def.agentPolicy;
   const challengeMode = Boolean(raw.challengeMode);
 
@@ -1236,6 +1257,7 @@ function sanitizeStartSettings(raw) {
     pitchForm,
     type,
     weakness,
+    eraId,
     agentPolicy,
     challengeMode,
     challengeTargetId,

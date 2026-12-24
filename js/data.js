@@ -1,7 +1,80 @@
-const APP_VERSION = "Ver 4.02";
+const APP_VERSION = "Ver 4.18";
 
 // 新しい順（配列先頭）に追加してください
 const APP_CHANGELOG = [
+  {
+    version: "Ver 4.18",
+    date: "2026-12-23",
+    title: "アマチュア成長・サブポジ提案・無償トレード・フォーム改造・セカンドキャリアの不具合修正",
+    items: [
+      "アマチュア成長時およびプロ入団時に、現在能力が潜在上限を上回った場合は潜在上限も現在値以上へ自動同期するよう修正（二刀流の打撃能力にも対応）",
+      "弱点『鈍足』・走力55未満・31歳以上・負荷軽減コンバート済みの野手に対し、遊撃手（SS）・二塁手（2B）のサブポジション提案が発生しないよう除外フィルタを追加",
+      "複数年契約が残2年以上かつ年俸1億5,000万円以上のベテラン選手に対して、高額契約丸抱えの無償トレードが発生しないようガードを追加",
+      "打撃フォーム改造に成功した際、現在のフォーム種別（currentBatterFormStyle）を保存し、次回フォーム改造提案時に同じフォームが再提示されないよう修正",
+      "27歳以下かつ1軍通算50試合未満で引退して社会人野球へ転身する際のセカンドキャリア表記を『社会人野球 社員選手』へ、中堅・実績組を『社会人野球 コーチ・スタッフ』へ出し分け、裏データダンプ上部の経歴表示漏れも修正"
+    ]
+  },
+  {
+    version: "Ver 4.17",
+    date: "2026-12-23",
+    title: "入学時スカウト初見レポート導入＆アマチュア成長・ドラフト評価のリアル化調整",
+    items: [
+      "高校入学時の初期能力・中学時代の実績・初期スカウト評価に幅広い個体差を導入し、日本・米国・韓国・台湾すべてに入学時『スカウト初見レポート』モーダルを追加",
+      "アマチュア時代（高校練習・大学4年間・社会人野球）の能力成長に成長タイプ（超早熟〜超晩成）と成長速度を連動（倍率0.75〜1.32）",
+      "大卒（22歳）のドラフト年齢ペナルティを撤廃（-2→0）し、大学進学時の高校スカウト評価持ち越し率を0.78→0.90へ引き上げ、大学日本代表ボーナス（+5pt）および大卒タイトル・全国大会実績加点（最大+8pt）を追加",
+      "大卒社会人（24歳）の基礎年齢ペナルティを適正化（-3→-6、都市対抗・日本選手権タイトル保持時は-4へ緩和）し、現行NPBの進路別ドラフト順位分布を再現"
+    ]
+  },
+  {
+    version: "Ver 4.11",
+    date: "2026-12-23",
+    title: "SUPER_GEM独立L誤発火・重症手術リハビリ格下げ修正＆捕手衰え型／CPBL洋將査定の適正化",
+    items: [
+      "SUPER_GEM／GEMの『スカウトの目こぼし（ドラ1級の逸材）』判明演出が日本独立L・米国独立L・NPB2軍参入球団で誤発火しないようトップリーグ1軍限定ガードを追加",
+      "アキレス腱断裂修復手術などの重症手術（isMajorSurgery）が独立L等の短期試合スケール補正でrehabTier=MODERATEに格下げされる不具合を修正（常にMAJOR維持）",
+      "捕手（C）や低盗塁スラッガーに衰え型『韋駄天・代走特化型（SPEED_KEEP）』が付与されるミスマッチを除外",
+      "CPBL外国人枠（洋將）の捕手オファー基準を厳格化し、NPB控えクラスからの移籍年俸相場を2,000万〜3,200万円帯（一般枠2,400万〜4,500万円帯）へ適正化",
+      "オフイベント『長期キャリアを見据えた肉体再構築プロジェクト』が独立リーグ在籍中に発火しないようガードを追加"
+    ]
+  },
+  {
+    version: "Ver 4.10",
+    date: "2026-12-23",
+    title: "二刀流アマチュア編 完全本実装（専用練習・打撃成績＆タイトル・ドラフト評価＆入団時専念選択・大学/社会人一本化打診）",
+    items: [
+      "高校野球（日本・米国・韓国・台湾）の練習コマンドに二刀流専用メニュー2種『⚡ 二刀流ハイブリッド調整』『🏏 二刀流・打撃特化』を追加",
+      "高校大会および大学・社会人・独立リーグのアマチュア年度成績に二刀流選手の打撃成績（打率・本塁打・打点）と打撃タイトル（リーグ首位打者／大学リーグ本塁打王／社会人ベストナイン(打)／独立L打撃タイトル）を実装",
+      "ドラフト評価（calculateDraftEvalPt）に二刀流選手の打撃能力・アマ打撃タイトル加点（最大+6pt）を追加し、入団交渉時に『二刀流挑戦／投手専念／野手専念』を選べる確認イベントを実装",
+      "大学2年次・社会人1年次に監督から『二刀流継続／投手一本化／野手一本化』を打診される進路相談イベントを追加"
+    ]
+  },
+  {
+    version: "Ver 4.05",
+    date: "2026-12-23",
+    title: "二刀流アマチュア成長の実装・20年称号誤発火＆成績表重複出力の修正",
+    items: [
+      "二刀流選手のアマチュア時代（高校練習・大学・社会人・独立リーグ）に打撃能力（batStats／batPotentials）が一切成長せず初期値のまま凍結されていた不具合を修正し、投手能力と並行して自然に成長・ログ表示されるよう対応",
+      "レア称号『20年の鉄人キャリア』がシーズン途中移籍によるhistory行増でプロ20年未満でも誤発火する不具合を修正（ユニーク年度数で判定）",
+      "開発者用裏データダンプの成績表で、投手→野手転向選手の『転向前・投手時代』1軍／2軍テーブルが2回重複出力される不具合を修正"
+    ]
+  },
+  {
+    version: "Ver 4.04",
+    date: "2026-12-23",
+    title: "34歳以上・低WAR時のFA移籍オファー年俸相場を適正化",
+    items: [
+      "34歳以上かつ直近WAR 1.5未満（タイトルなし）でFA移籍する場合、過去の大型複数年契約の旧年俸がそのまま高止まりアンカーにならないよう減額査定・市場価値重視に修正（35歳・3.47億・WAR 0.9のケースで1億〜1.7億円前後の現実相場に収束、好成績・タイトル持ちのベテランFA評価は維持）"
+    ]
+  },
+  {
+    version: "Ver 4.03",
+    date: "2026-12-23",
+    title: "独立Lイベント条件修正＆高卒上位の育成再契約打診調整",
+    items: [
+      "独立リーグ所属中にNPB1軍・高年俸スター向けイベント（大型寄付・冠基金設立、他球団の同世代スターとの食事会、大型CM、1軍抜擢アピール、ドキュメンタリー制作、年末テレビ特番）が発火しないよう条件を修正（大型寄付は所持金1億円以上・年俸8000万円以上に変更）",
+      "高卒ドラフト上位（1〜2位）がプロ5年目以内・24歳以下かつ育成降格未経験で戦力外となった際、現球団からの育成再契約打診が現実のNPB水準に近くなるよう確率を上乗せ（最大85%）"
+    ]
+  },
   {
     version: "Ver 4.02",
     date: "2026-12-23",
@@ -697,7 +770,14 @@ function getTeamIdentityProfile(teamKey) {
   return {
     identity: t.identity || "バランス型",
     stylePool: Array.isArray(t.stylePool) ? t.stylePool : ["BALANCED"],
-    teamStrength: typeof t.teamStrength === "number" ? t.teamStrength : 4,
+    teamStrength: (() => {
+      const baseStr = typeof t.teamStrength === "number" ? t.teamStrength : 4;
+      if (typeof teamsData !== "undefined" && teamsData[teamKey] && typeof getEraDynastyShift === "function") {
+        const dShift = getEraDynastyShift(teamKey);
+        if (dShift) return Math.max(1, Math.min(6.5, Number((baseStr + dShift).toFixed(2))));
+      }
+      return baseStr;
+    })(),
     pitchWeight: typeof t.pitchWeight === "number" ? t.pitchWeight : 1.0,
     batWeight: typeof t.batWeight === "number" ? t.batWeight : 1.0,
     faAggression: typeof t.faAggression === "number" ? t.faAggression : 1.0,
@@ -1880,7 +1960,7 @@ const seasonEvents = [
   },
   {
     title: "🎙️ 大型CM・スポンサー契約のオファー",
-    condition: (p) => (p.current1.g || 0) > 0 && p.fanSupport >= 60,
+    condition: (p) => p.leagueMode !== "JP_INDIE" && (p.current1.g || 0) > 0 && p.fanSupport >= 60,
     text: "活躍が注目され、大手企業から高額ギャラのCM出演オファーが届きました。",
     choices: [
       {
@@ -2082,7 +2162,7 @@ const seasonEvents = [
   },
   {
     title: "🤝 他球団の同世代スターとの食事会",
-    condition: (p) => p.proYear >= 2 && (p.current1.g || 0) >= 15,
+    condition: (p) => p.leagueMode !== "JP_INDIE" && p.proYear >= 2 && (p.current1.g || 0) >= 15,
     text: "他球団で活躍する同世代のライバルから「今度メシでも食いながら野球談義しないか？」と連絡が来ました。",
     choices: [
       {
@@ -2285,7 +2365,7 @@ const seasonEvents = [
   },
   {
     title: "🌟 1軍抜擢チャンスの実戦アピール",
-    condition: (p) => (p.proYear || 1) <= 3 && (p.current1?.g || 0) < 25,
+    condition: (p) => p.leagueMode !== "JP_INDIE" && (p.proYear || 1) <= 3 && (p.current1?.g || 0) < 25,
     text: "首脳陣が若手のテスト起用を検討しています。限られたチャンスでどうアピールしますか？",
     choices: [
       {
@@ -3565,7 +3645,7 @@ const offseasonChoiceEvents = [
   },
   {
     title: "💎 児童福祉施設への大型寄付・基金設立",
-    condition: () => getFunds() >= 5000,
+    condition: (p) => Boolean(p) && p.leagueMode !== "JP_INDIE" && getFunds() >= 10000 && (p.salary || 0) >= 8000,
     text: "社会貢献活動の一環として、児童福祉施設への大型寄付と冠基金の設立を提案されました。",
     choices: [
       {
@@ -3733,7 +3813,7 @@ const offseasonChoiceEvents = [
   },
   {
     title: "🎬 個人ドキュメンタリー映画・SNS制作",
-    condition: (p) => Boolean(p) && !p.isIkusei && getFunds() >= 2500 && (Math.max(p.salary || 0, p.careerPeakSalary || 0) >= 5000 || (p.fanSupport || 0) >= 70 || (p.allStarCount || 0) >= 1),
+    condition: (p) => Boolean(p) && p.leagueMode !== "JP_INDIE" && !p.isIkusei && getFunds() >= 2500 && (Math.max(p.salary || 0, p.careerPeakSalary || 0) >= 5000 || (p.fanSupport || 0) >= 70 || (p.allStarCount || 0) >= 1),
     text: "プロ野球選手としての素顔や挑戦を追う、個人ドキュメンタリー映像の制作プロジェクトを提案されました。",
     choices: [
       {
@@ -4057,7 +4137,7 @@ const offseasonChoiceEvents = [
   },
   {
     title: "🧘 長期キャリアを見据えた肉体再構築プロジェクト",
-    condition: () => getFunds() >= 3000,
+    condition: () => getFunds() >= 3000 && player.leagueMode !== "JP_INDIE" && player.leagueMode !== "US_INDIE",
     text: "これから先も一線で戦い続けるため、専属トレーナー陣と組んで全身の関節・筋連動を作り直す大掛かりな肉体再構築プランが持ち上がりました。",
     choices: [
       {
@@ -4139,7 +4219,7 @@ const offseasonChoiceEvents = [
   },
   {
     title: "🎤 年末テレビ特番・バラエティ番組の密着取材",
-    condition: (p) => (p.fanSupport || 50) >= 55,
+    condition: (p) => Boolean(p) && p.leagueMode !== "JP_INDIE" && !p.isIkusei && (p.fanSupport || 50) >= 55,
     text: "年末の大型スポーツ特番やバラエティ番組から、オフの素顔に迫る密着取材とスタジオ収録のオファーが舞い込みました。",
     choices: [
       {
@@ -4638,7 +4718,13 @@ const milestoneDefs = [
   { id: "wbc_champ",    icon: "🌍", name: "世界一メンバー",  desc: "国際大会(WBC)で世界一を達成",   check: (c, p) => (p.wbcChampions || 0) >= 1 },
   { id: "wbc_mvp",      icon: "👑", name: "世界のMVP",       desc: "国際大会(WBC)で大会MVPを獲得",  check: (c, p) => (p.wbcMvpCount || 0) >= 1 },
   { id: "mlb_direct",   icon: "🌊", name: "パイオニア",      desc: "日本球界を経由せず直接MLBに挑戦", check: () => Boolean(typeof amateur !== "undefined" && amateur && String(amateur.backgroundHistory || "").includes("MLB直行")) },
-  { id: "mlb_player",   icon: "🗽", name: "メジャーリーガー", desc: "MLB（メジャーリーグ）の舞台に到達", check: (c, p) => Boolean(p.hasPlayedMLB) && (p.mlbRosterStatus !== "MINORS" || (p.career1 && (p.career1.g || 0) > 0)) },
+  { id: "mlb_player",   icon: "🗽", name: "メジャーリーガー", desc: "MLB（メジャーリーグ）の舞台に到達", check: (c, p, s1) => {
+      if (!p) return false;
+      const curInMlbMajor = p.leagueMode === "MLB" && p.mlbRosterStatus === "MAJOR" && (((s1 && (s1.g || s1.ab || s1.ipOuts)) || (p.current1 && (p.current1.g || p.current1.ab || p.current1.ipOuts)) || 0) > 0);
+      if (curInMlbMajor) return true;
+      const hist = Array.isArray(p.history) ? p.history : [];
+      return hist.some(h => h && (h.leagueMode === "MLB" || h.isMLB) && !h.isMinor && (((h.stats1?.g || 0) > 0) || ((h.stats1?.ab || 0) > 0) || ((h.stats1?.ipOuts || 0) > 0)));
+    } },
   { id: "ws_champ",     icon: "💍", name: "WSチャンピオン",  desc: "MLBワールドシリーズを制覇",     check: (c, p) => (p.wsChampions || 0) >= 1 },
   { id: "kbo_champ",    icon: "🇰🇷", name: "韓国シリーズ制覇", desc: "KBO韓国シリーズを制覇",        check: (c, p) => (p.kboChampions || 0) >= 1 },
   { id: "cpbl_champ",   icon: "🇹🇼", name: "台湾シリーズ制覇", desc: "CPBL台湾シリーズを制覇",       check: (c, p) => (p.cpblChampions || 0) >= 1 },
@@ -4771,7 +4857,13 @@ const milestoneDefs = [
     check: (c, p, s1, titles) => {
       const ctx = buildAsianCareerMilestoneContext(p, s1, titles);
       if (!ctx.playedKboOrCpbl) return false;
-      return ctx.steppedUpFromAsianLeague || ctx.activeMainstayOrTitleLeagues >= 2;
+      if (ctx.steppedUpFromAsianLeague) return true;
+      const kboCpblMainstay = Boolean(
+        ctx.byLeague.KBO.hasMainstaySeason || ctx.byLeague.KBO.majorTitleCount >= 1 ||
+        ctx.byLeague.CPBL.hasMainstaySeason || ctx.byLeague.CPBL.majorTitleCount >= 1
+      );
+      const isMlbFirstVeteran = ctx.firstProLeague === "MLB" && ctx.byLeague.MLB.seasons.length >= 5;
+      return kboCpblMainstay && ctx.activeMainstayOrTitleLeagues >= 2 && !isMlbFirstVeteran;
     }
   }
 ];
@@ -5000,7 +5092,8 @@ function buildAsianCareerMilestoneContext(p, seasonStats = null, seasonTitles = 
     asiaThreeCount,
     playedKboOrCpbl,
     steppedUpFromAsianLeague,
-    activeMainstayOrTitleLeagues
+    activeMainstayOrTitleLeagues,
+    firstProLeague: chronologicalProLeagues[0] || null
   };
 }
 
@@ -5539,7 +5632,12 @@ const RARE_MILESTONE_DEFS = [
     tier: "rare",
     icon: "⏳",
     desc: "プロ通算20年以上の現役生活を達成",
-    check: (c, p) => (p?.proYear || 0) >= 20 || (Array.isArray(p?.history) ? p.history.length : 0) >= 20
+    check: (c, p) => {
+      if ((p?.proYear || 0) >= 20) return true;
+      if (!Array.isArray(p?.history)) return false;
+      const uniqYears = new Set(p.history.map(h => h && h.year).filter(y => y != null));
+      return uniqYears.size >= 20;
+    }
   },
   {
     id: "rare_age35_mainstay",
@@ -6421,3 +6519,1151 @@ function applyInjuryStatEffects(p, entry, hitSevereSequela = false) {
   const prefix = hitSevereSequela ? "🚨深刻な後遺症: " : "後遺症: ";
   return `【${prefix}${parts.join("・")}】`;
 }
+
+// ============================================================================
+// Ver 5.00 時代エンジン（6時代プリセット定義）
+// ============================================================================
+const ERA_PRESETS = {
+  MODERN_2026: {
+    id: "MODERN_2026",
+    useHistoricalRules: false,
+    startYear: 2027,
+    label: "現代NPB（2026年〜・標準）",
+    shortLabel: "2026現代",
+    description: "現代NPB基準（143試合・標準ボール・現行年俸相場・6人ローテ）。Ver 4.18以前と完全互換の標準モード。",
+    dynamicHistory: false,
+    useHistoricalSalary: false,
+    useHistoricalGames: false,
+    ballEnvBias: 0.00,
+    soMult: 1.00,
+    sbMult: 1.00,
+    velDisplayOffset: 0,
+    spWorkloadMult: 1.00
+  },
+  CLASSIC_1958: {
+    id: "CLASSIC_1958",
+    useHistoricalRules: true,
+    startYear: 1958,
+    label: "昭和黎明期（1958年〜・鉄腕と長嶋元年）",
+    shortLabel: "1958昭和黎明",
+    description: "130試合制・投高打低・超完投文化（先発負荷1.45倍）・三振少/盗塁多・球速表示-6km/h・昭和年俸相場。",
+    dynamicHistory: true,
+    useHistoricalSalary: true,
+    useHistoricalGames: true,
+    ballEnvBias: -0.09,
+    soMult: 0.72,
+    sbMult: 1.35,
+    velDisplayOffset: -6,
+    spWorkloadMult: 1.45
+  },
+  HISTORIC_1985: {
+    id: "HISTORIC_1985",
+    useHistoricalRules: true,
+    startYear: 1985,
+    label: "昭和後期〜平成実史通過（1985年〜・打高から統一球へ）",
+    shortLabel: "1985実史通過",
+    description: "1985年打高からラビット球・統一球へ西暦とともに環境が実史推移。試合数130→135→140→144試合、年俸相場も急上昇。",
+    dynamicHistory: true,
+    useHistoricalSalary: true,
+    useHistoricalGames: true,
+    ballEnvBias: 0.03,
+    soMult: 0.82,
+    sbMult: 1.20,
+    velDisplayOffset: -4,
+    spWorkloadMult: 1.22
+  },
+  RABBIT_2000: {
+    id: "RABBIT_2000",
+    useHistoricalRules: true,
+    startYear: 2000,
+    label: "ラビットボール時代（2000年〜・空前の打高投低）",
+    shortLabel: "2000ラビット",
+    description: "135→140試合制・反発係数+0.06の超打高環境から2011年統一球へ突入。球速表示-2km/h・年俸は現代の約0.72倍から推移。",
+    dynamicHistory: true,
+    useHistoricalSalary: true,
+    useHistoricalGames: true,
+    ballEnvBias: 0.06,
+    soMult: 0.92,
+    sbMult: 0.95,
+    velDisplayOffset: -2,
+    spWorkloadMult: 1.08
+  },
+  DEADBALL_2011: {
+    id: "DEADBALL_2011",
+    useHistoricalRules: true,
+    startYear: 2011,
+    label: "統一球デッドボール時代（2011年〜・極限の投高打低）",
+    shortLabel: "2011統一球",
+    description: "144→143試合制・反発係数-0.07の極限投高環境から現代NPBへ推移。球速表示-1km/h・年俸は現代の約0.78倍から推移。",
+    dynamicHistory: true,
+    useHistoricalSalary: true,
+    useHistoricalGames: true,
+    ballEnvBias: -0.07,
+    soMult: 0.96,
+    sbMult: 1.05,
+    velDisplayOffset: -1,
+    spWorkloadMult: 1.02
+  },
+  FUTURE_2040: {
+    id: "FUTURE_2040",
+    useHistoricalRules: false,
+    startYear: 2040,
+    label: "近未来ベースボール（2040年〜・高速化＆分業極致）",
+    shortLabel: "2040近未来",
+    description: "143試合制・球速表示+2km/h・三振増/先発短イニング分業（負荷0.86倍）・年俸相場1.50倍のハイインフレ時代。",
+    dynamicHistory: false,
+    useHistoricalSalary: true,
+    useHistoricalGames: false,
+    ballEnvBias: -0.01,
+    soMult: 1.12,
+    sbMult: 1.10,
+    velDisplayOffset: 2,
+    spWorkloadMult: 0.86
+  }
+};
+
+// ============================================================================
+// Ver 5.00 Phase 2: NPB 12球団 時代別球団名テーブル（西暦連動）
+// ============================================================================
+const ERA_TEAM_NAME_HISTORY = {
+  YG: [ { maxYear: 9999, name: "巨人" } ],
+  T:  [ { maxYear: 1960, name: "大阪" }, { maxYear: 9999, name: "阪神" } ],
+  DB: [ { maxYear: 1977, name: "大洋" }, { maxYear: 1992, name: "横浜大洋" }, { maxYear: 2011, name: "横浜" }, { maxYear: 9999, name: "DeNA" } ],
+  C:  [ { maxYear: 9999, name: "広島" } ],
+  S:  [ { maxYear: 1964, name: "国鉄" }, { maxYear: 1968, name: "サンケイ" }, { maxYear: 1969, name: "アトムズ" }, { maxYear: 9999, name: "ヤクルト" } ],
+  D:  [ { maxYear: 9999, name: "中日" } ],
+  B:  [ { maxYear: 1988, name: "阪急" }, { maxYear: 9999, name: "オリックス" } ],
+  M:  [ { maxYear: 1963, name: "大毎" }, { maxYear: 1968, name: "東京" }, { maxYear: 9999, name: "ロッテ" } ],
+  H:  [ { maxYear: 1988, name: "南海" }, { maxYear: 2004, name: "ダイエー" }, { maxYear: 9999, name: "ソフトバンク" } ],
+  E:  [ { maxYear: 2004, name: "近鉄" }, { maxYear: 9999, name: "楽天" } ],
+  L:  [ { maxYear: 1972, name: "西鉄" }, { maxYear: 1976, name: "太平洋" }, { maxYear: 1978, name: "クラウン" }, { maxYear: 9999, name: "西武" } ],
+  F:  [ { maxYear: 1972, name: "東映" }, { maxYear: 1973, name: "日拓" }, { maxYear: 9999, name: "日本ハム" } ]
+};
+
+// ============================================================================
+// Ver 5.00: 球界重大ニュース（歴史的転換点モーダル定義）
+// ============================================================================
+const ERA_LEAGUE_MILESTONE_EVENTS = {
+  1965: {
+    title: "📜 【球界重大ニュース】1965年 ドラフト会議制度の導入",
+    body: "契約金高騰と戦力均衡の是正を目的に、日本プロ野球史上初となる「新人選手選択会議（ドラフト会議）」が導入されました。\n\n【制度変更】\n・自由競争による入団からドラフト指名制へ移行\n・球界の勢力図と新人獲得の常識が大きく塗り替わります。"
+  },
+  1974: {
+    title: "🔥 【球界重大ニュース】1974年 セーブ記録の公式導入",
+    body: "試合終盤を守り抜くリリーフ投手の価値を正当に評価するため、日本プロ野球で「セーブ」記録が公式導入されました。\n\n【制度変更】\n・救援投手のタイトル（最優秀救援投手）と査定評価が本格化\n・先発完投一辺倒から「抑えの切り札」が脚光を浴びる時代が始まります。"
+  },
+  1975: {
+    title: "💥 【球界重大ニュース】1975年 パ・リーグ指名打者（DH）制導入",
+    body: "攻撃野球の魅力を高め観客動員を伸ばすため、パシフィック・リーグで「指名打者（DH）制」が導入されました。\n\n【制度変更】\n・パ・リーグでは投手に代わって打撃専任のDHが出場\n・強打者・ベテラン野手の活躍の場が広がり、セ・パの野球スタイルが明確に分かれます。"
+  },
+  1982: {
+    title: "🇰🇷 【球界重大ニュース】1982年 韓国プロ野球（KBO）開幕",
+    body: "隣国・韓国でプロ野球リーグ「KBO」が6球団で華々しく開幕しました。\n\n【制度変更】\n・アジア球界に新たなプロリーグが誕生\n・将来的な海外挑戦・移籍先の選択肢としてKBOが歴史に刻まれます。"
+  },
+  1989: {
+    title: "🏟️ 【球界重大ニュース】1989年 平成幕開け・名門球団の身売り再編",
+    body: "元号が「平成」へと変わる節目の年、パ・リーグの名門2球団が相次いで身売りし、球団名が一新されました。\n\n【球団名変更】\n・阪急ブレーブス → オリックス・ブレーブス\n・南海ホークス → 福岡ダイエーホークス\n昭和の象徴だった鉄道系球団の時代が大きな転換点を迎えています。"
+  },
+  1990: {
+    title: "🇹🇼 【球界重大ニュース】1990年 台湾プロ野球（CPBL）開幕",
+    body: "台湾でプロ野球リーグ「中華職棒（CPBL）」が4球団で開幕しました。\n\n【制度変更】\n・アジア球界の裾野がさらに拡大\n・将来的な海外移籍・再起の舞台としてCPBLが加わります。"
+  },
+  1993: {
+    title: "📋 【球界重大ニュース】1993年 フリーエージェント（FA）制度導入",
+    body: "選手に球団選択の権利を認める「フリーエージェント（FA）制度」がついに日本プロ野球へ導入されました。\n\n【制度変更】\n・一定の1軍登録日数を満たした選手は国内外の球団と自由交渉が可能に\n・ドラフト会議でも「逆指名制度」が導入され、年俸高騰と移籍市場の活性化が一気に加速します。"
+  },
+  1998: {
+    title: "🗽 【球界重大ニュース】1998年 ポスティングシステム導入",
+    body: "日米野球協定の改定により、FA権取得前でも球団の容認があればメジャーリーグへ挑戦できる「ポスティングシステム」が創設されました。\n\n【制度変更】\n・NPB所属選手によるポスティングでのMLB挑戦・直訴が解禁\n・日本のトップ選手が全盛期のうちに海を渡る新時代が幕を開けます。"
+  },
+  2004: {
+    title: "⚡ 【球界重大ニュース】2004年 球界再編騒動・史上初のストライキ",
+    body: "大阪近鉄バファローズとオリックス・ブルーウェーブの合併発表に端を発し、1リーグ制移行への反対からプロ野球史上初のストライキが決行されました。\n\n【影響と変更】\n・今季はストライキの影響により短縮日程（138試合制）で実施\n・選手会とファンの強い声を受け、2リーグ12球団制の維持と新規参入への道が開かれました。"
+  },
+  2005: {
+    title: "🌟 【球界重大ニュース】2005年 球界大改革元年（楽天参入・交流戦・育成制度）",
+    body: "球界再編の激動を経て、日本プロ野球は50年ぶりの新規参入球団と数々の新制度を迎えました。\n\n【主な変革】\n・東北楽天ゴールデンイーグルス新規参入（近鉄消滅）／福岡ソフトバンクホークス誕生\n・セ・パ交流戦の創設、ホールド記録の公式化\n・育成選手制度（3桁背番号）と国内独立リーグの創設"
+  },
+  2006: {
+    title: "🌏 【球界重大ニュース】2006年 第1回WBC（ワールド・ベースボール・クラシック）開催",
+    body: "MLB機構と選手会が主導する真の野球世界一決定戦「第1回WBC」が初開催されました。\n\n【影響】\n・侍ジャパンとして世界と戦う国際大会が本格始動\n・世界のスカウトがNPB選手を直接視察する大きな舞台となります。"
+  },
+  2007: {
+    title: "🏆 【球界重大ニュース】2007年 クライマックスシリーズ（CS）導入",
+    body: "セ・パ両リーグの上位3球団が日本シリーズ進出を懸けて戦うポストシーズン制度「クライマックスシリーズ（CS）」が導入されました。\n\n【制度変更】\n・Aクラス（3位以内）入りが日本一への挑戦権に直結\n・終盤の順位争いと短期決戦のドラマが毎年の見どころとなります。"
+  },
+  2015: {
+    title: "🌐 【球界重大ニュース】2015年 WBSCプレミア12 初開催",
+    body: "世界野球ソフトボール連盟（WBSC）ランキング上位12の国と地域が激突する国際大会「プレミア12」が初開催されました。\n\n【影響】\n・WBCと並ぶ主要国際大会として、日本代表選出の機会がさらに拡大します。"
+  },
+  2020: {
+    title: "😷 【球界重大ニュース】2020年 新型コロナウイルス感染拡大・120試合短縮シーズン",
+    body: "世界的な新型コロナウイルス感染拡大の影響を受け、プロ野球の開幕は6月へと大幅に延期され、無観客試合からスタートする異例のシーズンとなりました。\n\n【影響と変更】\n・レギュラーシーズンは120試合制に短縮（セ・パ交流戦も中止）\n・過密日程の中でのコンディショニングが問われます。"
+  },
+  2024: {
+    title: "🌱 【球界重大ニュース】2024年 NPBファーム新規2球団参入",
+    body: "ウエスタン・リーグに「くふうハヤテベンチャーズ静岡」、イースタン・リーグに「オイシックス新潟アルビレックスBC」が新規参入しました。\n\n【制度変更】\n・NPB2軍リーグが14球団体制へ拡大\n・戦力外からの再起や若手のアピールの場として、ファーム新規参入球団での挑戦が可能になります。"
+  }
+};
+
+
+// ============================================================================
+// Ver 5.00 Phase 3: NPB 12球団 時代別本拠地球場＆HRパークファクター変遷
+// ============================================================================
+const ERA_BALLPARK_HISTORY = {
+  YG: [ { maxYear: 1987, name: "後楽園球場", pfHR: 1.24 }, { maxYear: 9999, name: "東京ドーム", pfHR: 1.20 } ],
+  T:  [ { maxYear: 1991, name: "甲子園球場（ラッキーゾーン有）", pfHR: 1.02 }, { maxYear: 9999, name: "甲子園球場", pfHR: 0.75 } ],
+  DB: [ { maxYear: 1977, name: "川崎球場", pfHR: 1.18 }, { maxYear: 9999, name: "横浜スタジアム", pfHR: 1.28 } ],
+  C:  [ { maxYear: 2008, name: "広島市民球場", pfHR: 1.25 }, { maxYear: 9999, name: "マツダスタジアム", pfHR: 0.90 } ],
+  S:  [ { maxYear: 1963, name: "後楽園球場", pfHR: 1.24 }, { maxYear: 9999, name: "神宮球場", pfHR: 1.38 } ],
+  D:  [ { maxYear: 1996, name: "ナゴヤ球場", pfHR: 1.12 }, { maxYear: 9999, name: "バンテリンドーム ナゴヤ", pfHR: 0.70 } ],
+  B:  [ { maxYear: 1990, name: "阪急西宮球場", pfHR: 1.12 }, { maxYear: 2004, name: "グリーンスタジアム神戸", pfHR: 0.95 }, { maxYear: 9999, name: "京セラドーム大阪", pfHR: 0.88 } ],
+  M:  [ { maxYear: 1972, name: "東京スタジアム", pfHR: 1.14 }, { maxYear: 1991, name: "川崎球場", pfHR: 1.16 }, { maxYear: 9999, name: "ZOZOマリンスタジアム", pfHR: 0.90 } ],
+  H:  [ { maxYear: 1988, name: "大阪球場", pfHR: 1.15 }, { maxYear: 1992, name: "平和台球場", pfHR: 1.10 }, { maxYear: 9999, name: "みずほPayPayドーム", pfHR: 1.06 } ],
+  E:  [ { maxYear: 1996, name: "藤井寺球場", pfHR: 1.22 }, { maxYear: 2004, name: "大阪ドーム", pfHR: 0.96 }, { maxYear: 9999, name: "楽天モバイルパーク宮城", pfHR: 0.95 } ],
+  L:  [ { maxYear: 1978, name: "平和台球場", pfHR: 1.08 }, { maxYear: 1998, name: "西武ライオンズ球場", pfHR: 1.12 }, { maxYear: 9999, name: "ベルーナドーム", pfHR: 1.00 } ],
+  F:  [ { maxYear: 1987, name: "後楽園球場", pfHR: 1.22 }, { maxYear: 2003, name: "東京ドーム", pfHR: 1.20 }, { maxYear: 2022, name: "札幌ドーム", pfHR: 0.82 }, { maxYear: 9999, name: "エスコンフィールドHOKKAIDO", pfHR: 1.15 } ]
+};
+
+// ============================================================================
+// Ver 5.00 Phase 4: NPB 時代別球団ダイナスティ（黄金期）テーブル
+// ============================================================================
+const ERA_TEAM_DYNASTY_WINDOWS = [
+  { teamKey: "L",  minYear: 1958, maxYear: 1958, shift: 1.5, label: "西鉄黄金期" },
+  { teamKey: "H",  minYear: 1959, maxYear: 1966, shift: 1.5, label: "南海黄金期" },
+  { teamKey: "YG", minYear: 1965, maxYear: 1973, shift: 2.0, label: "V9巨人" },
+  { teamKey: "B",  minYear: 1967, maxYear: 1978, shift: 1.8, label: "阪急黄金期" },
+  { teamKey: "C",  minYear: 1975, maxYear: 1986, shift: 1.5, label: "赤ヘル黄金期" },
+  { teamKey: "E",  minYear: 1979, maxYear: 1989, shift: 1.0, label: "いてまえ近鉄" },
+  { teamKey: "L",  minYear: 1982, maxYear: 1994, shift: 2.0, label: "西武黄金期" },
+  { teamKey: "T",  minYear: 1985, maxYear: 1985, shift: 1.5, label: "猛虎打線" },
+  { teamKey: "YG", minYear: 1987, maxYear: 1990, shift: 1.0, label: "藤田巨人" },
+  { teamKey: "S",  minYear: 1992, maxYear: 2001, shift: 1.5, label: "IDヤクルト黄金期" },
+  { teamKey: "B",  minYear: 1995, maxYear: 1996, shift: 1.2, label: "仰木オリックス" },
+  { teamKey: "H",  minYear: 1999, maxYear: 2003, shift: 1.2, label: "ダイエー打線黄金期" },
+  { teamKey: "D",  minYear: 2004, maxYear: 2011, shift: 1.5, label: "落合中日黄金期" },
+  { teamKey: "F",  minYear: 2006, maxYear: 2016, shift: 1.2, label: "日本ハム黄金期" },
+  { teamKey: "H",  minYear: 2011, maxYear: 2020, shift: 1.8, label: "ソフトバンク常勝軍団" },
+  { teamKey: "YG", minYear: 2012, maxYear: 2014, shift: 1.0, label: "原巨人3連覇" },
+  { teamKey: "C",  minYear: 2016, maxYear: 2018, shift: 1.5, label: "広島3連覇" },
+  { teamKey: "B",  minYear: 2021, maxYear: 2023, shift: 1.5, label: "オリックス3連覇" }
+];
+// ============================================================================
+// Ver 5.10: 実在選手モデル「なりきりIF」＆史実ゴーストデータ（全13モデル）
+// ============================================================================
+const REAL_PLAYER_MODELS = [
+  {
+    id: "ichiro",
+    aliasName: "鈴木 一朗太",
+    modelLabel: "イチロー型",
+    icon: "⚡",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 1992,
+    startAge: 18,
+    teamKey: "B",
+    posKey: "OF",
+    isPitcher: false,
+    isTwoWay: false,
+    throws: "R",
+    bats: "L",
+    draftRank: 4,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 51,
+    initSalary: 430,
+    signBonus: 4000,
+    growthCurve: "early",
+    injuryResilience: "S",
+    typeLabel: "安打製造機・レーザービーム",
+    tagline: "1992年ドラフト4位から日米通算4,367安打・MLB262安打へ挑む安打の求道者。",
+    stats: { contact: 58, power: 36, eye: 50, speed: 68, arm: 66, defense: 60 },
+    potentials: { contact: 99, power: 72, eye: 90, speed: 98, arm: 99, defense: 96 },
+    ghostCareer: { h: 4367, hr: 235, sb: 708, avg: 0.322, label: "日米通算4,367安打 / 708盗塁" },
+    ghostByAge: {
+      18: { h: 24, hr: 0, sb: 3, avg: 0.253 },
+      19: { h: 12, hr: 1, sb: 3, avg: 0.188 },
+      20: { h: 210, hr: 13, sb: 29, avg: 0.385 },
+      21: { h: 179, hr: 25, sb: 49, avg: 0.342 },
+      22: { h: 193, hr: 16, sb: 35, avg: 0.356 },
+      23: { h: 185, hr: 17, sb: 39, avg: 0.345 },
+      24: { h: 181, hr: 13, sb: 11, avg: 0.358 },
+      25: { h: 141, hr: 21, sb: 12, avg: 0.343 },
+      26: { h: 153, hr: 12, sb: 21, avg: 0.387 },
+      27: { h: 242, hr: 8, sb: 56, avg: 0.350 },
+      28: { h: 208, hr: 8, sb: 31, avg: 0.321 },
+      29: { h: 212, hr: 13, sb: 34, avg: 0.312 },
+      30: { h: 262, hr: 8, sb: 36, avg: 0.372 },
+      31: { h: 206, hr: 15, sb: 33, avg: 0.303 },
+      32: { h: 224, hr: 9, sb: 45, avg: 0.322 },
+      33: { h: 238, hr: 6, sb: 37, avg: 0.351 },
+      34: { h: 213, hr: 6, sb: 43, avg: 0.310 },
+      35: { h: 225, hr: 11, sb: 26, avg: 0.352 },
+      36: { h: 214, hr: 6, sb: 42, avg: 0.315 },
+      37: { h: 184, hr: 5, sb: 40, avg: 0.272 },
+      38: { h: 178, hr: 9, sb: 29, avg: 0.283 },
+      39: { h: 136, hr: 7, sb: 20, avg: 0.262 },
+      40: { h: 102, hr: 1, sb: 15, avg: 0.284 },
+      41: { h: 91, hr: 1, sb: 11, avg: 0.229 },
+      42: { h: 95, hr: 1, sb: 10, avg: 0.291 },
+      43: { h: 50, hr: 3, sb: 1, avg: 0.255 },
+      44: { h: 9, hr: 0, sb: 0, avg: 0.205 },
+      45: { h: 0, hr: 0, sb: 0, avg: 0.000 }
+    },
+    milestones: [
+      { id: "ich_210", label: "シーズン210安打超え", bonus: 30000, check: (p, s1) => (s1.h || 0) >= 210 },
+      { id: "ich_385", label: "シーズン打率.380以上（規定）", bonus: 35000, check: (p, s1) => (s1.ab || 0) >= 350 && ((s1.h || 0) / Math.max(1, s1.ab)) >= 0.380 },
+      { id: "ich_3000", label: "通算3,000安打突破", bonus: 40000, check: (p) => ((p.career1 && p.career1.h) || 0) >= 3000 }
+    ]
+  },
+  {
+    id: "ohtani",
+    aliasName: "大泉 翔馬",
+    modelLabel: "大谷翔平型",
+    icon: "🦄",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 2013,
+    startAge: 18,
+    teamKey: "F",
+    posKey: "SP",
+    isPitcher: true,
+    isTwoWay: true,
+    throws: "R",
+    bats: "L",
+    draftRank: 1,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 11,
+    initSalary: 1500,
+    signBonus: 10000,
+    growthCurve: "early",
+    injuryResilience: "B",
+    typeLabel: "異次元二刀流ユニコーン",
+    tagline: "2013年ドラフト1位・二刀流で日米の常識を破壊し、50-50＆満票MVP級の伝説へ。",
+    stats: { velocity: 68, control: 42, stamina: 54, breaking: 58, recovery: 56, defense: 58 },
+    batStats: { contact: 50, power: 62, eye: 48, speed: 60, arm: 68, defense: 48 },
+    potentials: { velocity: 99, control: 84, stamina: 90, breaking: 96, recovery: 88, defense: 80 },
+    batPotentials: { contact: 92, power: 99, eye: 94, speed: 94, arm: 96, defense: 78 },
+    ghostCareer: { w: 80, so: 1232, hr: 273, era: 2.82, label: "日米80勝＆273本塁打超・二刀流MVP" },
+    ghostByAge: {
+      18: { w: 3, era: 4.23, so: 46, hr: 3, h: 45 },
+      19: { w: 11, era: 2.61, so: 179, hr: 10, h: 58 },
+      20: { w: 15, era: 2.24, so: 196, hr: 5, h: 22 },
+      21: { w: 10, era: 1.86, so: 174, hr: 22, h: 104 },
+      22: { w: 3, era: 3.20, so: 29, hr: 8, h: 67 },
+      23: { w: 4, era: 3.31, so: 63, hr: 22, h: 93 },
+      24: { w: 0, era: 0.00, so: 0, hr: 18, h: 110 },
+      25: { w: 0, era: 37.8, so: 3, hr: 7, h: 29 },
+      26: { w: 9, era: 3.18, so: 156, hr: 46, h: 138 },
+      27: { w: 15, era: 2.33, so: 219, hr: 34, h: 160 },
+      28: { w: 10, era: 3.14, so: 167, hr: 44, h: 151 },
+      29: { w: 0, era: 0.00, so: 0, hr: 54, h: 197 },
+      30: { w: 5, era: 2.80, so: 80, hr: 48, h: 175 }
+    },
+    milestones: [
+      { id: "oht_10w10hr", label: "同一シーズン2桁勝利＆2桁本塁打", bonus: 30000, check: (p, s1) => (s1.w || 0) >= 10 && ((p.twoWayBatCurrent1 && p.twoWayBatCurrent1.hr) || s1.hr || 0) >= 10 },
+      { id: "oht_45hr", label: "シーズン45本塁打突破", bonus: 35000, check: (p, s1) => ((p.twoWayBatCurrent1 && p.twoWayBatCurrent1.hr) || s1.hr || 0) >= 45 },
+      { id: "oht_100w", label: "通算100勝達成", bonus: 35000, check: (p) => ((p.career1 && p.career1.w) || 0) >= 100 }
+    ]
+  },
+  {
+    id: "matsui",
+    aliasName: "松原 秀剛",
+    modelLabel: "松井秀喜型",
+    icon: "🦖",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 1993,
+    startAge: 18,
+    teamKey: "YG",
+    posKey: "OF",
+    isPitcher: false,
+    isTwoWay: false,
+    throws: "R",
+    bats: "L",
+    draftRank: 1,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 55,
+    initSalary: 720,
+    signBonus: 12000,
+    growthCurve: "early",
+    injuryResilience: "A",
+    typeLabel: "鉄人スラッガー・ゴジラ",
+    tagline: "1993年ドラフト1位。NPB50本塁打からヤンキースの主軸＆WS MVPへ駆け上がる。",
+    stats: { contact: 50, power: 64, eye: 52, speed: 46, arm: 54, defense: 48 },
+    potentials: { contact: 90, power: 98, eye: 95, speed: 68, arm: 76, defense: 74 },
+    ghostCareer: { h: 2643, hr: 507, sb: 59, avg: 0.293, label: "日米通算507本塁打 / 2,643安打" },
+    ghostByAge: {
+      18: { h: 41, hr: 11, sb: 1, avg: 0.223 },
+      19: { h: 123, hr: 20, sb: 6, avg: 0.294 },
+      20: { h: 142, hr: 22, sb: 9, avg: 0.283 },
+      21: { h: 153, hr: 38, sb: 7, avg: 0.314 },
+      22: { h: 144, hr: 37, sb: 9, avg: 0.298 },
+      23: { h: 142, hr: 34, sb: 3, avg: 0.292 },
+      24: { h: 143, hr: 42, sb: 0, avg: 0.304 },
+      25: { h: 150, hr: 42, sb: 5, avg: 0.316 },
+      26: { h: 160, hr: 36, sb: 3, avg: 0.333 },
+      27: { h: 167, hr: 50, sb: 3, avg: 0.334 },
+      28: { h: 179, hr: 16, sb: 2, avg: 0.287 },
+      29: { h: 174, hr: 31, sb: 3, avg: 0.298 },
+      30: { h: 192, hr: 23, sb: 2, avg: 0.305 },
+      31: { h: 52, hr: 8, sb: 1, avg: 0.302 },
+      32: { h: 156, hr: 25, sb: 4, avg: 0.285 },
+      33: { h: 99, hr: 9, sb: 0, avg: 0.294 },
+      34: { h: 125, hr: 28, sb: 0, avg: 0.274 },
+      35: { h: 132, hr: 21, sb: 0, avg: 0.274 }
+    },
+    milestones: [
+      { id: "mat_50hr", label: "シーズン50本塁打達成", bonus: 35000, check: (p, s1) => (s1.hr || 0) >= 50 },
+      { id: "mat_500hr", label: "通算500本塁打達成", bonus: 40000, check: (p) => ((p.career1 && p.career1.hr) || 0) >= 500 },
+      { id: "mat_ws", label: "MLBワールドシリーズ制覇", bonus: 35000, check: (p) => (p.wsChampions || 0) >= 1 }
+    ]
+  },
+  {
+    id: "darvish",
+    aliasName: "有馬 達也",
+    modelLabel: "ダルビッシュ有型",
+    icon: "🔥",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 2005,
+    startAge: 18,
+    teamKey: "F",
+    posKey: "SP",
+    isPitcher: true,
+    isTwoWay: false,
+    throws: "R",
+    bats: "R",
+    draftRank: 1,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 11,
+    initSalary: 1500,
+    signBonus: 10000,
+    growthCurve: "early",
+    injuryResilience: "B",
+    typeLabel: "七色の変化球・本格派エース",
+    tagline: "2005年ドラフト1位。NPB5年連続防御率1点台から日米通算200勝＆3,000奪三振へ。",
+    stats: { velocity: 62, control: 46, stamina: 58, breaking: 64, recovery: 60, defense: 56 },
+    potentials: { velocity: 95, control: 88, stamina: 95, breaking: 99, recovery: 88, defense: 82 },
+    ghostCareer: { w: 203, so: 3257, era: 2.90, label: "日米通算203勝 / 3,257奪三振" },
+    ghostByAge: {
+      18: { w: 5, era: 3.53, so: 52 },
+      19: { w: 12, era: 2.89, so: 115 },
+      20: { w: 15, era: 1.82, so: 210 },
+      21: { w: 16, era: 1.88, so: 208 },
+      22: { w: 15, era: 1.73, so: 167 },
+      23: { w: 12, era: 1.78, so: 222 },
+      24: { w: 18, era: 1.44, so: 276 },
+      25: { w: 16, era: 3.90, so: 221 },
+      26: { w: 13, era: 2.83, so: 277 },
+      27: { w: 10, era: 3.06, so: 182 },
+      29: { w: 7, era: 3.41, so: 132 },
+      30: { w: 10, era: 3.86, so: 209 },
+      32: { w: 6, era: 3.98, so: 229 },
+      33: { w: 8, era: 2.01, so: 93 },
+      34: { w: 8, era: 4.22, so: 199 },
+      35: { w: 16, era: 3.10, so: 197 },
+      36: { w: 8, era: 4.56, so: 141 }
+    },
+    milestones: [
+      { id: "dar_era1", label: "規定投球回で防御率1点台", bonus: 30000, check: (p, s1) => (s1.ipOuts || 0) >= 420 && ((s1.er || 0) * 27 / Math.max(1, s1.ipOuts)) < 2.00 },
+      { id: "dar_250so", label: "シーズン250奪三振突破", bonus: 30000, check: (p, s1) => (s1.so || 0) >= 250 },
+      { id: "dar_200w", label: "通算200勝達成", bonus: 40000, check: (p) => ((p.career1 && p.career1.w) || 0) >= 200 }
+    ]
+  },
+  {
+    id: "oh",
+    aliasName: "大野 貞次",
+    modelLabel: "王貞治型",
+    icon: "👑",
+    eraId: "CLASSIC_1958",
+    startCalendarYear: 1959,
+    startAge: 18,
+    teamKey: "YG",
+    posKey: "1B",
+    isPitcher: false,
+    isTwoWay: false,
+    throws: "L",
+    bats: "L",
+    draftRank: 1,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 1,
+    initSalary: 144,
+    signBonus: 1800,
+    growthCurve: "normal",
+    injuryResilience: "S",
+    typeLabel: "世界のホームラン王・一本足",
+    tagline: "1959年昭和の投高時代から開幕。シーズン55本・世界記録868本塁打の頂へ。",
+    stats: { contact: 42, power: 60, eye: 58, speed: 42, arm: 56, defense: 54 },
+    potentials: { contact: 94, power: 99, eye: 99, speed: 62, arm: 78, defense: 88 },
+    ghostCareer: { h: 2786, hr: 868, sb: 84, avg: 0.301, label: "通算868本塁打 / 2,786安打" },
+    ghostByAge: {
+      18: { h: 31, hr: 7, sb: 3, avg: 0.161 },
+      19: { h: 115, hr: 17, sb: 5, avg: 0.270 },
+      20: { h: 100, hr: 13, sb: 10, avg: 0.253 },
+      21: { h: 135, hr: 38, sb: 6, avg: 0.272 },
+      22: { h: 146, hr: 40, sb: 9, avg: 0.305 },
+      23: { h: 151, hr: 55, sb: 6, avg: 0.320 },
+      24: { h: 138, hr: 42, sb: 2, avg: 0.322 },
+      25: { h: 123, hr: 48, sb: 9, avg: 0.311 },
+      26: { h: 139, hr: 47, sb: 3, avg: 0.326 },
+      27: { h: 144, hr: 49, sb: 5, avg: 0.326 },
+      28: { h: 156, hr: 44, sb: 5, avg: 0.345 },
+      29: { h: 138, hr: 47, sb: 1, avg: 0.325 },
+      30: { h: 120, hr: 39, sb: 8, avg: 0.276 },
+      31: { h: 135, hr: 48, sb: 2, avg: 0.296 },
+      32: { h: 152, hr: 51, sb: 2, avg: 0.355 },
+      33: { h: 128, hr: 49, sb: 1, avg: 0.332 },
+      34: { h: 112, hr: 33, sb: 1, avg: 0.285 },
+      35: { h: 130, hr: 49, sb: 3, avg: 0.325 },
+      36: { h: 140, hr: 50, sb: 1, avg: 0.324 },
+      37: { h: 132, hr: 39, sb: 1, avg: 0.300 },
+      38: { h: 116, hr: 33, sb: 1, avg: 0.285 },
+      39: { h: 105, hr: 30, sb: 0, avg: 0.236 }
+    },
+    milestones: [
+      { id: "oh_55hr", label: "シーズン55本塁打達成", bonus: 35000, check: (p, s1) => (s1.hr || 0) >= 55 },
+      { id: "oh_triple", label: "三冠王（打率.320・40本・100打点）", bonus: 35000, check: (p, s1) => (s1.ab || 0) >= 350 && ((s1.h || 0) / Math.max(1, s1.ab)) >= 0.320 && (s1.hr || 0) >= 40 && (s1.rbi || 0) >= 100 },
+      { id: "oh_756hr", label: "通算756本塁打（世界記録）", bonus: 45000, check: (p) => ((p.career1 && p.career1.hr) || 0) >= 756 }
+    ]
+  },
+  {
+    id: "ochiai",
+    aliasName: "落合 博之",
+    modelLabel: "落合博満型",
+    icon: "🎯",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 1979,
+    startAge: 25,
+    teamKey: "M",
+    posKey: "3B",
+    isPitcher: false,
+    isTwoWay: false,
+    throws: "R",
+    bats: "R",
+    draftRank: 3,
+    isIkusei: false,
+    backgroundHistory: "社会人",
+    uniformNumber: 6,
+    initSalary: 360,
+    signBonus: 2400,
+    growthCurve: "late",
+    injuryResilience: "A",
+    typeLabel: "孤高の三冠王・オレ流打法",
+    tagline: "25歳社会人ドラ3からの遅咲き覚醒。史上初の三冠王3度＆両リーグ本塁打王へ。",
+    stats: { contact: 58, power: 58, eye: 64, speed: 38, arm: 52, defense: 48 },
+    potentials: { contact: 98, power: 98, eye: 99, speed: 56, arm: 72, defense: 74 },
+    ghostCareer: { h: 2371, hr: 510, sb: 65, avg: 0.311, label: "通算510本塁打 / 打率.311 / 三冠王3度" },
+    ghostByAge: {
+      25: { h: 15, hr: 2, sb: 1, avg: 0.234 },
+      26: { h: 79, hr: 15, sb: 2, avg: 0.283 },
+      27: { h: 138, hr: 33, sb: 6, avg: 0.326 },
+      28: { h: 150, hr: 32, sb: 8, avg: 0.325 },
+      29: { h: 142, hr: 25, sb: 6, avg: 0.332 },
+      30: { h: 143, hr: 33, sb: 8, avg: 0.314 },
+      31: { h: 169, hr: 52, sb: 5, avg: 0.367 },
+      32: { h: 150, hr: 50, sb: 5, avg: 0.360 },
+      33: { h: 143, hr: 28, sb: 1, avg: 0.331 },
+      34: { h: 132, hr: 32, sb: 3, avg: 0.293 },
+      35: { h: 153, hr: 40, sb: 4, avg: 0.321 },
+      36: { h: 133, hr: 34, sb: 3, avg: 0.290 },
+      37: { h: 127, hr: 37, sb: 4, avg: 0.340 },
+      38: { h: 112, hr: 22, sb: 2, avg: 0.292 },
+      39: { h: 113, hr: 17, sb: 1, avg: 0.285 },
+      40: { h: 125, hr: 15, sb: 0, avg: 0.280 },
+      41: { h: 124, hr: 17, sb: 1, avg: 0.311 }
+    },
+    milestones: [
+      { id: "och_50hr360", label: "打率.350以上＆50本塁打", bonus: 35000, check: (p, s1) => (s1.ab || 0) >= 350 && ((s1.h || 0) / Math.max(1, s1.ab)) >= 0.350 && (s1.hr || 0) >= 50 },
+      { id: "och_2000h", label: "通算2,000安打達成", bonus: 30000, check: (p) => ((p.career1 && p.career1.h) || 0) >= 2000 },
+      { id: "och_500hr", label: "通算500本塁打達成", bonus: 40000, check: (p) => ((p.career1 && p.career1.hr) || 0) >= 500 }
+    ]
+  },
+  {
+    id: "nomo",
+    aliasName: "野村 英男",
+    modelLabel: "野茂英雄型",
+    icon: "🌪️",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 1990,
+    startAge: 21,
+    teamKey: "E",
+    posKey: "SP",
+    isPitcher: true,
+    isTwoWay: false,
+    throws: "R",
+    bats: "R",
+    draftRank: 1,
+    isIkusei: false,
+    backgroundHistory: "社会人",
+    uniformNumber: 11,
+    initSalary: 1200,
+    signBonus: 12000,
+    growthCurve: "early",
+    injuryResilience: "A",
+    typeLabel: "トルネード剛腕・パイオニア",
+    tagline: "1990年8球団競合ドラ1。奪三振の嵐を巻き起こし、海を渡ってMLBの扉をこじ開ける。",
+    stats: { velocity: 68, control: 42, stamina: 70, breaking: 68, recovery: 70, defense: 52 },
+    potentials: { velocity: 94, control: 74, stamina: 97, breaking: 98, recovery: 94, defense: 72 },
+    ghostCareer: { w: 201, so: 3122, era: 3.74, label: "日米通算201勝 / 3,122奪三振" },
+    ghostByAge: {
+      21: { w: 18, era: 2.91, so: 287 },
+      22: { w: 17, era: 3.05, so: 287 },
+      23: { w: 18, era: 2.66, so: 228 },
+      24: { w: 17, era: 3.70, so: 276 },
+      25: { w: 8, era: 3.63, so: 126 },
+      26: { w: 13, era: 2.54, so: 236 },
+      27: { w: 16, era: 3.19, so: 234 },
+      28: { w: 14, era: 4.25, so: 233 },
+      29: { w: 6, era: 4.92, so: 167 },
+      30: { w: 12, era: 4.54, so: 161 },
+      31: { w: 8, era: 4.74, so: 181 },
+      32: { w: 13, era: 4.50, so: 220 },
+      33: { w: 16, era: 3.39, so: 193 },
+      34: { w: 16, era: 3.09, so: 177 }
+    },
+    milestones: [
+      { id: "nom_280so", label: "シーズン280奪三振突破", bonus: 30000, check: (p, s1) => (s1.so || 0) >= 280 },
+      { id: "nom_mlb15w", label: "MLBでシーズン15勝達成", bonus: 35000, check: (p, s1) => p.leagueMode === "MLB" && (s1.w || 0) >= 15 },
+      { id: "nom_200w", label: "日米通算200勝達成", bonus: 40000, check: (p) => ((p.career1 && p.career1.w) || 0) >= 200 }
+    ]
+  },
+  {
+    id: "senga",
+    aliasName: "千田 滉太",
+    modelLabel: "千賀滉大型",
+    icon: "👻",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 2011,
+    startAge: 18,
+    teamKey: "H",
+    posKey: "SP",
+    isPitcher: true,
+    isTwoWay: false,
+    throws: "R",
+    bats: "L",
+    draftRank: "IKUSEI",
+    isIkusei: true,
+    backgroundHistory: "高卒",
+    uniformNumber: 128,
+    initSalary: 270,
+    signBonus: 300,
+    growthCurve: "normal",
+    injuryResilience: "B",
+    typeLabel: "育成下剋上・お化けフォーク",
+    tagline: "2011年育成ドラフト4位（背番号128）から日本一エース、そして海外FAでMLBへ。",
+    stats: { velocity: 52, control: 36, stamina: 44, breaking: 50, recovery: 50, defense: 46 },
+    potentials: { velocity: 97, control: 82, stamina: 90, breaking: 99, recovery: 86, defense: 76 },
+    ghostCareer: { w: 100, so: 1455, era: 2.66, label: "育成出身・日米100勝超＆MLBオールスター" },
+    ghostByAge: {
+      18: { w: 0, era: 0.00, so: 0 },
+      19: { w: 0, era: 9.64, so: 1 },
+      20: { w: 1, era: 2.40, so: 85 },
+      21: { w: 1, era: 1.99, so: 28 },
+      22: { w: 2, era: 0.40, so: 21 },
+      23: { w: 12, era: 2.61, so: 181 },
+      24: { w: 13, era: 2.64, so: 151 },
+      25: { w: 13, era: 3.51, so: 163 },
+      26: { w: 13, era: 2.79, so: 227 },
+      27: { w: 11, era: 2.16, so: 149 },
+      28: { w: 10, era: 2.66, so: 90 },
+      29: { w: 11, era: 1.94, so: 156 },
+      30: { w: 12, era: 2.98, so: 202 }
+    },
+    milestones: [
+      { id: "sen_reg", label: "育成から支配下登録を勝ち取る", bonus: 25000, check: (p) => !p.isIkusei },
+      { id: "sen_200so", label: "シーズン200奪三振突破", bonus: 30000, check: (p, s1) => (s1.so || 0) >= 200 },
+      { id: "sen_mlb12w", label: "MLBでシーズン12勝＆防御率2点台", bonus: 40000, check: (p, s1) => p.leagueMode === "MLB" && (s1.w || 0) >= 12 && (s1.ipOuts || 0) >= 360 && ((s1.er || 0) * 27 / Math.max(1, s1.ipOuts)) < 3.00 }
+    ]
+  },
+  {
+    id: "yamada",
+    aliasName: "山崎 哲平",
+    modelLabel: "山田哲人型",
+    icon: "💫",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 2011,
+    startAge: 18,
+    teamKey: "S",
+    posKey: "2B",
+    isPitcher: false,
+    isTwoWay: false,
+    throws: "R",
+    bats: "R",
+    draftRank: 1,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 23,
+    initSalary: 720,
+    signBonus: 8000,
+    growthCurve: "early",
+    injuryResilience: "B",
+    typeLabel: "トリプルスリー製造機",
+    tagline: "2011年外れ1位から史上初のトリプルスリー3度へ。走攻守を極める最強二塁手。",
+    stats: { contact: 48, power: 48, eye: 50, speed: 60, arm: 52, defense: 50 },
+    potentials: { contact: 90, power: 94, eye: 94, speed: 94, arm: 78, defense: 86 },
+    ghostCareer: { h: 1650, hr: 300, sb: 200, avg: 0.275, label: "トリプルスリー3度 / 通算300本塁打超" },
+    ghostByAge: {
+      18: { h: 0, hr: 0, sb: 0, avg: 0.000 },
+      19: { h: 11, hr: 1, sb: 0, avg: 0.250 },
+      20: { h: 99, hr: 3, sb: 9, avg: 0.283 },
+      21: { h: 193, hr: 29, sb: 15, avg: 0.324 },
+      22: { h: 183, hr: 38, sb: 34, avg: 0.329 },
+      23: { h: 146, hr: 38, sb: 30, avg: 0.304 },
+      24: { h: 130, hr: 24, sb: 14, avg: 0.247 },
+      25: { h: 165, hr: 34, sb: 33, avg: 0.315 },
+      26: { h: 141, hr: 35, sb: 33, avg: 0.271 },
+      27: { h: 85, hr: 12, sb: 8, avg: 0.254 },
+      28: { h: 134, hr: 34, sb: 4, avg: 0.272 },
+      29: { h: 114, hr: 23, sb: 10, avg: 0.243 },
+      30: { h: 87, hr: 14, sb: 4, avg: 0.231 }
+    },
+    milestones: [
+      { id: "yam_333", label: "トリプルスリー達成（.300・30本・30盗塁）", bonus: 35000, check: (p, s1) => (s1.ab || 0) >= 350 && ((s1.h || 0) / Math.max(1, s1.ab)) >= 0.300 && (s1.hr || 0) >= 30 && (s1.sb || 0) >= 30 },
+      { id: "yam_190h", label: "シーズン190安打突破", bonus: 30000, check: (p, s1) => (s1.h || 0) >= 190 },
+      { id: "yam_300hr", label: "通算300本塁打達成", bonus: 35000, check: (p) => ((p.career1 && p.career1.hr) || 0) >= 300 }
+    ]
+  },
+  {
+    id: "furuta",
+    aliasName: "古川 敦志",
+    modelLabel: "古田敦也型",
+    icon: "🧠",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 1990,
+    startAge: 24,
+    teamKey: "S",
+    posKey: "C",
+    isPitcher: false,
+    isTwoWay: false,
+    throws: "R",
+    bats: "R",
+    draftRank: 2,
+    isIkusei: false,
+    backgroundHistory: "社会人",
+    uniformNumber: 27,
+    initSalary: 840,
+    signBonus: 7000,
+    growthCurve: "normal",
+    injuryResilience: "A",
+    typeLabel: "ID野球の頭脳・強肩強打捕手",
+    tagline: "1990年社会人ドラ2。捕手初の首位打者・MVP、そして大学/社会人経由で2,000安打へ。",
+    stats: { contact: 58, power: 48, eye: 58, speed: 44, arm: 76, defense: 74 },
+    potentials: { contact: 93, power: 84, eye: 90, speed: 60, arm: 99, defense: 99 },
+    ghostCareer: { h: 2097, hr: 217, sb: 70, avg: 0.294, label: "通算2,097安打 / 捕手首位打者＆MVP" },
+    ghostByAge: {
+      24: { h: 70, hr: 3, sb: 1, avg: 0.250 },
+      25: { h: 140, hr: 11, sb: 4, avg: 0.340 },
+      26: { h: 150, hr: 30, sb: 3, avg: 0.316 },
+      27: { h: 161, hr: 17, sb: 11, avg: 0.308 },
+      28: { h: 70, hr: 5, sb: 2, avg: 0.239 },
+      29: { h: 138, hr: 21, sb: 6, avg: 0.294 },
+      30: { h: 112, hr: 11, sb: 6, avg: 0.256 },
+      31: { h: 164, hr: 9, sb: 9, avg: 0.322 },
+      32: { h: 135, hr: 9, sb: 5, avg: 0.275 },
+      33: { h: 146, hr: 13, sb: 10, avg: 0.302 },
+      34: { h: 138, hr: 14, sb: 5, avg: 0.278 },
+      35: { h: 143, hr: 15, sb: 1, avg: 0.324 },
+      36: { h: 134, hr: 9, sb: 4, avg: 0.300 },
+      37: { h: 146, hr: 23, sb: 2, avg: 0.287 },
+      38: { h: 147, hr: 24, sb: 1, avg: 0.306 }
+    },
+    milestones: [
+      { id: "fur_340", label: "捕手で打率.330以上（規定）", bonus: 35000, check: (p, s1) => (s1.ab || 0) >= 350 && ((s1.h || 0) / Math.max(1, s1.ab)) >= 0.330 },
+      { id: "fur_30hr", label: "捕手でシーズン30本塁打", bonus: 30000, check: (p, s1) => (s1.hr || 0) >= 30 },
+      { id: "fur_2000h", label: "通算2,000安打達成（名球会）", bonus: 40000, check: (p) => ((p.career1 && p.career1.h) || 0) >= 2000 }
+    ]
+  },
+  {
+    id: "tanaka",
+    aliasName: "田村 将太",
+    modelLabel: "田中将大型",
+    icon: "🦅",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 2007,
+    startAge: 18,
+    teamKey: "E",
+    posKey: "SP",
+    isPitcher: true,
+    isTwoWay: false,
+    throws: "R",
+    bats: "R",
+    draftRank: 1,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 18,
+    initSalary: 1500,
+    signBonus: 10000,
+    growthCurve: "early",
+    injuryResilience: "A",
+    typeLabel: "無敗神話・大舞台エース",
+    tagline: "2007年ドラフト1位。伝説の24勝0敗・日本一からヤンキース6年連続2桁勝利、日米200勝へ。",
+    stats: { velocity: 60, control: 52, stamina: 62, breaking: 60, recovery: 64, defense: 58 },
+    potentials: { velocity: 92, control: 92, stamina: 96, breaking: 96, recovery: 92, defense: 84 },
+    ghostCareer: { w: 200, so: 2740, era: 3.12, label: "24勝0敗神話 / 日米通算200勝" },
+    ghostByAge: {
+      18: { w: 11, era: 3.82, so: 196 },
+      19: { w: 9, era: 3.49, so: 159 },
+      20: { w: 15, era: 2.33, so: 171 },
+      21: { w: 11, era: 2.50, so: 119 },
+      22: { w: 19, era: 1.27, so: 241 },
+      23: { w: 10, era: 1.87, so: 169 },
+      24: { w: 24, era: 1.27, so: 183 },
+      25: { w: 13, era: 2.77, so: 141 },
+      26: { w: 12, era: 3.51, so: 139 },
+      27: { w: 14, era: 3.07, so: 165 },
+      28: { w: 13, era: 4.74, so: 194 },
+      29: { w: 12, era: 3.75, so: 159 },
+      30: { w: 11, era: 4.45, so: 149 },
+      32: { w: 4, era: 3.01, so: 126 },
+      33: { w: 9, era: 3.31, so: 126 }
+    },
+    milestones: [
+      { id: "tan_20w", label: "シーズン20勝＆防御率1点台", bonus: 35000, check: (p, s1) => (s1.w || 0) >= 20 && (s1.ipOuts || 0) >= 420 && ((s1.er || 0) * 27 / Math.max(1, s1.ipOuts)) < 2.00 },
+      { id: "tan_mlb12w", label: "MLBでシーズン12勝以上", bonus: 30000, check: (p, s1) => p.leagueMode === "MLB" && (s1.w || 0) >= 12 },
+      { id: "tan_200w", label: "日米通算200勝達成", bonus: 40000, check: (p) => ((p.career1 && p.career1.w) || 0) >= 200 }
+    ]
+  },
+  {
+    id: "yamamoto_masa",
+    aliasName: "山元 昌広",
+    modelLabel: "山本昌型",
+    icon: "🌀",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 1984,
+    startAge: 18,
+    teamKey: "D",
+    posKey: "SP",
+    isPitcher: true,
+    isTwoWay: false,
+    throws: "L",
+    bats: "L",
+    draftRank: 5,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 34,
+    initSalary: 300,
+    signBonus: 2000,
+    growthCurve: "super_late",
+    injuryResilience: "S",
+    typeLabel: "超晩成レジェンド・スクリュー",
+    tagline: "1984年ドラフト5位。4年間0勝から米国留学で覚醒し、50歳まで投げ抜いた219勝の鉄人左腕。",
+    stats: { velocity: 46, control: 42, stamina: 50, breaking: 48, recovery: 62, defense: 54 },
+    potentials: { velocity: 78, control: 92, stamina: 94, breaking: 96, recovery: 96, defense: 82 },
+    ghostCareer: { w: 219, so: 2310, era: 3.45, label: "50歳現役 / 通算219勝＆ノーヒットノーラン" },
+    ghostByAge: {
+      18: { w: 0, era: 0.00, so: 0 },
+      19: { w: 0, era: 0.00, so: 0 },
+      20: { w: 0, era: 12.15, so: 2 },
+      21: { w: 0, era: 0.00, so: 0 },
+      22: { w: 5, era: 0.71, so: 24 },
+      23: { w: 9, era: 3.01, so: 109 },
+      24: { w: 10, era: 3.55, so: 125 },
+      25: { w: 2, era: 4.21, so: 19 },
+      26: { w: 13, era: 3.46, so: 112 },
+      27: { w: 17, era: 2.05, so: 132 },
+      28: { w: 19, era: 3.49, so: 148 },
+      29: { w: 2, era: 5.56, so: 14 },
+      30: { w: 7, era: 3.50, so: 58 },
+      31: { w: 18, era: 2.92, so: 159 },
+      32: { w: 9, era: 3.66, so: 134 },
+      33: { w: 8, era: 2.98, so: 90 },
+      34: { w: 11, era: 2.52, so: 111 },
+      35: { w: 10, era: 3.65, so: 112 },
+      36: { w: 7, era: 3.98, so: 87 },
+      37: { w: 9, era: 3.55, so: 125 },
+      38: { w: 13, era: 3.15, so: 120 },
+      39: { w: 7, era: 4.92, so: 69 },
+      40: { w: 11, era: 3.32, so: 98 },
+      42: { w: 11, era: 3.18, so: 96 }
+    },
+    milestones: [
+      { id: "ym_18w", label: "シーズン18勝以上＆沢村賞級活躍", bonus: 30000, check: (p, s1) => (s1.w || 0) >= 18 },
+      { id: "ym_age40", label: "40歳以上でシーズン2桁勝利", bonus: 35000, check: (p, s1) => (p.age || 0) >= 40 && (s1.w || 0) >= 10 },
+      { id: "ym_200w", label: "通算200勝達成（名球会）", bonus: 40000, check: (p) => ((p.career1 && p.career1.w) || 0) >= 200 }
+    ]
+  },
+  {
+    id: "kudo",
+    aliasName: "久堂 公博",
+    modelLabel: "工藤公康型",
+    icon: "🏆",
+    eraId: "HISTORIC_1985",
+    startCalendarYear: 1982,
+    startAge: 18,
+    teamKey: "L",
+    posKey: "SP",
+    isPitcher: true,
+    isTwoWay: false,
+    throws: "L",
+    bats: "L",
+    draftRank: 6,
+    isIkusei: false,
+    backgroundHistory: "高卒",
+    uniformNumber: 47,
+    initSalary: 280,
+    signBonus: 2000,
+    growthCurve: "super_late",
+    injuryResilience: "S",
+    typeLabel: "優勝請負人・剛球カーブ左腕",
+    tagline: "1982年ドラフト6位から3球団で日本一＆通算224勝。47歳まで投げ続けた不屈のサウスポー。",
+    stats: { velocity: 54, control: 38, stamina: 54, breaking: 56, recovery: 64, defense: 58 },
+    potentials: { velocity: 88, control: 88, stamina: 95, breaking: 97, recovery: 95, defense: 86 },
+    ghostCareer: { w: 224, so: 2859, era: 3.45, label: "通算224勝 / 日本一11度・優勝請負人" },
+    ghostByAge: {
+      18: { w: 1, era: 3.31, so: 29 },
+      19: { w: 2, era: 3.29, so: 18 },
+      20: { w: 7, era: 3.63, so: 88 },
+      21: { w: 8, era: 2.76, so: 104 },
+      22: { w: 10, era: 3.22, so: 138 },
+      23: { w: 15, era: 2.41, so: 175 },
+      24: { w: 10, era: 3.79, so: 94 },
+      25: { w: 4, era: 4.96, so: 94 },
+      26: { w: 9, era: 3.41, so: 89 },
+      27: { w: 16, era: 2.82, so: 151 },
+      28: { w: 11, era: 3.52, so: 133 },
+      29: { w: 15, era: 2.06, so: 130 },
+      30: { w: 11, era: 3.44, so: 124 },
+      31: { w: 12, era: 3.64, so: 138 },
+      32: { w: 8, era: 3.51, so: 178 },
+      33: { w: 11, era: 3.35, so: 146 },
+      34: { w: 7, era: 3.12, so: 104 },
+      35: { w: 11, era: 2.38, so: 196 },
+      36: { w: 12, era: 3.11, so: 148 },
+      38: { w: 9, era: 2.91, so: 151 },
+      40: { w: 10, era: 4.67, so: 114 },
+      41: { w: 11, era: 4.70, so: 130 }
+    },
+    milestones: [
+      { id: "kud_champ3", label: "日本一を3度以上経験", bonus: 30000, check: (p) => (p.japanChampions || 0) >= 3 },
+      { id: "kud_age40", label: "40歳以上でシーズン2桁勝利", bonus: 35000, check: (p, s1) => (p.age || 0) >= 40 && (s1.w || 0) >= 10 },
+      { id: "kud_200w", label: "通算200勝達成（名球会）", bonus: 40000, check: (p) => ((p.career1 && p.career1.w) || 0) >= 200 }
+    ]
+  }
+];
+
+// ============================================================================
+// Ver 5.10: キャリア途中乗っ取り「分岐点ショートシナリオ」（全6本）
+// ============================================================================
+const CAREER_SCENARIOS = [
+  {
+    id: "fa_night",
+    title: "FA宣言の夜 — 運命の残留か、禁断の移籍か",
+    icon: "📋",
+    difficulty: "★★☆",
+    durationLabel: "残り5シーズン",
+    maxYears: 5,
+    aliasName: "橘 健太郎",
+    posKey: "3B",
+    isPitcher: false,
+    throws: "R",
+    bats: "R",
+    teamKey: "M",
+    age: 29,
+    proYear: 11,
+    salary: 22000,
+    uniformNumber: 5,
+    isIkusei: false,
+    faTotalDays: 1210,
+    overseasFaDays: 1210,
+    hasDomesticFA: true,
+    hasOverseasFA: false,
+    stats: { contact: 76, power: 82, eye: 78, speed: 62, arm: 72, defense: 68 },
+    potentials: { contact: 82, power: 86, eye: 84, speed: 66, arm: 75, defense: 72 },
+    seedCareer1: { g: 1280, ab: 4820, h: 1450, double: 260, triple: 15, hr: 260, rbi: 810, bb: 620, hbp: 45, so: 980, sb: 42, tb: 2520 },
+    summary: "通算1,450安打・260本塁打で国内FA権を取得した29歳の主砲。残留か大型移籍かを選び、5年以内に頂点を掴め。",
+    goalText: "5年以内に「通算2,000安打」＋「日本一またはMVP」達成",
+    evaluate: (p) => {
+      const h = (p.career1 && p.career1.h) || 0;
+      const gotPeak = (p.japanChampions || 0) >= 1 || (p.totalTitles || 0) >= 1;
+      const pct = Math.min(100, Math.round((Math.min(2000, h) - 1450) / 550 * 75 + (gotPeak ? 25 : 0)));
+      const cleared = h >= 2000 && gotPeak;
+      const rank = cleared ? ((p.japanChampions || 0) >= 1 && h >= 2100 ? "S" : "A") : null;
+      return { cleared, rank, pct, detail: `通算安打 ${h}/2,000 ｜ 日本一/タイトル: ${gotPeak ? "達成" : "未達"}` };
+    }
+  },
+  {
+    id: "tj_ikusei_comeback",
+    title: "大手術・育成降格からの大逆襲",
+    icon: "🩹",
+    difficulty: "★★★",
+    durationLabel: "残り5シーズン",
+    maxYears: 5,
+    aliasName: "相沢 陸",
+    posKey: "SP",
+    isPitcher: true,
+    throws: "R",
+    bats: "R",
+    teamKey: "DB",
+    age: 26,
+    proYear: 8,
+    salary: 650,
+    uniformNumber: 118,
+    isIkusei: true,
+    faTotalDays: 420,
+    overseasFaDays: 420,
+    hasDomesticFA: false,
+    hasOverseasFA: false,
+    stats: { velocity: 64, control: 58, stamina: 56, breaking: 66, recovery: 62, defense: 56 },
+    potentials: { velocity: 86, control: 80, stamina: 82, breaking: 88, recovery: 84, defense: 76 },
+    seedCareer1: { g: 82, gs: 76, w: 32, l: 28, sv: 0, hld: 0, ipOuts: 1410, er: 175, so: 410, bb: 145, h: 430, hr: 38 },
+    summary: "かつてのローテ右腕がトミー・ジョン手術を経て育成（背番号118）へ降格。5年以内に支配下復帰＆復活の10勝（or 30S）を掴め。",
+    goalText: "5年以内に支配下復帰し、1軍で「シーズン10勝」または「30セーブ」達成",
+    evaluate: (p, s1) => {
+      const reg = !p.isIkusei;
+      const w = (s1 && s1.w) || 0;
+      const sv = (s1 && s1.sv) || 0;
+      const bestW = Math.max(w, ...(p.history || []).slice(p._scenarioStartHistLen || 0).map(x => (x && x.w) || 0));
+      const bestSv = Math.max(sv, ...(p.history || []).slice(p._scenarioStartHistLen || 0).map(x => (x && x.sv) || 0));
+      const cleared = reg && (bestW >= 10 || bestSv >= 30);
+      const pct = Math.min(100, (reg ? 35 : 0) + Math.round(Math.max(bestW / 10, bestSv / 30) * 65));
+      const rank = cleared ? (bestW >= 13 || bestSv >= 35 ? "S" : "A") : null;
+      return { cleared, rank, pct, detail: `支配下: ${reg ? "復帰済" : "育成"} ｜ 復帰後最高 ${bestW}勝 / ${bestSv}S` };
+    }
+  },
+  {
+    id: "senryokugai_tryout",
+    title: "戦力外・トライアウトの崖っぷち",
+    icon: "✂️",
+    difficulty: "★★★",
+    durationLabel: "残り4シーズン",
+    maxYears: 4,
+    aliasName: "黒木 翔",
+    posKey: "OF",
+    isPitcher: false,
+    throws: "R",
+    bats: "L",
+    teamKey: "C",
+    age: 28,
+    proYear: 7,
+    salary: 800,
+    uniformNumber: 124,
+    isIkusei: true,
+    faTotalDays: 120,
+    overseasFaDays: 120,
+    hasDomesticFA: false,
+    hasOverseasFA: false,
+    stats: { contact: 64, power: 58, eye: 62, speed: 66, arm: 60, defense: 62 },
+    potentials: { contact: 78, power: 72, eye: 76, speed: 74, arm: 68, defense: 72 },
+    seedCareer1: { g: 112, ab: 245, h: 56, double: 9, triple: 2, hr: 4, rbi: 21, bb: 22, hbp: 3, so: 58, sb: 8, tb: 81 },
+    summary: "戦力外通告から拾われた育成契約の崖っぷち28歳。4年以内に1軍規定打席＆年俸5,000万円超を勝ち取れ。",
+    goalText: "4年以内にNPB1軍で「規定打席(400打席以上)」かつ「年俸5,000万円以上」達成",
+    evaluate: (p, s1) => {
+      const pa = s1 ? ((s1.ab || 0) + (s1.bb || 0) + (s1.hbp || 0) + (s1.sf || 0)) : 0;
+      const sal = p.salary || 0;
+      const cleared = !p.isIkusei && pa >= 400 && sal >= 5000;
+      const pct = Math.min(100, Math.round(Math.min(1, pa / 400) * 50 + Math.min(1, sal / 5000) * 50));
+      const rank = cleared ? (sal >= 8000 ? "S" : "A") : null;
+      return { cleared, rank, pct, detail: `今季打席 ${pa}/400 ｜ 現在年俸 ${Math.round(sal)}万/5,000万` };
+    }
+  },
+  {
+    id: "mlb_last_chance",
+    title: "30歳・ラストチャンスのMLB挑戦",
+    icon: "✈️",
+    difficulty: "★★☆",
+    durationLabel: "残り5シーズン",
+    maxYears: 5,
+    aliasName: "神谷 宗一郎",
+    posKey: "SP",
+    isPitcher: true,
+    throws: "R",
+    bats: "R",
+    teamKey: "H",
+    age: 30,
+    proYear: 12,
+    salary: 38000,
+    uniformNumber: 18,
+    isIkusei: false,
+    faTotalDays: 1450,
+    overseasFaDays: 1450,
+    hasDomesticFA: true,
+    hasOverseasFA: true,
+    stats: { velocity: 82, control: 80, stamina: 78, breaking: 84, recovery: 80, defense: 72 },
+    potentials: { velocity: 84, control: 84, stamina: 80, breaking: 88, recovery: 86, defense: 78 },
+    seedCareer1: { g: 248, gs: 245, w: 128, l: 64, sv: 0, hld: 0, ipOuts: 4920, er: 460, so: 1520, bb: 390, h: 1380, hr: 112 },
+    summary: "NPB通算128勝のエースが30歳で海外FA権を行使。衰えと戦いながら、5年以内にMLBで栄冠（10勝以上 or WS制覇）を掴め。",
+    goalText: "5年以内にMLBへ移籍し「MLBシーズン10勝以上」または「ワールドシリーズ制覇」",
+    evaluate: (p, s1) => {
+      const inMlb = p.hasPlayedMLB || p.leagueMode === "MLB";
+      const mlbW = (p.leagueMode === "MLB" && s1) ? (s1.w || 0) : 0;
+      const ws = p.wsChampions || 0;
+      const cleared = inMlb && (mlbW >= 10 || ws >= 1);
+      const pct = Math.min(100, (inMlb ? 40 : 0) + Math.round(Math.min(1, Math.max(mlbW / 10, ws)) * 60));
+      const rank = cleared ? (ws >= 1 || mlbW >= 15 ? "S" : "A") : null;
+      return { cleared, rank, pct, detail: `MLB挑戦: ${inMlb ? "挑戦中" : "海外FA待機"} ｜ MLB今季${mlbW}勝 / WS ${ws}回` };
+    }
+  },
+  {
+    id: "farm_king_awakening",
+    title: "ドラ1・25歳、二軍の帝王の覚醒",
+    icon: "🔄",
+    difficulty: "★★☆",
+    durationLabel: "残り5シーズン",
+    maxYears: 5,
+    aliasName: "佐伯 蓮",
+    posKey: "1B",
+    isPitcher: false,
+    throws: "R",
+    bats: "R",
+    teamKey: "YG",
+    age: 25,
+    proYear: 7,
+    salary: 1400,
+    uniformNumber: 33,
+    isIkusei: false,
+    faTotalDays: 180,
+    overseasFaDays: 180,
+    hasDomesticFA: false,
+    hasOverseasFA: false,
+    stats: { contact: 60, power: 72, eye: 56, speed: 52, arm: 58, defense: 52 },
+    potentials: { contact: 82, power: 92, eye: 80, speed: 62, arm: 68, defense: 66 },
+    seedCareer1: { g: 135, ab: 320, h: 69, double: 14, triple: 1, hr: 11, rbi: 34, bb: 28, hbp: 4, so: 105, sb: 2, tb: 118 },
+    summary: "高卒ドラ1で入団するも1軍通算打率.215と伸び悩む25歳の大砲候補。5年以内にベストナイン（or 30本）＆年俸1億円突破で覚醒を証明せよ。",
+    goalText: "5年以内に「年俸1億円突破」かつ「シーズン25本塁打以上（またはタイトル獲得）」",
+    evaluate: (p, s1, titles) => {
+      const sal = p.salary || 0;
+      const hr = (s1 && s1.hr) || 0;
+      const hasTitle = (Array.isArray(titles) && titles.length > 0) || (p.totalTitles || 0) > 0;
+      const cleared = sal >= 10000 && (hr >= 25 || hasTitle);
+      const pct = Math.min(100, Math.round(Math.min(1, sal / 10000) * 50 + Math.min(1, Math.max(hr / 25, hasTitle ? 1 : 0)) * 50));
+      const rank = cleared ? (hr >= 35 || sal >= 18000 ? "S" : "A") : null;
+      return { cleared, rank, pct, detail: `年俸 ${Math.round(sal)}万/1億 ｜ 今季${hr}本 / タイトル${hasTitle ? "有" : "無"}` };
+    }
+  },
+  {
+    id: "meikyukai_last_run",
+    title: "38歳・通算1,880安打、名球会へのラストラン",
+    icon: "🏟️",
+    difficulty: "★★★",
+    durationLabel: "引退まで（残り約3〜4年）",
+    maxYears: 5,
+    aliasName: "藤堂 誠司",
+    posKey: "OF",
+    isPitcher: false,
+    throws: "R",
+    bats: "L",
+    teamKey: "D",
+    age: 38,
+    proYear: 20,
+    salary: 8500,
+    uniformNumber: 8,
+    isIkusei: false,
+    faTotalDays: 2400,
+    overseasFaDays: 2400,
+    hasDomesticFA: true,
+    hasOverseasFA: true,
+    stats: { contact: 66, power: 54, eye: 74, speed: 44, arm: 52, defense: 50 },
+    potentials: { contact: 72, power: 62, eye: 78, speed: 50, arm: 58, defense: 56 },
+    seedCareer1: { g: 1940, ab: 6520, h: 1880, double: 325, triple: 28, hr: 175, rbi: 790, bb: 740, hbp: 60, so: 1020, sb: 145, tb: 2786 },
+    summary: "名球会まであと120安打に迫った38歳のベテラン。衰えと戦力外の足音を振り切り、引退までに通算2,000安打の金字塔を打ち立てろ。",
+    goalText: "現役引退までに「通算2,000安打」達成（残り120本）",
+    evaluate: (p) => {
+      const h = (p.career1 && p.career1.h) || 0;
+      const cleared = h >= 2000;
+      const pct = Math.min(100, Math.max(0, Math.round((h - 1880) / 120 * 100)));
+      const rank = cleared ? ((p.age || 40) <= 39 ? "S" : "A") : null;
+      return { cleared, rank, pct, detail: `通算安打 ${h}/2,000（残り ${Math.max(0, 2000 - h)}本）` };
+    }
+  }
+];

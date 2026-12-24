@@ -144,8 +144,13 @@ function evaluateTitles() {
     if (!isMLB && c1.w >= (isCPBL ? 10 : 13) && winPct >= (0.680 + Math.random() * 0.08)) {
       titles.push({ name: `最高勝率${suffix}`, class: "t-awd" });
     }
-    if (c1.sv >= topSV && c1.sv > 0) titles.push({ name: `最多セーブ${suffix}`, class: "t-run" });
-    if (!isMLB && (player.pitcherRole === "RP" || (player.pitcherRole === "CP" && c1.hld > c1.sv)) && c1.hld >= (isCPBL ? 12 : 15) && hp >= topHP) {
+    const _eraInstAwd = (!isMLB && !isKBO && !isCPBL && typeof getEraInstitutionalRules === "function")
+      ? getEraInstitutionalRules(player)
+      : null;
+    if ((!_eraInstAwd || _eraInstAwd.hasSave) && c1.sv >= topSV && c1.sv > 0) {
+      titles.push({ name: `最多セーブ${suffix}`, class: "t-run" });
+    }
+    if (!isMLB && (!_eraInstAwd || _eraInstAwd.hasHold) && (player.pitcherRole === "RP" || (player.pitcherRole === "CP" && c1.hld > c1.sv)) && c1.hld >= (isCPBL ? 12 : 15) && hp >= topHP) {
       const holdTitleName = isKBO ? "最多ホールド(KBO)" : (isCPBL ? "中繼王(CPBL)" : "最優秀中継ぎ");
       titles.push({ name: holdTitleName, class: "t-run" });
     }
@@ -1427,22 +1432,34 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
     // NPB クライマックスシリーズ ＆ 日本シリーズ
     const myLeague = getTeamInfo(player.teamKey).league || "C";
     const isPacific = myLeague === "P";
+    const _eraInstPs = typeof getEraInstitutionalRules === "function" ? getEraInstitutionalRules(player, yearPlayed) : null;
+    const _eraHasCS = !_eraInstPs || _eraInstPs.hasCS;
 
     if (rank === 1) {
       if (isFirstTeamContrib) {
         player.leagueChampions = (player.leagueChampions || 0) + 1;
         player.funds = getFunds() + 1000;
-        log += `<span style="color: #d69e2e; font-weight: bold;">🏆【リーグ優勝】 ${teamPlayedName}がリーグ制覇！（優勝ボーナス +1,000万円 / CSファイナル進出・アドバンテージ有）</span><br>`;
+        const _champAdvTxt = _eraHasCS ? "CSファイナル進出・アドバンテージ有" : "日本シリーズ進出！";
+        log += `<span style="color: #d69e2e; font-weight: bold;">🏆【リーグ優勝】 ${teamPlayedName}がリーグ制覇！（優勝ボーナス +1,000万円 / ${_champAdvTxt}）</span><br>`;
+        const _rivalDynasty = typeof getActiveDynastyRivalLabel === "function"
+          ? getActiveDynastyRivalLabel(myLeague, player.teamKey, yearPlayed, player)
+          : "";
+        if (_rivalDynasty) {
+          log += `<span style="color: #b7791f; font-weight: bold;">🏛️【歴史的番狂わせ】 黄金期「${_rivalDynasty}」の牙城を崩してリーグ制覇を成し遂げました！</span><br>`;
+        }
       } else {
         log += `<span style="color: #d69e2e; font-weight: bold;">🏆【リーグ優勝】 ${teamPlayedName}がリーグ制覇！（※育成・1軍未出場のため優勝ボーナス対象外）</span><br>`;
       }
+    } else if (!_eraHasCS) {
+      log += `<span style="color: #2b6cb0; font-weight: bold;">📊【チーム成績】 ${teamPlayedName}は ${rank}位（Aクラス / CS導入前のため日本シリーズ進出ならず）</span><br>`;
+      return { rank, log };
     } else {
       log += `<span style="color: #2b6cb0; font-weight: bold;">📊【チーム成績】 ${teamPlayedName}は ${rank}位（Aクラス / CSファーストステージ進出！）</span><br>`;
     }
 
     let alive = true;
     const facedNpbOpps = [];
-    if (rank >= 2) {
+    if (_eraHasCS && rank >= 2) {
       const cs1Opp = pickPostseasonOpponentName(true, facedNpbOpps);
       facedNpbOpps.push(cs1Opp);
       const cs1Res = await playPostseasonSeriesStage({
@@ -1466,7 +1483,7 @@ async function runPostseasonFlow(yearPlayed, teamPlayedName, rank, playerContrib
       }
     }
 
-    if (alive) {
+    if (_eraHasCS && alive) {
       const csFinalOpp = pickPostseasonOpponentName(true, facedNpbOpps);
       facedNpbOpps.push(csFinalOpp);
       const csMvpBonus = 500 + Math.floor(Math.random() * 6) * 100;
@@ -2090,7 +2107,10 @@ function evaluateMlbClubWbcClearance(p = player) {
  */
 async function checkAndRunWBCTournament() {
   if (!player || player.proYear < 2) return "";
-  if ((player.calendarYear - 2026) % 4 !== 0) return "";
+  const _isWbcYr = typeof isEraWbcYear === "function"
+    ? isEraWbcYear(player.calendarYear, player)
+    : ((player.calendarYear - 2026) % 4 === 0);
+  if (!_isWbcYr) return "";
   if (player.wbcCheckedYear === player.calendarYear) return "";
   player.wbcCheckedYear = player.calendarYear;
 
@@ -2647,14 +2667,15 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
   const hcP12 = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
   const p12Flag = hcP12 === "KR" ? "🇰🇷" : (hcP12 === "TW" ? "🇹🇼" : "🇯🇵");
   const p12TeamName = hcP12 === "KR" ? "韓国代表" : (hcP12 === "TW" ? "台湾代表" : "侍ジャパン");
-  const mod4 = yearPlayed % 4;
-  if (mod4 === 2) return ""; // WBC開催年は春に実施済み
+  const _isWbcAutumnSkip = typeof isEraWbcYear === "function" ? isEraWbcYear(yearPlayed, player) : (yearPlayed % 4 === 2);
+  if (_isWbcAutumnSkip) return ""; // WBC開催年は春に実施済み
 
   if (!player.careerWBC) player.careerWBC = createStatObject(player.isPitcher);
   if (!Array.isArray(player.wbcHistory)) player.wbcHistory = [];
 
-  // ① 2027, 2031, 2035... (year % 4 === 3)：🏆 WBSC プレミア12（全9試合）
-  if (mod4 === 3) {
+  // ① 2015, 2019, 2024, 2027, 2031...：🏆 WBSC プレミア12（全9試合）
+  const _isP12Yr = typeof isEraPremier12Year === "function" ? isEraPremier12Year(yearPlayed, player) : (yearPlayed % 4 === 3);
+  if (_isP12Yr) {
     const sel = evaluatePremier12Selection(seasonStats);
     if (!sel.selected) return "";
 
@@ -2895,6 +2916,7 @@ async function checkAndRunAutumnSamuraiEvent(yearPlayed, seasonStats) {
 
   // ② 2028, 2029, 2032, 2033... (year % 4 === 0 or 1)：🇯🇵 侍ジャパン強化試合（日本限定・秋・全3試合）
   if (player.leagueMode !== "NPB" || hcP12 !== "JP") return "";
+  if (typeof getEraInstitutionalRules === "function" && !getEraInstitutionalRules(player, yearPlayed).hasWBC) return "";
   const exSel = evaluateSamuraiExhibitionSelection(seasonStats, yearPlayed);
   if (!exSel.selected) return "";
 

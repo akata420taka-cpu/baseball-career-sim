@@ -1028,7 +1028,11 @@ function evaluateUnifiedMarketOffers(p = player, opts = {}) {
         : (ovr < 52 ? "KBOアジア枠基準（OVR52+）未達のため" : "OVR56以上または1軍実績・独立Lタイトル実績不足のため")
     },
     cpblForeign: {
-      eligible: !blockAsianHighInDslR && (vetPedU.hasStrongMlbPedigree || vetPedU.hasStrongNpbPedigree || ovr >= 56 || (age <= 25 && ovr >= 54) || (ovr >= 50 && (has1stExp || Boolean(opts.is2A3A) || Boolean(opts.isGoodIndie)))),
+      eligible: !blockAsianHighInDslR && (
+        (!p.isPitcher && p.posKey === "C")
+          ? (vetPedU.hasStrongMlbPedigree || vetPedU.hasStrongNpbPedigree || (ovr >= 60 && has1stExp))
+          : (vetPedU.hasStrongMlbPedigree || vetPedU.hasStrongNpbPedigree || ovr >= 56 || (age <= 25 && ovr >= 54) || (ovr >= 50 && (has1stExp || Boolean(opts.is2A3A) || Boolean(opts.isGoodIndie))))
+      ),
       minSalary: 1500,
       maxSalary: 5000,
       reason: blockAsianHighInDslR
@@ -1099,7 +1103,12 @@ function buildAsianLeagueOfferPreview(routeType) {
     } else if (rankTier === "S" || (rankTier === "A" && avgStat >= 58) || vetPedPrev.hasEliteTopLeaguePedigree || mlbLegPrevA.isProven || (player.totalTitles || 0) >= 1) {
       offeredSal = Math.max(5000, Math.min(7500, Math.round((5200 + Math.max(0, avgStat - 52) * 200) / 100) * 100));
     } else {
-      offeredSal = Math.max(3000, Math.min(5000, Math.round((3000 + Math.max(0, avgStat - 46) * 150) / 100) * 100));
+      const isBackupCatcherForeign = !player.isPitcher && player.posKey === "C" && !vetPedPrev.hasStrongMlbPedigree && !vetPedPrev.hasStrongNpbPedigree;
+      if (isBackupCatcherForeign) {
+        offeredSal = Math.max(2000, Math.min(3200, Math.round((2000 + Math.max(0, avgStat - 48) * 110) / 100) * 100));
+      } else {
+        offeredSal = Math.max(2400, Math.min(4500, Math.round((2400 + Math.max(0, avgStat - 46) * 140) / 100) * 100));
+      }
     }
   }
 

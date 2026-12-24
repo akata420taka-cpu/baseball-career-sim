@@ -1416,6 +1416,16 @@ function calculateNpbReturnContract(p = player, opts = {}) {
   }
   years = Math.max(minYears, Math.min(maxYears, years));
 
+  const _eraRetScale = typeof getHistoricalSalaryScale === "function"
+    ? getHistoricalSalaryScale(p ? p.calendarYear : null, p)
+    : 1.0;
+  if (_eraRetScale && Math.abs(_eraRetScale - 1.0) >= 0.001) {
+    const _scaleNpb = (v) => Math.max(400, Math.round((Number(v || 0) * _eraRetScale) / 50) * 50);
+    salary = _scaleNpb(salary);
+    minSal = _scaleNpb(minSal);
+    maxSal = Math.max(minSal, _scaleNpb(maxSal));
+  }
+
   return {
     requiresDraft: false,
     isForeign: !isJp,
@@ -1789,7 +1799,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
       const npbIkDslOffers = ikKeysDsl.map(k => ({
         league: "NPB",
         teamKey: k,
-        name: teamsData[k].name,
+        name: (typeof getEraTeamName === "function" ? getEraTeamName(k) : null) || teamsData[k].name,
         salary: Math.max(350, Math.min(900, Math.round((420 + Math.max(0, avgStat - 45) * 30 + Math.random() * 60) / 10) * 10)),
         years: 1,
         isIkusei: true
@@ -1805,7 +1815,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
       const npbIkOffers = ikKeys.map(k => ({
         league: "NPB",
         teamKey: k,
-        name: teamsData[k].name,
+        name: (typeof getEraTeamName === "function" ? getEraTeamName(k) : null) || teamsData[k].name,
         salary: Math.max(350, Math.min(900, Math.round((420 + Math.max(0, avgStat - 45) * 30 + Math.random() * 60) / 10) * 10)),
         years: 1,
         isIkusei: true
@@ -1916,6 +1926,11 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
     kboProbImp *= oldScaleImp;
     cpblProbImp *= oldScaleImp;
   }
+  // KBO/CPBLの外国人投手枠は先発（SP）・守護神（CP）が最優先のため、中継ぎ専任（RP）助っ人へのオファー率を現実的に抑制
+  const isPureForeignRpKbo = Boolean(p.isPitcher && (p.pitcherRole || "SP") === "RP" && hcImp !== "KR" && !mlbLegImp.isLegend);
+  const isPureForeignRpCpbl = Boolean(p.isPitcher && (p.pitcherRole || "SP") === "RP" && hcImp !== "TW" && !mlbLegImp.isLegend);
+  if (isPureForeignRpKbo) kboProbImp *= mlbLegImp.isProven ? 0.55 : 0.28;
+  if (isPureForeignRpCpbl) cpblProbImp *= mlbLegImp.isProven ? 0.65 : 0.38;
 
   let npbCount = (!blockDirectNpbForUnplayedJp && Math.random() < npbProbImp)
     ? ((mlbLegImp.isLegend && age <= 38) ? 3 : ((mlbLegImp.isProven || perfTier3A === "GOOD") ? (Math.random() < 0.55 ? 2 : 1) : 1))
@@ -1968,7 +1983,7 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
       league: "NPB",
       leagueMode: "NPB",
       teamKey: k,
-      name: teamsData[k].name,
+      name: (typeof getEraTeamName === "function" ? getEraTeamName(k) : null) || teamsData[k].name,
       salary: teamCalc.salary,
       years: teamCalc.years || 1,
       isFormerTeam: isFormerImp,
@@ -1987,31 +2002,33 @@ function evaluateAsianImportOffersForMlbPlayer(p = player, opts = {}) {
       league: "NPB",
       leagueMode: "NPB",
       teamKey: k,
-      name: teamsData[k].name,
+      name: (typeof getEraTeamName === "function" ? getEraTeamName(k) : null) || teamsData[k].name,
       salary: ikBaseSal,
       years: 1,
       isIkusei: true
     }));
   }
   const kboCalcImp = calculateKboReturnOffer(p, { minorPerfTier: perfTier3A });
+  const kboRpCapSal = isPureForeignRpKbo ? (mlbLegImp.isProven ? 9000 : 6500) : Infinity;
   const kboOffers = (kboCalcImp.requiresDraft ? [] : pickKeys(kboTeamsData, kboCount)).map(k => ({
     league: "KBO",
     leagueMode: "KBO",
     teamKey: k,
     name: kboTeamsData[k].name,
-    salary: kboCalcImp.salary,
+    salary: Math.min(kboCalcImp.salary, kboRpCapSal),
     years: kboCalcImp.years || 1,
     kboSlotType: kboCalcImp.slotType === "DOMESTIC" ? null : kboCalcImp.slotType,
     isLegendImport: vetPedImp.isMlbLegendTier,
     isStarImport: vetPedImp.hasStrongMlbPedigree
   }));
   const cpblCalcImp = calculateCpblReturnOffer(p, { minorPerfTier: perfTier3A });
+  const cpblRpCapSal = isPureForeignRpCpbl ? (mlbLegImp.isProven ? 4200 : 2600) : Infinity;
   const cpblOffers = (cpblCalcImp.requiresDraft ? [] : pickKeys(cpblTeamsData, cpblCount)).map(k => ({
     league: "CPBL",
     leagueMode: "CPBL",
     teamKey: k,
     name: cpblTeamsData[k].name,
-    salary: cpblCalcImp.salary,
+    salary: Math.min(cpblCalcImp.salary, cpblRpCapSal),
     years: cpblCalcImp.years || 1,
     isLegendImport: vetPedImp.isMlbLegendTier,
     isStarImport: vetPedImp.hasStrongMlbPedigree

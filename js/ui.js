@@ -2146,10 +2146,11 @@ async function playNpbDraftSnubBroadcast(opts = {}) {
   const candName = (typeof player !== "undefined" && player && player.name) ? player.name : "候補者";
 
   let qTeamNames = [];
+  const _resolveQTeamName = (tk, fallback) => (tk && typeof getEraTeamName === "function" ? getEraTeamName(tk) : null) || (tk && typeof teamsData !== "undefined" && teamsData[tk]?.name) || fallback || "";
   if (Array.isArray(opts.qTeams) && opts.qTeams.length > 0) {
-    qTeamNames = opts.qTeams.map(q => (typeof q === "string" ? q : (q && q.name) || (q && q.teamKey && typeof teamsData !== "undefined" && teamsData[q.teamKey]?.name) || "")).filter(Boolean);
+    qTeamNames = opts.qTeams.map(q => (typeof q === "string" ? q : _resolveQTeamName(q && q.teamKey, q && q.name))).filter(Boolean);
   } else if (typeof amateur !== "undefined" && amateur && amateur.draftQuestionnaires && Array.isArray(amateur.draftQuestionnaires.teams) && typeof teamsData !== "undefined") {
-    qTeamNames = [...new Set(amateur.draftQuestionnaires.teams.map(qt => qt && qt.teamKey && teamsData[qt.teamKey]?.name).filter(Boolean))];
+    qTeamNames = [...new Set(amateur.draftQuestionnaires.teams.map(qt => qt && qt.teamKey && _resolveQTeamName(qt.teamKey, "")).filter(Boolean))];
   }
 
   const steps = [
@@ -2606,8 +2607,35 @@ function ensureCreateScreenExtensions() {
     gWrap.innerHTML = `<button type="button" id="dailyGeniusStartBtn" onclick="startHighSchool({ forceGenius: true })" style="width:100%; padding:10px 14px; border:none; border-radius:8px; font-size:13.5px; font-weight:800; cursor:pointer; transition:opacity 0.15s;"></button>`;
     startBtn.parentNode.insertBefore(gWrap, startBtn);
   }
+  if (typeof renderSpecialModeLauncherUi === "function") {
+    renderSpecialModeLauncherUi(startBtn);
+  }
   if (typeof renderDailyGeniusButton === "function") {
     renderDailyGeniusButton();
+  }
+  if (startBtn && !document.getElementById("eraSetupBox") && typeof ERA_PRESETS !== "undefined") {
+    const eraBox = document.createElement("div");
+    eraBox.id = "eraSetupBox";
+    eraBox.style.cssText = "margin: 10px 0 6px 0; padding: 10px 12px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; text-align: left;";
+    const eraOptsHtml = Object.values(ERA_PRESETS).map(ep =>
+      `<option value="${ep.id}">${ep.label}</option>`
+    ).join("");
+    eraBox.innerHTML = `
+      <label for="inputEraId" style="display:block; font-size:12.5px; font-weight:700; color:#1e293b; margin-bottom:4px;">🕰️ 時代設定（試合数・ボール環境・年俸相場・球速相場）</label>
+      <select id="inputEraId" style="width:100%; padding:8px 10px; min-height:40px; border-radius:8px; border:1px solid #cbd5e1; font-size:13px; background:#fff;">
+        ${eraOptsHtml}
+      </select>
+      <div id="eraSetupDesc" style="margin-top:5px; font-size:11.5px; color:#475569; line-height:1.45;"></div>
+    `;
+    startBtn.parentNode.insertBefore(eraBox, startBtn);
+    const eraSel = document.getElementById("inputEraId");
+    if (eraSel) {
+      eraSel.addEventListener("change", () => {
+        if (typeof syncEraSelectorAvailability === "function") syncEraSelectorAvailability();
+        if (typeof saveCurrentStartSettings === "function") saveCurrentStartSettings();
+      });
+    }
+    if (typeof syncEraSelectorAvailability === "function") syncEraSelectorAvailability();
   }
   if (startBtn && !document.getElementById("challengeAgentSetupBox")) {
     const box = document.createElement("div");
@@ -2752,6 +2780,7 @@ function collectStartSettingsFromUI() {
   const pitchFormEl = document.getElementById("inputPitchForm");
   const typeEl = document.getElementById("inputType");
   const weakEl = document.getElementById("inputWeakness");
+  const eraEl = document.getElementById("inputEraId");
   const agentEl = document.getElementById("inputAgentPolicy");
   const chalModeEl = document.getElementById("inputChallengeMode");
   const chalTargetEl = document.getElementById("inputChallengeTarget");
@@ -2766,6 +2795,7 @@ function collectStartSettingsFromUI() {
     pitchForm: pitchFormEl ? pitchFormEl.value : "THREE_QUARTER",
     type: typeEl ? typeEl.value : "slugger",
     weakness: weakEl ? weakEl.value : "none",
+    eraId: ((natEl ? natEl.value : "JPN") === "JPN" && eraEl) ? eraEl.value : "MODERN_2026",
     agentPolicy: agentEl ? agentEl.value : "BALANCED",
     challengeMode: Boolean(chalModeEl && chalModeEl.checked),
     challengeTargetId: chalTargetEl ? chalTargetEl.value : "CH01_WORLD_TRAVELER",
@@ -2828,6 +2858,11 @@ function applyStartSettingsToUI(rawSettings, options = {}) {
     }
     if (typeof onWeaknessSelectChange === "function") onWeaknessSelectChange();
 
+    const eraEl = document.getElementById("inputEraId");
+    if (eraEl && Array.from(eraEl.options).some(o => o.value === safe.eraId)) {
+      eraEl.value = (safe.nationality === "JPN" || !safe.nationality) ? safe.eraId : "MODERN_2026";
+    }
+    if (typeof syncEraSelectorAvailability === "function") syncEraSelectorAvailability();
     const agentEl = document.getElementById("inputAgentPolicy");
     if (agentEl && Array.from(agentEl.options).some(o => o.value === safe.agentPolicy)) {
       agentEl.value = safe.agentPolicy;
@@ -3095,11 +3130,12 @@ function renderNpbStandingsHtml(standingsObj, collapsible = false) {
       const rowBg = r.isPlayerTeam ? "background:#eff6ff; font-weight:700;" : (idx % 2 === 1 ? "background:#f8fafc;" : "");
       const borderBottom = idx === 2 ? "border-bottom:2px dashed #94a3b8;" : "border-bottom:1px solid #e2e8f0;";
       const meTag = r.isPlayerTeam ? ` <span style="color:#1d4ed8; font-size:10px;">★自球団</span>` : "";
+      const eraStandingsName = (r.teamKey && typeof getEraTeamName === "function") ? (getEraTeamName(r.teamKey, standingsObj.year || null) || r.name) : r.name;
       return `
         <tr style="${rowBg} ${borderBottom}">
           <td style="padding:5px 4px; text-align:center; font-weight:700;">${r.rank}</td>
           <td style="padding:5px 4px;">
-            <span style="display:inline-block; padding:1px 6px; border-radius:4px; color:#fff; background:${r.bg || "#334155"}; font-size:11px; font-weight:700;">${r.name}</span>${meTag}
+            <span style="display:inline-block; padding:1px 6px; border-radius:4px; color:#fff; background:${r.bg || "#334155"}; font-size:11px; font-weight:700;">${eraStandingsName}</span>${meTag}
             <div style="font-size:10px; color:#64748b; margin-top:1px;">${r.identity || ""}</div>
           </td>
           <td style="padding:5px 4px; text-align:center;">${r.wins}</td>
@@ -3499,7 +3535,9 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
     : (typeof player.overseasFaDays === "number" ? player.overseasFaDays : (player.faTotalDays || 0));
   const hasOverseasFaPost = Boolean(player.hasOverseasFA) || ovDaysPost >= ovReqDaysPost || Boolean(player.hasNpbDomesticForeignExempt);
   const isForeignNpbPost = typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(player, "NPB");
-  const canShowPostingPetition = !player.isRetired
+  const _eraHasPostingUi = typeof getEraInstitutionalRules !== "function" || getEraInstitutionalRules(player).hasPosting;
+  const canShowPostingPetition = _eraHasPostingUi
+    && !player.isRetired
     && player.leagueMode === "NPB"
     && (player.proYear || 1) >= 4
     && !hasOverseasFaPost
@@ -3516,7 +3554,7 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   const sumCsBadge = renderContractStatusBadgeHtml(getCurrentSeasonContractStatus(player), false);
   html += `<div class="season-summary-card">`;
   html += `<div style="font-weight:700; color:#1e40af; margin-bottom:4px;">【年間成績】（${teamPlayedName}${sumCsBadge}）</div>`;
-  if (!player.isRetired && (ps || canShowPostingPetition)) {
+  if (_eraHasPostingUi && !player.isRetired && (ps || canShowPostingPetition)) {
     let postTagHtml = "";
     if (ps && ps.approved) {
       postTagHtml = `<span class="summary-posting-pill is-approved">🗽 ポスティング：球団容認済${ps.isUnder25Or6Rule ? "（25歳ルール）" : ""}</span>`;
@@ -3851,23 +3889,28 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
     html += renderForeignStandingsHtml(player.lastCpblStandings, true);
   }
 
-  if (ps && ps.approved && !player.isRetired) {
+  if (typeof renderSpecialModeSummarySectionHtml === "function") {
+    html += renderSpecialModeSummarySectionHtml();
+  }
+  if (_eraHasPostingUi && ps && ps.approved && !player.isRetired) {
     const under25Txt = ps.isUnder25Or6Rule
       ? `<div style="font-size:12px; color:#475569; margin-top:4px;">※25歳未満またはプロ実働6年未満のため、MLBのインターナショナル・ボーナスプール規定によりマイナー契約からのスタートになります。</div>`
       : "";
-    const postApproveBody = ps.approvedByPetition
+    const _eraPostRulesUi = typeof getEraPostingRules === "function" ? getEraPostingRules(player) : null;
+    const _eraPostNoteUi = (_eraPostRulesUi && _eraPostRulesUi.detail) ? `<div style="font-size:11.5px; color:#1e40af; margin-top:4px;">📜 ${_eraPostRulesUi.label}：${_eraPostRulesUi.detail}</div>` : "";
+    const postApproveBody = (ps.approvedByPetition
       ? "球団フロントが事前の約束通りポスティングによるMLB挑戦を正式に容認しました。MLB球団からのオファーを確認しますか？"
-      : "今季の活躍を受け、球団がポスティングシステムによるメジャー挑戦を容認しました。MLB球団からのオファーを確認しますか？";
+      : "今季の活躍を受け、球団がポスティングシステムによるメジャー挑戦を容認しました。MLB球団からのオファーを確認しますか？") + _eraPostNoteUi;
     html += `<div class="preseason-report-section">`;
     html += `<div class="preseason-report-sec-title" style="color:#1e40af;">🗽 ポスティング挑戦の容認</div>`;
     html += `<div class="preseason-report-item tone-info"><div class="preseason-report-item-body" style="margin-top:0; color:#1e293b;">${postApproveBody}${under25Txt}</div></div>`;
     html += `</div>`;
-  } else if (ps && ps.canPetitionPosting && !player.isRetired) {
+  } else if (_eraHasPostingUi && ps && ps.canPetitionPosting && !player.isRetired) {
     html += `<div class="preseason-report-section">`;
     html += `<div class="preseason-report-sec-title" style="color:#92400e;">🗽 ポスティング移籍について</div>`;
     html += `<div class="preseason-report-item tone-special"><div class="preseason-report-item-body" style="margin-top:0; color:#78350f;">ポスティングによるMLB挑戦を球団から容認してもらえる見込みがあります。挑戦を目指す場合は、下の「🗣️ 球団・監督へ要望（直訴）する」から申請できます。<div style="font-size:12px; color:#92400e; margin-top:3px;">（※球団のポスティング姿勢・通算/今季成績・監督信頼度によって容認されるか判断されます）</div></div></div>`;
     html += `</div>`;
-  } else if (ps && ps.petitionRejectedThisYear && !player.isRetired) {
+  } else if (_eraHasPostingUi && ps && ps.petitionRejectedThisYear && !player.isRetired) {
     html += `<div class="preseason-report-section">`;
     html += `<div class="preseason-report-sec-title" style="color:#475569;">🗽 ポスティング移籍について</div>`;
     html += `<div class="preseason-report-item tone-normal"><div class="preseason-report-item-body" style="margin-top:0; color:#334155;">今オフのポスティング容認は得られませんでした。通常の契約更改・オフシーズンへ進みます。</div></div>`;
@@ -3876,7 +3919,7 @@ function showSeasonSummaryModal(yearPlayed, teamPlayedName, stats1, stats2, mont
   html += `</div>`;
 
   const summaryChoices = [];
-  if (ps && ps.approved && !player.isRetired) {
+  if (_eraHasPostingUi && ps && ps.approved && !player.isRetired) {
     summaryChoices.push({ label: "✈️ ポスティングでMLBオファーを聞く", value: "posting_go" });
     summaryChoices.push({ label: "🇯🇵 まだ日本球界で記録を追い続ける（通常オフへ）", value: "posting_skip" });
     if (!player.petitionUsedThisYear) {
@@ -4131,8 +4174,45 @@ function updateAmateurStatsDisplay() {
   }
 }
 
+function syncEraSelectorAvailability() {
+  const eraBox = document.getElementById("eraSetupBox");
+  const eraSel = document.getElementById("inputEraId");
+  const descEl = document.getElementById("eraSetupDesc");
+  if (!eraSel) return;
+  const devOpen = typeof isDevPreviewUnlocked === "function" && isDevPreviewUnlocked();
+  if (eraBox) eraBox.style.display = devOpen ? "block" : "none";
+  if (!devOpen) {
+    eraSel.value = "MODERN_2026";
+    return;
+  }
+  const nat = document.getElementById("inputNationality")?.value || "JPN";
+  const isJapan = nat === "JPN";
+  if (!isJapan) {
+    eraSel.value = "MODERN_2026";
+    eraSel.disabled = true;
+    eraSel.style.background = "#e2e8f0";
+    eraSel.style.color = "#64748b";
+    eraSel.style.cursor = "not-allowed";
+    if (eraBox) eraBox.style.opacity = "0.75";
+    if (descEl) {
+      descEl.textContent = "※ 時代設定（歴史・未来モード）は日本（NPB）スタート専用です。海外出身は現代（2026年〜）固定になります。";
+    }
+  } else {
+    eraSel.disabled = false;
+    eraSel.style.background = "#fff";
+    eraSel.style.color = "";
+    eraSel.style.cursor = "";
+    if (eraBox) eraBox.style.opacity = "1";
+    const ep = (typeof ERA_PRESETS !== "undefined" && ERA_PRESETS[eraSel.value])
+      ? ERA_PRESETS[eraSel.value]
+      : (typeof ERA_PRESETS !== "undefined" ? ERA_PRESETS.MODERN_2026 : null);
+    if (descEl && ep) descEl.textContent = ep.description || "";
+  }
+}
+
 function onNationalitySelectChange() {
   const nat = document.getElementById("inputNationality")?.value || "JPN";
+  if (typeof syncEraSelectorAvailability === "function") syncEraSelectorAvailability();
   const btn = document.getElementById("startCareerBtn");
   const heroH2 = document.querySelector(".create-hero h2");
   const noteEl = document.getElementById("createPreviewNote");
@@ -4174,7 +4254,16 @@ function renderAmateurUI() {
   const resKey = player.injuryResilience || "C";
   const resInfo = (typeof injuryResilienceData !== "undefined" && injuryResilienceData[resKey]) ? injuryResilienceData[resKey] : { rank: "C", label: "普通" };
   const amatTwSuffix = (typeof isTwoWayActive === "function" && isTwoWayActive(player)) ? " / ⚡二刀流" : "";
-  document.getElementById("amatPlayerSub").innerText = `${player.name} (${player.posName})${amatTwSuffix} / ${formatPlayerThrowsBats(player)} / 素質: ${player.type} / ケガ耐性: ${resInfo.rank} (${resInfo.label})`;
+  const _jhShortMap = {
+    "中学硬式（シニア／ボーイズ）全国大会ベスト4・U-15代表候補クラス": "硬式全国4強・U-15代表級",
+    "中学硬式・全国大会出場チームの主力／県選抜クラス": "硬式全国出場・県選抜",
+    "中学硬式クラブのレギュラー／軟式県大会上位校の主力クラス": "硬式主力・軟式県上位",
+    "地元中学野球部（軟式）の主力・地区大会上位クラス": "地元軟式・地区上位",
+    "地元中学野球部（軟式）のレギュラー・地区大会出場クラス（硬式転向1年目）": "地元軟式・地区出場"
+  };
+  const _jhDisp = player.jhBackground ? (_jhShortMap[player.jhBackground] || player.jhBackground) : "";
+  const amatJhSuffix = _jhDisp ? ` / 中学実績: ${_jhDisp}` : "";
+  document.getElementById("amatPlayerSub").innerText = `${player.name} (${player.posName})${amatTwSuffix} / ${formatPlayerThrowsBats(player)} / 素質: ${player.type} / ケガ耐性: ${resInfo.rank} (${resInfo.label})${amatJhSuffix}`;
   const actionArea = document.getElementById("amatActionArea");
   actionArea.innerHTML = "";
 
@@ -4194,6 +4283,10 @@ function renderAmateurUI() {
             <div class="practice-card" onclick="doAmateurPractice('breaking')"><h4>🌀 変化球・スピン強化</h4><p>決め球のキレを磨き、三振を奪える投球を目指す。</p></div>
             <div class="practice-card" onclick="doAmateurPractice('stamina')"><h4>🏃 フィジカル・体力強化</h4><p>スタミナと潜在能力の上限を引き上げる。</p></div>
             <div class="practice-card" onclick="doAmateurPractice('fielding')"><h4>🛡️ 守備・回復力強化</h4><p>牽制・フィールディングとリカバリー能力を高める。</p></div>
+            ${(typeof isTwoWayActive === "function" && isTwoWayActive(player)) ? `
+            <div class="practice-card" style="border-color:#d97706; background:#fffbeb;" onclick="doAmateurPractice('tw_hybrid')"><h4>⚡ 二刀流ハイブリッド調整</h4><p>投球と打撃をバランス良く鍛え、投打双方の潜在上限を伸ばす。</p></div>
+            <div class="practice-card" style="border-color:#ea580c; background:#fff7ed;" onclick="doAmateurPractice('tw_batting')"><h4>🏏 二刀流・打撃特化</h4><p>ミート・パワー・選球眼・走力を集中的に強化（投手は維持調整）。</p></div>
+            ` : ""}
           </div>
         `;
       } else {
@@ -4259,6 +4352,16 @@ function renderAmateurUI() {
               <h4>🛡️ 守備・コンディショニング（守備・回復）</h4>
               <p>バント処理や牽制などのフィールディングと、連投・故障に強い回復力を養う。</p>
             </div>
+            ${(typeof isTwoWayActive === "function" && isTwoWayActive(player)) ? `
+            <div class="practice-card" style="border-color:#d97706; background:#fffbeb;" onclick="doAmateurPractice('tw_hybrid')">
+              <h4>⚡ 二刀流ハイブリッド調整（投打両面）</h4>
+              <p>投球と打撃をバランス良く鍛え、投打双方の能力と潜在上限を引き上げる。</p>
+            </div>
+            <div class="practice-card" style="border-color:#ea580c; background:#fff7ed;" onclick="doAmateurPractice('tw_batting')">
+              <h4>🏏 二刀流・打撃特化（バッティング強化）</h4>
+              <p>ミート・パワー・選球眼・走力を集中的に鍛え上げる（投手能力は維持調整）。</p>
+            </div>
+            ` : ""}
           </div>
         `;
       } else {
@@ -5704,7 +5807,7 @@ function getNextActionTickerInfo() {
   // 4.5. FA権接近・ポスティング容認・契約最終年・若手ガイド（チュートリアルはプロ1〜2年目限定）
   const proYrTicker = Math.max(1, Number(player.proYear) || 1);
   if (player.leagueMode === "NPB" && !player.isIkusei) {
-    if (player.postingApproved) {
+    if (player.postingApproved && (typeof getEraInstitutionalRules !== "function" || getEraInstitutionalRules(player).hasPosting)) {
       return { text: "🗽 ポスティング容認済 — 今季の活躍がMLB市場の評価に直結します", cls: "is-hot" };
     }
     const faReqTicker = player.faRequirementDays || 1160;
@@ -5768,6 +5871,7 @@ function updateNextActionTicker() {
 
 function getNpbPostingOutlookInfo(p = player) {
   if (!p || p.leagueMode !== "NPB" || p.isIkusei) return null;
+  if (typeof getEraInstitutionalRules === "function" && !getEraInstitutionalRules(p).hasPosting) return null;
   if (typeof isForeignPlayerInLeague === "function" && isForeignPlayerInLeague(p, "NPB")) return null;
   if (p.npbJoinedAsForeign && !p.hasNpbDomesticForeignExempt) return null;
   if (p.postingApproved) {
@@ -6216,6 +6320,7 @@ function updateUI() {
   if (typeof player === "undefined" || !player) return;
   if (typeof ensureIkuseiState === "function") ensureIkuseiState(player);
   syncProHeaderDetailsState();
+  if (typeof updateSpecialModeTrackerBanner === "function") updateSpecialModeTrackerBanner();
   const yearLabelDisp = (player.leagueMode === "JP_INDIE" && (player.proYear || 0) === 0)
     ? `日本独立L ${player.indieYearsInRow || 1}年目`
     : ((player.leagueMode === "NPB_FARM_EXP" && (player.proYear || 0) === 0)
@@ -6741,11 +6846,16 @@ function updateUI() {
       overseasBadge.innerText = player.isIkusei ? "MLB経験有" : `MLB経験有 ｜ MLB注目: ${mlbInterestLabel}`;
       overseasBadge.style.color = "#475569";
     } else {
-      const ovReqDays = player.faRequirementDays === 580 ? 580 : 1305;
+      const _eraFaBadge = typeof getEraFaRules === "function" ? getEraFaRules(player) : null;
+      const ovReqDays = (_eraFaBadge && _eraFaBadge.hasFA) ? _eraFaBadge.overseasReqDays : (player.faRequirementDays === 580 ? 580 : 1305);
       const ovDays = typeof getOverseasFaDays === "function" ? getOverseasFaDays() : (player.overseasFaDays ?? player.faTotalDays ?? 0);
+      const _faKindLabel = (_eraFaBadge && _eraFaBadge.isUnifiedFaEra) ? `FA権(${Math.round(ovReqDays / 145)}年統一制)` : "海外FA";
       ovPct = Math.min(100, Math.round((ovDays / ovReqDays) * 100));
-      if (ovDays >= ovReqDays) {
-        overseasBadge.innerText = `🌎 海外FA 取得済（MLB交渉可）｜ MLB注目: ${mlbInterestLabel}`;
+      if (_eraFaBadge && !_eraFaBadge.hasFA) {
+        overseasBadge.innerText = `FA制度導入前（〜1992年）｜ MLB注目: ${mlbInterestLabel}`;
+        overseasBadge.style.color = "#64748b";
+      } else if (ovDays >= ovReqDays) {
+        overseasBadge.innerText = `🌎 ${_faKindLabel} 取得済（MLB交渉可）｜ MLB注目: ${mlbInterestLabel}`;
         overseasBadge.style.color = "#b45309";
       } else {
         const remainOv = ovReqDays - ovDays;
@@ -6754,7 +6864,7 @@ function updateUI() {
         const postingOutlook = !player.isIkusei ? getNpbPostingOutlookInfo(player) : null;
         if (player.isIkusei) {
           overseasBadge.innerText = `海外FA: 残${remainOvY}年${remainOvD}日`;
-        } else if (player.postingApproved) {
+        } else if (player.postingApproved && (typeof getEraInstitutionalRules !== "function" || getEraInstitutionalRules(player).hasPosting)) {
           overseasBadge.innerText = `海外FA: 残${remainOvY}年${remainOvD}日（ポスティング容認済）｜ MLB注目: ${mlbInterestLabel}`;
         } else if (postingOutlook && player.leagueMode === "NPB") {
           overseasBadge.innerText = `海外FA: 残${remainOvY}年${remainOvD}日 ｜ ポスティング: ${postingOutlook.label} ｜ MLB注目: ${mlbInterestLabel}`;
@@ -11396,12 +11506,15 @@ function formatDeveloperDebugDumpText(p, ama) {
   const ver = (typeof APP_VERSION === "string" && APP_VERSION.trim()) ? APP_VERSION.trim() : "-";
   const lines = [];
   lines.push(`## 🛠️ 開発者用 裏データダンプ (${ver})`);
-  lines.push(`- 選手名: ${p.name || "-"} / 国籍: ${p.nationality || "-"} / 年齢: ${p.age ?? "-"}歳 / プロ${p.proYear ?? "-"}年目 (${p.calendarYear ?? "-"}年)`);
+  const _dumpEra = typeof getActiveEraPreset === "function" ? getActiveEraPreset(p) : null;
+  const _dumpEraTxt = _dumpEra ? ` / 時代: ${_dumpEra.shortLabel} (${_dumpEra.id})` : "";
+  lines.push(`- 選手名: ${p.name || "-"} / 国籍: ${p.nationality || "-"} / 年齢: ${p.age ?? "-"}歳 / プロ${p.proYear ?? "-"}年目 (${p.calendarYear ?? "-"}年)${_dumpEraTxt}`);
   const dumpLeague = p.leagueMode || p.lastRecordedLeagueMode || p.league || "-";
   const dumpTeam = p.teamName || p.team || p.teamKey || "-";
   lines.push(`- 所属: ${dumpLeague} / ${dumpTeam} / 背番号: #${p.uniformNumber ?? "-"} (旧: ${p.previousUniformNumber ?? "-"}) / 育成: ${Boolean(p.isIkusei)} / 引退: ${Boolean(p.isRetired)}`);
   lines.push(`- ポジション: ${p.posName || p.pos || "-"} (posKey=${p.posKey || "-"}, subPos=${JSON.stringify(p.subPos || p.subPositions || [])}, pitcherRole=${p.pitcherRole || "-"}, pitchForm=${p.pitchForm || "-"})`);
-  lines.push(`- 経歴・ドラフト: ${p.backgroundHistory || "-"} / draftRank=${p.draftRank ?? "-"} (initial=${p.initialDraftRank ?? "-"}) / mlbDraft=${p.mlbDraftRound ? `R${p.mlbDraftRound} (#${p.mlbDraftOverall})` : "-"}`);
+  const dumpBgHist = p.backgroundHistory || (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory) || "-";
+  lines.push(`- 経歴・ドラフト: ${dumpBgHist} / draftRank=${p.draftRank ?? "-"} (initial=${p.initialDraftRank ?? "-"}) / mlbDraft=${p.mlbDraftRound ? `R${p.mlbDraftRound} (#${p.mlbDraftOverall})` : "-"}`);
   const dumpClubOpt = p.hasMlbClubOption ? ` / 球団OP=あり(行使${p.mlbClubOptionSalary || 0} / バイアウト${p.mlbClubOptionBuyout || 0})` : "";
   const dumpDeferred = ((Number(p.mlbDeferredBalance) || 0) > 0 || (Number(p.mlbDeferredAnnualAmount) || 0) > 0)
     ? ` / 後払い=年${p.mlbDeferredAnnualAmount || 0}(比率${Math.round((Number(p.mlbDeferredRatio) || 0) * 100)}% / 累計残高${p.mlbDeferredBalance || 0})`
@@ -11416,7 +11529,7 @@ function formatDeveloperDebugDumpText(p, ama) {
   lines.push("### 1. 成長カーブ・素質・裏パラメータ");
   lines.push(`- growthCurve: ${p.growthCurve || "-"}${curveObj ? ` (peak:${curveObj.peakStart}-${curveObj.peakEnd}, declineStart:${curveObj.declineStart}, earlyMult:${curveObj.earlyMult}, burstMult:${curveObj.burstMult}, declineMult:${curveObj.declineMult}, targetRetire:${curveObj.targetRetire})` : ""}`);
   lines.push(`- type: ${p.type || "-"} / isGenius: ${Boolean(p.isGenius)} / growthSpeedMult: ${p.growthSpeedMult ?? "-"}`);
-  lines.push(`- hiddenPotential: ${p.hiddenPotential ?? "-"} / hiddenRankTier: ${p.hiddenRankTier ?? "-"} / injuryResilience: ${p.injuryResilience ?? "-"}`);
+  lines.push(`- hiddenPotential: ${p.hiddenPotential ?? "-"} / hiddenRankTier: ${p.hiddenRankTier ?? "-"} / initAbilityTier: ${p.initAbilityTier ?? "-"}${p.jhBackground ? ` (${p.jhBackground})` : ""} / injuryResilience: ${p.injuryResilience ?? "-"}`);
   const dumpWeakness = p.weaknessName ? `${p.weaknessName}(${p.weaknessKey || "-"})` : JSON.stringify(p.flaw ?? p.weakness ?? null);
   lines.push(`- 弱点・特性: weakness=${dumpWeakness} / traits=${JSON.stringify(p.traits ?? null)} / seasonTrait=${JSON.stringify(p.seasonTrait ?? null)}`);
   lines.push(`- 衰え・調子: declineProfile=${JSON.stringify(p.declineProfile ?? null)} / seasonSlump=${JSON.stringify(p.seasonSlump ?? null)} / slumpEnvBoostPending=${JSON.stringify(p.slumpEnvBoostPending ?? null)}`);
@@ -11556,7 +11669,7 @@ function formatDeveloperDebugDumpText(p, ama) {
             lines.push(formatTwoWayBatDumpRow("通算", "-", "-", carBat2));
           }
         }
-      } else if (p.convertedFromPitcher === true) {
+      } else if (p.convertedFromPitcher === true && !String(reportText || "").includes("（転向前・投手時代）")) {
         const hasPitDumpRec = (s) => Boolean(
           s && typeof s === "object" && ((s.g || 0) > 0 || (s.gs || 0) > 0 || (s.ipOuts || 0) > 0)
         );
@@ -15579,9 +15692,10 @@ window.addEventListener("resize", () => {
 
 function syncAppVersionBadges() {
   try {
-    const ver = (typeof APP_VERSION === "string" && APP_VERSION.trim()) ? APP_VERSION.trim() : "Ver 3.30";
+    const ver = (typeof APP_VERSION === "string" && APP_VERSION.trim()) ? APP_VERSION.trim() : "Ver 4.18";
     document.querySelectorAll(".js-app-version-badge").forEach(el => {
       el.textContent = ver;
+      el.style.display = "";
     });
   } catch (err) {
     console.warn("バージョン表示の更新に失敗しました:", err);
@@ -15641,6 +15755,8 @@ window.addEventListener("DOMContentLoaded", () => {
   syncMilestoneBarToggleState();
   initCreateScreenCards();
   restoreLastStartSettingsToUI();
+  if (typeof syncDevPreviewUiVisibility === "function") syncDevPreviewUiVisibility();
+  if (typeof initDevPreviewSecretTrigger === "function") initDevPreviewSecretTrigger();
   renderResumeBanner();
   renderArchiveSection();
   initGameLogObserver();
@@ -15679,3 +15795,260 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (typeof playMonth === "function") playMonth();
 });
+// ============================================================================
+// Ver 5.10: スタート画面3タブ切替（オリジナル / なりきりIF 13モデル / 分岐点シナリオ 6本）
+// ============================================================================
+function renderSpecialModeLauncherUi(startBtn) {
+  if (!startBtn || document.getElementById("gbcSpecialModeTabs")) return;
+  const parent = startBtn.parentNode;
+  if (!parent) return;
+
+  const tabsWrap = document.createElement("div");
+  tabsWrap.id = "gbcSpecialModeTabs";
+  tabsWrap.style.cssText = "margin: 0 0 12px 0; text-align: left; display: " + ((typeof isDevPreviewUnlocked === "function" && isDevPreviewUnlocked()) ? "block;" : "none;");
+  tabsWrap.innerHTML = `
+    <div style="display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
+      <button type="button" id="gbcTabBtnOriginal" onclick="switchStartModeTab('original')" style="flex:1; min-width:95px; padding:8px 10px; border:1px solid #2563eb; border-radius:8px; background:#2563eb; color:#fff; font-weight:800; font-size:12.5px; cursor:pointer;">⚾ オリジナル</button>
+      <button type="button" id="gbcTabBtnModels" onclick="switchStartModeTab('models')" style="flex:1; min-width:110px; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; background:#f8fafc; color:#1e293b; font-weight:800; font-size:12.5px; cursor:pointer;">🌟 なりきりIF (13)</button>
+      <button type="button" id="gbcTabBtnScenarios" onclick="switchStartModeTab('scenarios')" style="flex:1; min-width:110px; padding:8px 10px; border:1px solid #cbd5e1; border-radius:8px; background:#f8fafc; color:#1e293b; font-weight:800; font-size:12.5px; cursor:pointer;">⚡ 分岐点シナリオ (6)</button>
+    </div>
+    <div id="gbcModelsPanel" style="display:none; padding:10px; border-radius:10px; border:1px solid #bfdbfe; background:#eff6ff;">
+      <div style="font-size:12px; color:#1e3a8a; font-weight:700; margin-bottom:8px;">🌟 実在モデル「なりきりIF」＆史実ゴースト超え（名前は自由に改名できます）</div>
+      <div style="display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; align-items:center;">
+        <input id="gbcModelCustomName" type="text" placeholder="選手名（空欄ならデフォルト仮名）" style="flex:1; min-width:160px; padding:6px 8px; border-radius:6px; border:1px solid #93c5fd; font-size:12.5px;">
+        <label style="font-size:12px; color:#1e3a8a; display:flex; align-items:center; gap:4px; cursor:pointer;">
+          <input id="gbcModelRandomTeam" type="checkbox"> ランダム球団IF
+        </label>
+      </div>
+      <div id="gbcModelsList" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:8px; max-height:360px; overflow-y:auto;"></div>
+    </div>
+    <div id="gbcScenariosPanel" style="display:none; padding:10px; border-radius:10px; border:1px solid #fde68a; background:#fffbeb;">
+      <div style="font-size:12px; color:#92400e; font-weight:700; margin-bottom:8px;">⚡ キャリア途中から乗っ取る「分岐点ショートシナリオ」（1プレイ5〜10分）</div>
+      <div style="margin-bottom:8px;">
+        <input id="gbcScenarioCustomName" type="text" placeholder="選手名（空欄ならデフォルト仮名）" style="width:100%; box-sizing:border-box; padding:6px 8px; border-radius:6px; border:1px solid #fcd34d; font-size:12.5px;">
+      </div>
+      <div id="gbcScenariosList" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:8px; max-height:360px; overflow-y:auto;"></div>
+    </div>
+  `;
+  parent.insertBefore(tabsWrap, parent.firstChild);
+  populateSpecialModeCards();
+}
+
+function populateSpecialModeCards() {
+  const recs = typeof getSpecialModeRecords === "function" ? getSpecialModeRecords() : { models: {}, scenarios: {} };
+  const mList = document.getElementById("gbcModelsList");
+  if (mList && typeof REAL_PLAYER_MODELS !== "undefined") {
+    mList.innerHTML = REAL_PLAYER_MODELS.map(m => {
+      const done = recs.models && recs.models[m.id] && recs.models[m.id].beaten;
+      const badge = done ? `<span style="background:#fef08a; color:#854d0e; font-size:10.5px; padding:1px 5px; border-radius:4px; margin-left:4px;">🏅超え済</span>` : "";
+      return `
+        <div style="background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:8px; display:flex; flex-direction:column; justify-content:space-between; gap:6px;">
+          <div>
+            <div style="font-weight:800; font-size:13px; color:#0f172a;">${m.icon} ${m.modelLabel}${badge}</div>
+            <div style="font-size:11px; color:#475569; margin-top:2px;">${m.startCalendarYear}年〜 / ${m.posKey} / ${m.isIkusei ? "育成" : `ドラ${m.draftRank}`} / ${m.aliasName}</div>
+            <div style="font-size:11px; color:#334155; margin-top:4px; line-height:1.4;">${m.tagline}</div>
+          </div>
+          <button type="button" onclick="launchRealModelFromUi('${m.id}')" style="width:100%; padding:6px 8px; border:none; border-radius:6px; background:#1d4ed8; color:#fff; font-weight:700; font-size:12px; cursor:pointer;">このモデルで開始</button>
+        </div>
+      `;
+    }).join("");
+  }
+  const sList = document.getElementById("gbcScenariosList");
+  if (sList && typeof CAREER_SCENARIOS !== "undefined") {
+    sList.innerHTML = CAREER_SCENARIOS.map(s => {
+      const rec = recs.scenarios && recs.scenarios[s.id];
+      const badge = rec && rec.cleared ? `<span style="background:#bbf7d0; color:#166534; font-size:10.5px; padding:1px 5px; border-radius:4px; margin-left:4px;">🏅${rec.bestRank || "済"}</span>` : "";
+      return `
+        <div style="background:#fff; border:1px solid #fcd34d; border-radius:8px; padding:8px; display:flex; flex-direction:column; justify-content:space-between; gap:6px;">
+          <div>
+            <div style="font-weight:800; font-size:12.5px; color:#0f172a;">${s.icon} ${s.title}${badge}</div>
+            <div style="font-size:11px; color:#92400e; margin-top:2px;">難易度 ${s.difficulty} ｜ ${s.durationLabel}</div>
+            <div style="font-size:11px; color:#334155; margin-top:4px; line-height:1.4;">${s.summary}</div>
+            <div style="font-size:11px; color:#1e40af; font-weight:700; margin-top:4px;">🎯 ${s.goalText}</div>
+          </div>
+          <button type="button" onclick="launchScenarioFromUi('${s.id}')" style="width:100%; padding:6px 8px; border:none; border-radius:6px; background:#d97706; color:#fff; font-weight:700; font-size:12px; cursor:pointer;">この分岐点から挑む</button>
+        </div>
+      `;
+    }).join("");
+  }
+}
+
+function switchStartModeTab(tab) {
+  const mPanel = document.getElementById("gbcModelsPanel");
+  const sPanel = document.getElementById("gbcScenariosPanel");
+  const btnO = document.getElementById("gbcTabBtnOriginal");
+  const btnM = document.getElementById("gbcTabBtnModels");
+  const btnS = document.getElementById("gbcTabBtnScenarios");
+  if (!mPanel || !sPanel) return;
+  mPanel.style.display = tab === "models" ? "block" : "none";
+  sPanel.style.display = tab === "scenarios" ? "block" : "none";
+  const styleActive = (el, active, bg) => {
+    if (!el) return;
+    el.style.background = active ? bg : "#f8fafc";
+    el.style.color = active ? "#fff" : "#1e293b";
+    el.style.borderColor = active ? bg : "#cbd5e1";
+  };
+  styleActive(btnO, tab === "original", "#2563eb");
+  styleActive(btnM, tab === "models", "#1d4ed8");
+  styleActive(btnS, tab === "scenarios", "#d97706");
+  if (tab !== "original") populateSpecialModeCards();
+}
+
+function launchRealModelFromUi(modelId) {
+  const nameEl = document.getElementById("gbcModelCustomName");
+  const rndEl = document.getElementById("gbcModelRandomTeam");
+  if (typeof startRealModelCareer === "function") {
+    startRealModelCareer(modelId, {
+      customName: nameEl ? nameEl.value : "",
+      randomTeam: rndEl ? Boolean(rndEl.checked) : false
+    });
+  }
+}
+
+function launchScenarioFromUi(scenarioId) {
+  const nameEl = document.getElementById("gbcScenarioCustomName");
+  if (typeof startCareerScenario === "function") {
+    startCareerScenario(scenarioId, {
+      customName: nameEl ? nameEl.value : ""
+    });
+  }
+}
+
+function updateSpecialModeTrackerBanner() {
+  if (typeof document === "undefined" || typeof player === "undefined" || !player) return;
+  const host = document.getElementById("milestoneBar");
+  if (!host || !host.parentNode) return;
+  let banner = document.getElementById("specialModeTrackerBanner");
+  const hasGhost = Boolean(player.ghostModeState && player.ghostModeState.modelId);
+  const hasScenario = Boolean(player.scenarioState && player.scenarioState.scenarioId);
+  if (!hasGhost && !hasScenario) {
+    if (banner) banner.style.display = "none";
+    return;
+  }
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "specialModeTrackerBanner";
+    banner.style.cssText = "margin:6px 0; padding:8px 12px; border-radius:8px; font-size:12px; line-height:1.45;";
+    host.parentNode.insertBefore(banner, host);
+  }
+  banner.style.display = "block";
+  if (hasGhost) {
+    const st = player.ghostModeState;
+    const last = st.lastComparison;
+    banner.style.background = "#eff6ff";
+    banner.style.border = "1px solid #93c5fd";
+    banner.style.color = "#1e3a8a";
+    banner.innerHTML = `<b>${st.icon || "🌟"} なりきりIF：${st.modelLabel}</b> ｜ 史実ゴースト戦績: <b>${st.seasonsWon || 0}勝</b>/${st.seasonsTotal || 0}年 ｜ 塗り替えボーナス: <b>+${(st.bonusScore || 0).toLocaleString()}pt</b>${last && last.cumPaceText ? `<div style="font-size:11.5px; color:#334155; margin-top:2px;">${last.cumPaceText}</div>` : ""}`;
+  } else if (hasScenario) {
+    const st = player.scenarioState;
+    const sc = typeof getCareerScenarioById === "function" ? getCareerScenarioById(st.scenarioId) : null;
+    const lp = st.lastProgress;
+    banner.style.background = st.cleared ? "#f0fdf4" : "#fffbeb";
+    banner.style.border = st.cleared ? "1px solid #86efac" : "1px solid #fcd34d";
+    banner.style.color = st.cleared ? "#166534" : "#92400e";
+    const statusTag = st.cleared ? `🏆 クリア済（ランク${st.clearRank}）` : (st.failed ? "⌛ 期限終了" : `残り${lp ? lp.yearsLeft : (st.maxYears || 5)}年`);
+    banner.innerHTML = `<b>${st.icon || "⚡"} シナリオ：${st.title}</b> ｜ <b>${statusTag}</b><div style="font-size:11.5px; color:#334155; margin-top:2px;">🎯 ${sc ? sc.goalText : ""}${lp && lp.detail ? `（${lp.detail}）` : ""}</div>`;
+  }
+}
+
+function renderSpecialModeSummarySectionHtml() {
+  if (typeof player === "undefined" || !player) return "";
+  let out = "";
+  if (player.ghostModeState && player.ghostModeState.lastComparison) {
+    const c = player.ghostModeState.lastComparison;
+    const badgeMap = { win: "🔥 史実ゴースト超え！（+5,000pt）", close: "⚔️ 史実ゴーストに肉薄", behind: "📈 史実ゴーストを追走中", none: "📋 史実データ対象外年齢" };
+    out += `<div class="preseason-report-section">`;
+    out += `<div class="preseason-report-sec-title" style="color:#1e40af;">${c.icon || "🌟"} 史実ゴースト比較（${c.modelLabel}）</div>`;
+    out += `<div class="preseason-report-item tone-info"><div class="preseason-report-item-body" style="margin-top:0; color:#1e293b;"><b>${badgeMap[c.seasonResult] || ""}</b><div style="font-size:12px; margin-top:3px;">${c.seasonSummaryText || ""}</div><div style="font-size:12px; color:#1e3a8a; margin-top:2px;">${c.cumPaceText || ""}</div></div></div>`;
+    out += `</div>`;
+  }
+  if (player.scenarioState && player.scenarioState.lastProgress) {
+    const lp = player.scenarioState.lastProgress;
+    out += `<div class="preseason-report-section">`;
+    out += `<div class="preseason-report-sec-title" style="color:#92400e;">${lp.icon || "⚡"} シナリオ進捗（${lp.title}）</div>`;
+    out += `<div class="preseason-report-item ${lp.cleared ? "tone-special" : "tone-normal"}"><div class="preseason-report-item-body" style="margin-top:0; color:#1e293b;"><b>${lp.cleared ? `🏆 クリア達成（ランク${lp.clearRank}）` : `達成度 ${lp.pct}%（残り${lp.yearsLeft}年）`}</b><div style="font-size:12px; margin-top:3px;">🎯 ${lp.goalText}</div><div style="font-size:12px; color:#475569; margin-top:2px;">${lp.detail}</div></div></div>`;
+    out += `</div>`;
+  }
+  return out;
+}
+
+// ============================================================================
+// 開発プレビューモード（時代設定・なりきりIF・分岐点シナリオの隠し解放トグル）
+// ============================================================================
+const GBC_DEV_PREVIEW_KEY = "gbc_dev_preview_unlocked";
+
+function isDevPreviewUnlocked() {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(GBC_DEV_PREVIEW_KEY) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+function syncDevPreviewUiVisibility() {
+  const open = isDevPreviewUnlocked();
+  const tabs = document.getElementById("gbcSpecialModeTabs");
+  if (tabs) tabs.style.display = open ? "block" : "none";
+  if (!open && typeof switchStartModeTab === "function") {
+    switchStartModeTab("original");
+  }
+  const eraBox = document.getElementById("eraSetupBox");
+  const eraSel = document.getElementById("inputEraId");
+  if (eraBox) eraBox.style.display = open ? "block" : "none";
+  if (!open && eraSel) {
+    eraSel.value = "MODERN_2026";
+  }
+  if (typeof syncEraSelectorAvailability === "function") {
+    syncEraSelectorAvailability();
+  }
+}
+
+function toggleDevPreviewMode() {
+  const next = !isDevPreviewUnlocked();
+  try {
+    localStorage.setItem(GBC_DEV_PREVIEW_KEY, next ? "1" : "0");
+  } catch (_) {}
+  syncDevPreviewUiVisibility();
+  if (next && typeof populateSpecialModeCards === "function") {
+    populateSpecialModeCards();
+  }
+  const msg = next
+    ? "🔓 開発プレビュー解放：時代設定・なりきりIF・分岐点シナリオを表示しました"
+    : "🔒 開発プレビューを非表示にしました（標準モードに戻しました）";
+  if (typeof pushGameToast === "function") {
+    pushGameToast(msg, next ? "info" : "neutral");
+  }
+  return next;
+}
+
+function initDevPreviewSecretTrigger() {
+  if (typeof document === "undefined" || document._gbcDevSecretBound) return;
+  document._gbcDevSecretBound = true;
+
+  let tapCount = 0;
+  let lastTapAt = 0;
+  const onSecretTap = () => {
+    const now = Date.now();
+    if (now - lastTapAt > 2500) tapCount = 0;
+    lastTapAt = now;
+    tapCount += 1;
+    if (tapCount >= 5) {
+      tapCount = 0;
+      toggleDevPreviewMode();
+    }
+  };
+
+  document.querySelectorAll("h1, .create-hero h2").forEach(el => {
+    if (el && typeof el.addEventListener === "function") {
+      el.addEventListener("click", onSecretTap);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (!e) return;
+    if ((e.ctrlKey || e.altKey) && e.shiftKey && (e.key === "V" || e.key === "v" || e.code === "KeyV")) {
+      e.preventDefault();
+      toggleDevPreviewMode();
+    }
+  });
+}

@@ -2506,6 +2506,18 @@ function evaluateRetirementLegacy(p = player) {
     CPBL: { h: 0, hr: 0, w: 0, so: 0, sv: 0, hld: 0, mvpCy: 0, titles: 0 }
   };
   let npbMlbBatStatsH = 0;
+  let firstNpbYear = Infinity;
+  hist.forEach(h => {
+    if (!h) return;
+    const lgTmp = h.leagueMode || "NPB";
+    if (lgTmp !== "NPB") return;
+    const s1Tmp = h.stats1 || {};
+    if ((s1Tmp.g || 0) > 0 || (s1Tmp.ab || 0) > 0 || (s1Tmp.ipOuts || 0) > 0) {
+      const yTmp = Number(h.year || h.calendarYear || 0);
+      if (yTmp > 0 && yTmp < firstNpbYear) firstNpbYear = yTmp;
+    }
+  });
+  const meikyuStats = { h: 0, hr: 0, w: 0, sv: 0, hld: 0, batStatsH: 0, titles: 0 };
   hist.forEach(h => {
     if (!h) return;
     const rawTeamName = String(h.teamName || "");
@@ -2526,6 +2538,18 @@ function evaluateRetirementLegacy(p = player) {
     lgStats[lg].so += s1.so || 0;
     lgStats[lg].sv += s1.sv || 0;
     lgStats[lg].hld += s1.hld || 0;
+    const hYear = Number(h.year || h.calendarYear || 0);
+    const countsForMeikyu = lg === "NPB" || (lg === "MLB" && Number.isFinite(firstNpbYear) && hYear >= firstNpbYear);
+    if (countsForMeikyu) {
+      meikyuStats.h += s1.h || 0;
+      meikyuStats.hr += s1.hr || 0;
+      meikyuStats.w += s1.w || 0;
+      meikyuStats.sv += s1.sv || 0;
+      meikyuStats.hld += s1.hld || 0;
+      if (h.batStats1 && (h.batStats1.h || 0) > 0) {
+        meikyuStats.batStatsH += h.batStats1.h || 0;
+      }
+    }
     if ((lg === "NPB" || lg === "MLB") && h.batStats1 && (h.batStats1.h || 0) > 0) {
       npbMlbBatStatsH += h.batStats1.h || 0;
     }
@@ -2534,6 +2558,7 @@ function evaluateRetirementLegacy(p = player) {
       const tName = typeof t === "string" ? t : (t && t.name) || "";
       if (!tName || tName.startsWith("月間MVP")) return;
       lgStats[lg].titles += 1;
+      if (countsForMeikyu) meikyuStats.titles += 1;
       if (/^(MVP|サイ・ヤング賞|沢村賞)/.test(tName)) lgStats[lg].mvpCy += 1;
     });
   });
@@ -2642,20 +2667,21 @@ function evaluateRetirementLegacy(p = player) {
     }
   }
 
-  // ② NPB野球殿堂＆名球会（名球会はNPB在籍歴あり＋日米通算［NPB＋MLB］のみ集計・特例枠あり）
+  // ② NPB野球殿堂＆名球会（名球会は「NPB入り以降」の日米通算［NPB＋NPB入り後MLB］のみ集計・特例枠あり）
   const npbSeasons = byLeague.NPB.seasons;
   const hasNpbHistory = npbSeasons > 0 || Boolean(p && p.hasPlayedNPB);
-  const npbMlbH = lgStats.NPB.h + lgStats.MLB.h;
-  const npbMlbW = lgStats.NPB.w + lgStats.MLB.w;
-  const npbMlbSV = lgStats.NPB.sv + lgStats.MLB.sv;
-  const npbMlbHLD = lgStats.NPB.hld + lgStats.MLB.hld;
+  const npbMlbH = meikyuStats.h;
+  const npbMlbW = meikyuStats.w;
+  const npbMlbSV = meikyuStats.sv;
+  const npbMlbHLD = meikyuStats.hld;
   const npbWar = byLeague.NPB.careerWAR;
   const npbJaws = byLeague.NPB.jaws;
-  const totalUsJpWar = Math.round((npbWar + mlbWar) * 10) / 10;
+  const isNpbOriginForUsJp = Number.isFinite(firstNpbYear) && !hist.some(h => h && (h.leagueMode === "MLB" || h.isMLB) && Number(h.year || h.calendarYear || 0) < firstNpbYear && ((h.stats1?.g || 0) > 0 || (h.stats1?.ab || 0) > 0 || (h.stats1?.ipOuts || 0) > 0));
+  const totalUsJpWar = isNpbOriginForUsJp ? Math.round((npbWar + mlbWar) * 10) / 10 : npbWar;
   const batCareerH = (p && p.batCareer1 && Number.isFinite(p.batCareer1.h)) ? p.batCareer1.h : 0;
-  const npbMlbTwoWayH = npbMlbBatStatsH > 0
-    ? (npbMlbH + npbMlbBatStatsH)
-    : (batCareerH > 0
+  const npbMlbTwoWayH = meikyuStats.batStatsH > 0
+    ? (npbMlbH + meikyuStats.batStatsH)
+    : ((isNpbOriginForUsJp && batCareerH > 0)
       ? ((npbMlbH > 0 && !(p && p.convertedFromPitcher)) ? Math.max(npbMlbH, batCareerH) : (npbMlbH + batCareerH))
       : npbMlbH);
   const hasTwoWayHistory = Boolean((p && (p.twoWayCareerYears || 0) >= 3) || (p && p.isTwoWay) || (p && p.batCareer1 && (p.batCareer1.h || 0) >= 100));
@@ -2664,7 +2690,7 @@ function evaluateRetirementLegacy(p = player) {
   const meikyukaiSpecial = hasNpbHistory && !meikyukaiStd && (
     (npbMlbW >= 100 && npbMlbSV >= 100 && npbMlbHLD >= 100) ||
     (npbMlbSV >= 200 && npbMlbHLD >= 150) ||
-    (npbMlbHLD >= 350 && (lgStats.NPB.titles + lgStats.MLB.titles) >= 2) ||
+    (npbMlbHLD >= 350 && meikyuStats.titles >= 2) ||
     (hasTwoWayHistory && ((npbMlbW >= 100 && npbMlbTwoWayH >= 1000) || totalUsJpWar >= 75))
   );
   const meikyukai = meikyukaiStd || meikyukaiSpecial;
@@ -2690,7 +2716,7 @@ function evaluateRetirementLegacy(p = player) {
         npbInducted = npbVotePct >= 75.0;
       }
     } else {
-      const npbMlbHR = lgStats.NPB.hr + lgStats.MLB.hr;
+      const npbMlbHR = meikyuStats.hr;
       const definiteNpb = npbWar >= 58.0 || npbJaws >= 48.0 || totalUsJpWar >= 68.0 || npbMlbW >= 200;
       if (definiteNpb) {
         npbInducted = true;
@@ -2732,7 +2758,37 @@ function evaluateRetirementLegacy(p = player) {
   // ④ 球団別・永久欠番判定（NPBは球団史に残る超象徴のみ、MLBも殿堂・長期在籍級へ厳格化）
   const anyHallOfFame = mlbHof.inducted || npbHof.inducted || kboHof.inducted || cpblHof.inducted;
   const retiredNumbers = [];
-  const uniformNum = (p && p.uniformNumber > 0 && p.uniformNumber < 100) ? p.uniformNumber : null;
+  const fallbackUniformNum = (p && p.uniformNumber > 0 && p.uniformNumber < 100) ? p.uniformNumber : null;
+  const resolveTeamUniformNumber = (targetTeam) => {
+    const counts = new Map();
+    let latestNum = null;
+    hist.forEach(h => {
+      if (!h) return;
+      const hLg = h.leagueMode || (h.isMLB ? "MLB" : "NPB");
+      if (hLg !== targetTeam.leagueMode) return;
+      const sameKey = targetTeam.teamKey && h.teamKey && h.teamKey === targetTeam.teamKey;
+      const sameName = targetTeam.teamName && h.teamName && h.teamName === targetTeam.teamName;
+      if (!sameKey && !sameName) return;
+      const u = Number(h.uniformNumber);
+      if (Number.isFinite(u) && u > 0 && u < 100) {
+        counts.set(u, (counts.get(u) || 0) + 1);
+        latestNum = u;
+      }
+    });
+    if (counts.size > 0) {
+      let bestNum = latestNum;
+      let bestCnt = -1;
+      counts.forEach((cnt, num) => {
+        if (cnt > bestCnt || (cnt === bestCnt && num === latestNum)) {
+          bestCnt = cnt;
+          bestNum = num;
+        }
+      });
+      return bestNum;
+    }
+    const isCurrentTeam = p && (p.leagueMode === targetTeam.leagueMode) && (p.teamKey === targetTeam.teamKey);
+    return isCurrentTeam ? fallbackUniformNum : null;
+  };
   Object.values(total.byTeamWAR).forEach(t => {
     const isNpbTeam = t.leagueMode === "NPB";
     const cond1 = isNpbTeam
@@ -2749,7 +2805,7 @@ function evaluateRetirementLegacy(p = player) {
         years: t.years,
         war: t.war,
         saves: t.saves,
-        uniformNumber: uniformNum
+        uniformNumber: resolveTeamUniformNumber(t)
       });
     }
   });
@@ -3408,8 +3464,798 @@ function calcPitchSpeedKmh(velocityVal, p = (typeof player !== "undefined" ? pla
     else if (pf === "SIDE") kmh -= 3;
     else if (pf === "UNDER") kmh -= 8;
   }
-  return Math.max(115, kmh);
+  if (typeof getEraEffectiveRules === "function") {
+    const eraRules = getEraEffectiveRules(p);
+    if (eraRules && eraRules.velDisplayOffset) {
+      kmh += eraRules.velDisplayOffset;
+    }
+  }
+  return Math.max(110, kmh);
 }
+// ============================================================================
+// Ver 5.00 時代エンジン コアヘルパー
+// ============================================================================
+function _lerpEraTable(year, table) {
+  const yr = Number(year) || 2026;
+  if (yr <= table[0][0]) return table[0][1];
+  const last = table[table.length - 1];
+  if (yr >= last[0]) return last[1];
+  for (let i = 0; i < table.length - 1; i++) {
+    const [y0, v0] = table[i];
+    const [y1, v1] = table[i + 1];
+    if (yr >= y0 && yr <= y1) {
+      const t = (yr - y0) / (y1 - y0);
+      return v0 + (v1 - v0) * t;
+    }
+  }
+  return last[1];
+}
+
+function getActiveEraPreset(p = (typeof player !== "undefined" ? player : null)) {
+  const presets = (typeof ERA_PRESETS !== "undefined" && ERA_PRESETS) ? ERA_PRESETS : null;
+  if (!presets) {
+    return {
+      id: "MODERN_2026", startYear: 2027, label: "現代NPB（2026年〜・標準）", shortLabel: "2026現代",
+      dynamicHistory: false, useHistoricalSalary: false, useHistoricalGames: false,
+      ballEnvBias: 0, soMult: 1.0, sbMult: 1.0, velDisplayOffset: 0, spWorkloadMult: 1.0
+    };
+  }
+  const id = (p && p.eraId && presets[p.eraId]) ? p.eraId : "MODERN_2026";
+  return presets[id];
+}
+
+function getHistoricalSalaryScale(year = null, p = (typeof player !== "undefined" ? player : null)) {
+  const preset = getActiveEraPreset(p);
+  if (!preset.useHistoricalSalary) return 1.0;
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  const scaleTable = [
+    [1958, 0.04],
+    [1965, 0.06],
+    [1975, 0.10],
+    [1985, 0.16],
+    [1990, 0.28],
+    [1994, 0.42],
+    [2000, 0.72],
+    [2011, 0.78],
+    [2020, 0.86],
+    [2026, 1.00],
+    [2040, 1.50],
+    [2060, 1.85]
+  ];
+  return Number(_lerpEraTable(yr, scaleTable).toFixed(4));
+}
+
+function getHistoricalMlbSalaryScale(year = null, p = (typeof player !== "undefined" ? player : null)) {
+  const preset = getActiveEraPreset(p);
+  if (!preset || !preset.useHistoricalSalary) return 1.0;
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  const mlbScaleTable = [
+    [1958, 0.03],
+    [1975, 0.06],
+    [1985, 0.12],
+    [1990, 0.18],
+    [1995, 0.24],
+    [2001, 0.38],
+    [2005, 0.48],
+    [2010, 0.60],
+    [2015, 0.74],
+    [2020, 0.85],
+    [2026, 1.00],
+    [2040, 1.45],
+    [2060, 1.75]
+  ];
+  return Number(_lerpEraTable(yr, mlbScaleTable).toFixed(4));
+}
+
+
+function getEraDynastyShift(teamKey, year = null, p = (typeof player !== "undefined" ? player : null)) {
+  const preset = getActiveEraPreset(p);
+  if (!preset || !preset.useHistoricalRules) return 0;
+  if (typeof ERA_TEAM_DYNASTY_WINDOWS === "undefined") return 0;
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  let shift = 0;
+  for (let i = 0; i < ERA_TEAM_DYNASTY_WINDOWS.length; i++) {
+    const w = ERA_TEAM_DYNASTY_WINDOWS[i];
+    if (w.teamKey === teamKey && yr >= w.minYear && yr <= w.maxYear) {
+      shift = Math.max(shift, w.shift);
+    }
+  }
+  return shift;
+}
+
+function getActiveDynastyRivalLabel(leagueCode, excludeTeamKey, year = null, p = (typeof player !== "undefined" ? player : null)) {
+  const preset = getActiveEraPreset(p);
+  if (!preset || !preset.useHistoricalRules) return "";
+  if (typeof ERA_TEAM_DYNASTY_WINDOWS === "undefined" || typeof teamsData === "undefined") return "";
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  for (let i = 0; i < ERA_TEAM_DYNASTY_WINDOWS.length; i++) {
+    const w = ERA_TEAM_DYNASTY_WINDOWS[i];
+    if (w.teamKey !== excludeTeamKey && yr >= w.minYear && yr <= w.maxYear && w.shift >= 1.5) {
+      const tInfo = teamsData[w.teamKey];
+      if (tInfo && tInfo.league === leagueCode) return w.label;
+    }
+  }
+  return "";
+}
+
+function getEraCultureAndContractRules(p = (typeof player !== "undefined" ? player : null), year = null) {
+  const preset = getActiveEraPreset(p);
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  if (preset && preset.id === "FUTURE_2040") {
+    return {
+      year: yr,
+      allowMultiYear: true,
+      multiYearProbMult: 1.20,
+      hasAgentCulture: true,
+      popularCeStrongPa: false,
+      paJsEdge: 0,
+      cultureTopic: {
+        title: "近未来ベースボール（ABS＆超分析時代）",
+        text: "ストライクゾーンの自動判定と高度なバイオメカニクス解析が定着し、球速と三振率が極致に達した新時代です。"
+      }
+    };
+  }
+  if (!preset || !preset.useHistoricalRules) {
+    return {
+      year: yr,
+      allowMultiYear: true,
+      multiYearProbMult: 1.00,
+      hasAgentCulture: true,
+      popularCeStrongPa: false,
+      paJsEdge: 0,
+      cultureTopic: null
+    };
+  }
+  const allowMultiYear = yr >= 1993;
+  const multiYearProbMult = yr < 1993 ? 0 : (yr <= 2000 ? 0.55 : 1.00);
+  const hasAgentCulture = yr >= 2001;
+  const popularCeStrongPa = yr <= 1995;
+  const paJsEdge = (yr >= 1970 && yr <= 1995) ? 0.02 : 0;
+
+  let cultureTopic = null;
+  if (yr <= 1964) {
+    cultureTopic = {
+      title: "昭和黎明期・テレビ中継とスター誕生",
+      text: "プロ野球が国民的娯楽へと急成長する黎明期。単年契約と鉄腕投手の連投が当たり前の熱い時代です。"
+    };
+  } else if (yr <= 1973) {
+    cultureTopic = {
+      title: "「人気のセ・実力のパ」＆V9巨人の時代",
+      text: "セ・リーグの圧倒的なテレビ人気と、パ・リーグの豪腕・強打者がしのぎを削る昭和プロ野球の黄金期です。"
+    };
+  } else if (yr <= 1988) {
+    cultureTopic = {
+      title: "昭和後期・金属バット世代と「人気のセ・実力のパ」",
+      text: "ドラフト世代のスターが躍動し、初代人工芝の球場で激しい本塁打競争が繰り広げられる時代です。"
+    };
+  } else if (yr <= 1999) {
+    cultureTopic = {
+      title: "平成プロ野球・FA開幕＆カタカナ登録名ブーム",
+      text: "FA制度・複数年契約の幕開けとともに、イチローやサブローなど個性的な登録名やスピード野球が脚光を浴びています。"
+    };
+  } else if (yr <= 2004) {
+    cultureTopic = {
+      title: "ラビットボールとメジャー挑戦・球界再編期",
+      text: "空前の打高投低と日本人選手のMLB挑戦が加速し、球界全体が大きく揺れ動く激動の時代です。"
+    };
+  } else if (yr <= 2012) {
+    cultureTopic = {
+      title: "交流戦・WBC・地域密着＆統一球の時代",
+      text: "パ・リーグの地域密着ブームと国際大会WBCの熱狂を経て、統一球による極限の投手戦時代へと突入しています。"
+    };
+  } else if (yr <= 2025) {
+    cultureTopic = {
+      title: "二刀流＆セイバーメトリクス浸透期",
+      text: "データ分析と球速革命が進行し、投手の分業制と多角的な選手評価が当たり前になった現代への過渡期です。"
+    };
+  }
+
+  return {
+    year: yr,
+    allowMultiYear,
+    multiYearProbMult,
+    hasAgentCulture,
+    popularCeStrongPa,
+    paJsEdge,
+    cultureTopic
+  };
+}
+
+function getEraBallparkInfo(teamKey, year = null, p = (typeof player !== "undefined" ? player : null)) {
+  const baseTeam = (typeof teamsData !== "undefined" && teamsData[teamKey]) ? teamsData[teamKey] : null;
+  const fallback = { name: "", pfHR: baseTeam ? (baseTeam.pfHR || 1.0) : 1.0 };
+  const preset = getActiveEraPreset(p);
+  if (!preset || !preset.useHistoricalRules) return fallback;
+  if (typeof ERA_BALLPARK_HISTORY === "undefined" || !ERA_BALLPARK_HISTORY[teamKey]) return fallback;
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  const hist = ERA_BALLPARK_HISTORY[teamKey];
+  for (let i = 0; i < hist.length; i++) {
+    if (yr <= hist[i].maxYear) return { name: hist[i].name, pfHR: hist[i].pfHR };
+  }
+  return fallback;
+}
+
+function getEraMedicalAndEnvRules(p = (typeof player !== "undefined" ? player : null), year = null) {
+  const preset = getActiveEraPreset(p);
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  if (preset && preset.id === "FUTURE_2040") {
+    return {
+      year: yr,
+      hasTJ: true,
+      allowTjRehabBoost: true,
+      tjSequelaAdd: -0.015,
+      eraInjuryMult: 0.90,
+      declineAgeShift: 1,
+      warEvalWeight: 0.82
+    };
+  }
+  if (!preset || !preset.useHistoricalRules) {
+    return {
+      year: yr,
+      hasTJ: true,
+      allowTjRehabBoost: true,
+      tjSequelaAdd: 0,
+      eraInjuryMult: 1.00,
+      declineAgeShift: 0,
+      warEvalWeight: 0.62
+    };
+  }
+  const hasTJ = yr >= 1974;
+  const allowTjRehabBoost = yr >= 1996;
+  let tjSequelaAdd = 0;
+  if (yr < 1974) tjSequelaAdd = 0.22;
+  else if (yr <= 1995) tjSequelaAdd = 0.08;
+  else if (yr <= 2014) tjSequelaAdd = 0.02;
+  else if (yr >= 2035) tjSequelaAdd = -0.015;
+
+  let eraInjuryMult = 1.00;
+  if (yr <= 1975) eraInjuryMult = 1.08;
+  else if (yr <= 1999) eraInjuryMult = 1.12;
+  else if (yr <= 2015) eraInjuryMult = 1.03;
+  else if (yr >= 2035) eraInjuryMult = 0.92;
+
+  let declineAgeShift = 0;
+  if (yr <= 1975) declineAgeShift = -2;
+  else if (yr <= 1994) declineAgeShift = -1;
+  else if (yr >= 2035) declineAgeShift = 1;
+
+  let warEvalWeight = 0.62;
+  if (yr <= 1989) warEvalWeight = 0.25;
+  else if (yr <= 2009) warEvalWeight = 0.40;
+  else if (yr <= 2019) warEvalWeight = 0.52;
+  else if (yr >= 2035) warEvalWeight = 0.78;
+
+  return {
+    year: yr,
+    hasTJ,
+    allowTjRehabBoost,
+    tjSequelaAdd,
+    eraInjuryMult,
+    declineAgeShift,
+    warEvalWeight
+  };
+}
+
+
+async function checkAndShowEraMilestoneModal(p = player) {
+  if (!p || p.isRetired) return;
+  const preset = typeof getActiveEraPreset === "function" ? getActiveEraPreset(p) : null;
+  if (!preset || !preset.useHistoricalRules) return;
+  if (typeof ERA_LEAGUE_MILESTONE_EVENTS === "undefined") return;
+  const yr = Number(p.calendarYear) || 0;
+  const ev = ERA_LEAGUE_MILESTONE_EVENTS[yr];
+  if (!ev) return;
+  if (!Array.isArray(p._shownEraMilestoneYears)) p._shownEraMilestoneYears = [];
+  if (p._shownEraMilestoneYears.includes(yr)) return;
+  p._shownEraMilestoneYears.push(yr);
+
+  const logEl = typeof document !== "undefined" ? document.getElementById("gameLog") : null;
+  if (logEl) {
+    const firstLine = (ev.body || "").split("\n")[0];
+    logEl.innerHTML = `<div style="background:#eff6ff; color:#1e3a8a; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #2563eb;"><b>${ev.title}</b><br><span style="font-size:12px;">${firstLine}</span></div>` + logEl.innerHTML;
+  }
+  const isFast = typeof isFastForwardActive === "function" && isFastForwardActive();
+  if (isFast) {
+    if (typeof pushGameToast === "function") {
+      const firstLine = (ev.body || "").split("\n")[0];
+      pushGameToast(ev.title, firstLine);
+    }
+  } else if (typeof showAlertModal === "function") {
+    await showAlertModal(
+      ev.title,
+      ev.body,
+      ev.button || "歴史の転換点を見届ける",
+      { policyKey: "career_milestone_major", forceShow: true }
+    );
+  }
+}
+
+function getEraFaRules(p = (typeof player !== "undefined" ? player : null)) {
+  const preset = typeof getActiveEraPreset === "function" ? getActiveEraPreset(p) : null;
+  const yr = (p && Number(p.calendarYear)) || (preset && preset.startYear) || 2026;
+  const isReacq = Boolean(p && p.faRequirementDays === 580);
+  if (!preset || !preset.useHistoricalRules || yr >= 2008) {
+    const isCollegeOrCorp = Boolean(p && (p.isFourYearCollegeGrad || (typeof amateur !== "undefined" && amateur && /大卒|社会人|独立/.test(amateur.backgroundHistory || ""))));
+    const domReq = isReacq ? 580 : (isCollegeOrCorp ? 1015 : 1160);
+    const ovReq = isReacq ? 580 : 1305;
+    return {
+      hasFA: true,
+      isUnifiedFaEra: false,
+      domesticReqDays: domReq,
+      overseasReqDays: ovReq,
+      label: "国内FA（8年/7年）・海外FA（9年）2段階制"
+    };
+  }
+  if (yr < 1993) {
+    return {
+      hasFA: false,
+      isUnifiedFaEra: false,
+      domesticReqDays: 99999,
+      overseasReqDays: 99999,
+      label: "FA制度導入前（〜1992年）"
+    };
+  }
+  if (yr <= 1996) {
+    const req = isReacq ? 580 : 1450; // 1993-1996: 10年統一制
+    return {
+      hasFA: true,
+      isUnifiedFaEra: true,
+      domesticReqDays: req,
+      overseasReqDays: req,
+      label: "旧FA制度（10年統一制・国内外共通）"
+    };
+  }
+  // 1997-2007: 9年統一制（国内外区別なし）
+  const req9 = isReacq ? 580 : 1305;
+  return {
+    hasFA: true,
+    isUnifiedFaEra: true,
+    domesticReqDays: req9,
+    overseasReqDays: req9,
+    label: "旧FA制度（9年統一制・国内外共通）"
+  };
+}
+
+function getEraPostingRules(p = (typeof player !== "undefined" ? player : null)) {
+  const preset = typeof getActiveEraPreset === "function" ? getActiveEraPreset(p) : null;
+  const yr = (p && Number(p.calendarYear)) || (preset && preset.startYear) || 2026;
+  if (!preset || !preset.useHistoricalRules || yr >= 2018) {
+    return {
+      hasPosting: true,
+      systemType: "PCT_OPEN",
+      maxOfferClubs: null,
+      label: "現行ポスティング（契約額連動譲渡金・全球団自由交渉制）",
+      detail: "全MLB球団と自由交渉でき、契約総額に応じた割合が譲渡金として元球団へ支払われます（2018年〜現行ルール）。"
+    };
+  }
+  if (yr < 1998) {
+    return {
+      hasPosting: false,
+      systemType: "NONE",
+      maxOfferClubs: 0,
+      label: "ポスティング導入前（〜1997年）",
+      detail: ""
+    };
+  }
+  if (yr <= 2012) {
+    return {
+      hasPosting: true,
+      systemType: "BID_EXCLUSIVE",
+      maxOfferClubs: 1,
+      label: "旧ポスティング（最高額単独入札・1球団独占交渉制）",
+      detail: "MLB球団が非公開入札し、最高額を提示した1球団のみと30日間独占交渉を行います（1998〜2012年ルール）。"
+    };
+  }
+  return {
+    hasPosting: true,
+    systemType: "CAP_20M",
+    maxOfferClubs: 4,
+    label: "改定ポスティング（譲渡金上限2,000万ドル・複数球団交渉制）",
+    detail: "譲渡金上限2,000万ドルで、上限額を提示した複数のMLB球団と自由交渉できます（2013〜2017年ルール）。"
+  };
+}
+
+
+function getEraTeamName(teamKey, year = null, p = (typeof player !== "undefined" ? player : null)) {
+  const baseName = (typeof teamsData !== "undefined" && teamsData[teamKey]) ? teamsData[teamKey].name : "";
+  const preset = getActiveEraPreset(p);
+  if (!preset || !preset.useHistoricalRules) return baseName;
+  if (typeof ERA_TEAM_NAME_HISTORY === "undefined" || !ERA_TEAM_NAME_HISTORY[teamKey]) return baseName;
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  const hist = ERA_TEAM_NAME_HISTORY[teamKey];
+  for (let i = 0; i < hist.length; i++) {
+    if (yr <= hist[i].maxYear) return hist[i].name;
+  }
+  return baseName;
+}
+
+
+function getEraDraftRules(p = (typeof player !== "undefined" ? player : null), year = null) {
+  const preset = getActiveEraPreset(p);
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  if (!preset || !preset.useHistoricalRules) {
+    return {
+      year: yr,
+      mode: "MODERN",
+      hasDraft: true,
+      hasLottery: true,
+      hasReverseDraft: false,
+      reverseDraftLabel: "",
+      hasIkusei: true
+    };
+  }
+  if (yr < 1965) {
+    return {
+      year: yr,
+      mode: "PRE_DRAFT_FREE",
+      hasDraft: false,
+      hasLottery: false,
+      hasReverseDraft: false,
+      reverseDraftLabel: "",
+      hasIkusei: false
+    };
+  }
+  if (yr <= 1977) {
+    return {
+      year: yr,
+      mode: "WAIVER_ONLY",
+      hasDraft: true,
+      hasLottery: false,
+      hasReverseDraft: false,
+      reverseDraftLabel: "",
+      hasIkusei: false
+    };
+  }
+  if (yr <= 1992) {
+    return {
+      year: yr,
+      mode: "LOTTERY",
+      hasDraft: true,
+      hasLottery: true,
+      hasReverseDraft: false,
+      reverseDraftLabel: "",
+      hasIkusei: false
+    };
+  }
+  if (yr <= 2006) {
+    const revLabel = yr <= 2000 ? "逆指名" : (yr <= 2004 ? "自由獲得枠" : "希望入団枠");
+    return {
+      year: yr,
+      mode: "REVERSE_DRAFT",
+      hasDraft: true,
+      hasLottery: true,
+      hasReverseDraft: true,
+      reverseDraftLabel: revLabel,
+      hasIkusei: yr >= 2005
+    };
+  }
+  return {
+    year: yr,
+    mode: "MODERN",
+    hasDraft: true,
+    hasLottery: true,
+    hasReverseDraft: false,
+    reverseDraftLabel: "",
+    hasIkusei: true
+  };
+}
+
+function getEraInstitutionalRules(p = (typeof player !== "undefined" ? player : null), year = null) {
+  const preset = getActiveEraPreset(p);
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  if (!preset || !preset.useHistoricalRules) {
+    return {
+      year: yr,
+      useHistoricalRules: false,
+      hasDraft: true,
+      hasIkusei: true,
+      hasFA: true,
+      hasPosting: true,
+      hasSave: true,
+      hasHold: true,
+      hasPaDH: true,
+      hasInterleague: true,
+      hasCS: true,
+      hasKBO: true,
+      hasCPBL: true,
+      hasJpIndie: true,
+      hasNpbFarmExp: true,
+      hasWBC: true,
+      hasPremier12: true,
+      abnormalSeason: null
+    };
+  }
+  let abnormalSeason = null;
+  if (yr === 2004) {
+    abnormalSeason = {
+      code: "STRIKE_2004",
+      games: 138,
+      label: "2004年 球界再編・選手会ストライキ（2試合削減・138試合制）",
+      noInterleague: true
+    };
+  } else if (yr === 2020) {
+    abnormalSeason = {
+      code: "COVID_2020",
+      games: 120,
+      label: "2020年 特別短縮シーズン（120試合制・交流戦中止）",
+      noInterleague: true
+    };
+  }
+  return {
+    year: yr,
+    useHistoricalRules: true,
+    hasDraft: yr >= 1965,
+    hasIkusei: yr >= 2005,
+    hasFA: yr >= 1993,
+    hasPosting: yr >= 1998,
+    hasSave: yr >= 1974,
+    hasHold: yr >= 2005,
+    hasPaDH: yr >= 1975,
+    hasInterleague: yr >= 2005 && !(abnormalSeason && abnormalSeason.noInterleague),
+    hasCS: yr >= 2007,
+    hasKBO: yr >= 1982,
+    hasCPBL: yr >= 1990,
+    hasJpIndie: yr >= 2005,
+    hasNpbFarmExp: yr >= 2024,
+    hasWBC: yr >= 2006,
+    hasPremier12: yr >= 2015,
+    abnormalSeason
+  };
+}
+
+function isLeagueAvailableInEra(leagueCode, p = (typeof player !== "undefined" ? player : null), year = null) {
+  const rules = getEraInstitutionalRules(p, year);
+  if (!rules.useHistoricalRules) return true;
+  if (leagueCode === "KBO") return rules.hasKBO;
+  if (leagueCode === "CPBL") return rules.hasCPBL;
+  if (leagueCode === "JP_INDIE") return rules.hasJpIndie;
+  if (leagueCode === "NPB_FARM_EXP") return rules.hasNpbFarmExp;
+  return true;
+}
+
+function isEraWbcYear(year, p = (typeof player !== "undefined" ? player : null)) {
+  const rules = getEraInstitutionalRules(p, year);
+  const yr = Number(year || rules.year);
+  if (!rules.useHistoricalRules) {
+    return (yr - 2026) % 4 === 0;
+  }
+  if (!rules.hasWBC) return false;
+  if (yr < 2026) return [2006, 2009, 2013, 2017, 2023].includes(yr);
+  return (yr - 2026) % 4 === 0;
+}
+
+function isEraPremier12Year(year, p = (typeof player !== "undefined" ? player : null)) {
+  const rules = getEraInstitutionalRules(p, year);
+  const yr = Number(year || rules.year);
+  if (!rules.useHistoricalRules) {
+    return yr % 4 === 3;
+  }
+  if (!rules.hasPremier12) return false;
+  if (yr < 2027) return [2015, 2019, 2024].includes(yr);
+  return yr % 4 === 3;
+}
+
+function getEraNpbSeasonGames(p = (typeof player !== "undefined" ? player : null), year = null) {
+  const preset = getActiveEraPreset(p);
+  if (!preset.useHistoricalGames) return 143;
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  const inst = getEraInstitutionalRules(p, yr);
+  if (inst && inst.abnormalSeason && inst.abnormalSeason.games) {
+    return inst.abnormalSeason.games;
+  }
+  if (yr <= 1996) return 130;
+  if (yr <= 2000) return 135;
+  if (yr <= 2006) return 140;
+  if (yr <= 2014) return 144;
+  return 143;
+}
+
+
+/**
+ * 時代別の能力起用基準・打順基準・分業制前リリーフ運用プロファイルを返す（Ver 5.00）
+ * MODERN_2026（useHistoricalRules=false）は Ver 4.18 互換の基準値を返す。
+ */
+function getEraUsageProfile(p = (typeof player !== "undefined" ? player : null), year = null) {
+  const preset = getActiveEraPreset(p);
+  const yr = Number(year || (p && p.calendarYear) || (preset && preset.startYear) || 2026);
+  const isNpb = !p || (p.leagueMode || "NPB") === "NPB";
+  // 現代デフォルト（MODERN_2026）またはNPB以外：Ver 4.18 基準値を維持
+  if (!isNpb || !preset || (!preset.useHistoricalRules && preset.id !== "FUTURE_2040")) {
+    return {
+      year: yr,
+      eraBand: "MODERN",
+      batContactW: 0.50,
+      batPowerW: 0.50,
+      batEyeW: 0.00,
+      batEyeFloor: 64,
+      batUpMidDefMult: 1.00,
+      batCornerDefMult: 1.00,
+      batSpeedMult: 1.00,
+      batSpecFloor: 0.35,
+      batSubPosMult: 1.00,
+      rankAppearMult: 1.00,
+      draftBonusMult: 1.00,
+      useModernTwoHole: false,
+      cleanupDemoteMode: "STANDARD",
+      pitVelW: 0.45,
+      pitCtlW: 0.45,
+      pitBrkW: 0.40,
+      pitSpStaW: 0.35,
+      pitRpStaW: 0.00,
+      pitRpRecW: 0.35,
+      leftyRelieverBonus: 2.5,
+      reliefEraMode: "MODERN"
+    };
+  }
+  if (preset.id === "FUTURE_2040" || yr >= 2030) {
+    return {
+      year: yr,
+      eraBand: "FUTURE",
+      batContactW: 0.45,
+      batPowerW: 0.60,
+      batEyeW: 0.35,
+      batEyeFloor: 60,
+      batUpMidDefMult: 1.15,
+      batCornerDefMult: 1.12,
+      batSpeedMult: 0.95,
+      batSpecFloor: 0.30,
+      batSubPosMult: 1.30,
+      rankAppearMult: 0.65,
+      draftBonusMult: 0.70,
+      useModernTwoHole: true,
+      cleanupDemoteMode: "OPS_STRICT",
+      pitVelW: 0.62,
+      pitCtlW: 0.40,
+      pitBrkW: 0.55,
+      pitSpStaW: 0.18,
+      pitRpStaW: 0.00,
+      pitRpRecW: 0.38,
+      leftyRelieverBonus: 1.0,
+      reliefEraMode: "MODERN"
+    };
+  }
+  if (yr <= 1989) {
+    return {
+      year: yr,
+      eraBand: "SHOWA",
+      batContactW: 0.62,
+      batPowerW: 0.42,
+      batEyeW: 0.00,
+      batEyeFloor: 65,
+      batUpMidDefMult: 1.18,
+      batCornerDefMult: 1.05,
+      batSpeedMult: 1.18,
+      batSpecFloor: 0.52,
+      batSubPosMult: 0.90,
+      rankAppearMult: 1.30,
+      draftBonusMult: 1.25,
+      useModernTwoHole: false,
+      cleanupDemoteMode: "AVG_STRICT",
+      pitVelW: 0.30,
+      pitCtlW: 0.55,
+      pitBrkW: 0.40,
+      pitSpStaW: 0.60,
+      pitRpStaW: 0.25,
+      pitRpRecW: 0.30,
+      leftyRelieverBonus: 0.8,
+      reliefEraMode: yr <= 1973 ? "PRE_SAVE" : "FIREMAN"
+    };
+  }
+  if (yr <= 2009) {
+    return {
+      year: yr,
+      eraBand: "HEISEI_EARLY",
+      batContactW: 0.50,
+      batPowerW: 0.65,
+      batEyeW: 0.12,
+      batEyeFloor: 62,
+      batUpMidDefMult: 0.96,
+      batCornerDefMult: 0.80,
+      batSpeedMult: 0.98,
+      batSpecFloor: 0.35,
+      batSubPosMult: 0.95,
+      rankAppearMult: 1.05,
+      draftBonusMult: 1.05,
+      useModernTwoHole: false,
+      cleanupDemoteMode: "AVG_STRICT",
+      pitVelW: 0.42,
+      pitCtlW: 0.45,
+      pitBrkW: 0.40,
+      pitSpStaW: 0.42,
+      pitRpStaW: 0.08,
+      pitRpRecW: 0.48,
+      leftyRelieverBonus: 3.5,
+      reliefEraMode: yr <= 2004 ? "TRANSITION" : "MODERN"
+    };
+  }
+  // 2010〜2029（歴史モードで現代帯に到達した場合）
+  return {
+    year: yr,
+    eraBand: "MODERN_HIST",
+    batContactW: 0.50,
+    batPowerW: 0.50,
+    batEyeW: 0.18,
+    batEyeFloor: 64,
+    batUpMidDefMult: 1.00,
+    batCornerDefMult: 1.00,
+    batSpeedMult: 1.00,
+    batSpecFloor: 0.35,
+    batSubPosMult: 1.00,
+    rankAppearMult: 1.00,
+    draftBonusMult: 1.00,
+    useModernTwoHole: yr >= 2015,
+    cleanupDemoteMode: "STANDARD",
+    pitVelW: 0.45,
+    pitCtlW: 0.45,
+    pitBrkW: 0.40,
+    pitSpStaW: 0.35,
+    pitRpStaW: 0.00,
+    pitRpRecW: 0.35,
+    leftyRelieverBonus: 2.5,
+    reliefEraMode: "MODERN"
+  };
+}
+
+function getEraEffectiveRules(p = (typeof player !== "undefined" ? player : null), year = null) {
+  const preset = getActiveEraPreset(p);
+  const yr = Number(year || (p && p.calendarYear) || preset.startYear || 2026);
+  const salaryScale = getHistoricalSalaryScale(yr, p);
+  const npbSeasonGames = getEraNpbSeasonGames(p, yr);
+  if (!preset.dynamicHistory) {
+    return {
+      eraId: preset.id,
+      year: yr,
+      label: preset.label,
+      shortLabel: preset.shortLabel,
+      ballEnvBias: preset.ballEnvBias,
+      soMult: preset.soMult,
+      sbMult: preset.sbMult,
+      velDisplayOffset: preset.velDisplayOffset,
+      spWorkloadMult: preset.spWorkloadMult,
+      salaryScale,
+      npbSeasonGames
+    };
+  }
+  let ballEnvBias = 0.00;
+  if (yr <= 1968) ballEnvBias = -0.09;
+  else if (yr <= 1976) ballEnvBias = -0.01;
+  else if (yr <= 1989) ballEnvBias = 0.03;
+  else if (yr <= 1999) ballEnvBias = 0.01;
+  else if (yr <= 2005) ballEnvBias = 0.06;
+  else if (yr <= 2010) ballEnvBias = 0.01;
+  else if (yr <= 2012) ballEnvBias = -0.07;
+  else if (yr <= 2019) ballEnvBias = 0.00;
+  else if (yr <= 2025) ballEnvBias = -0.02;
+  else ballEnvBias = 0.00;
+
+  const soMult = Number(_lerpEraTable(yr, [
+    [1958, 0.72], [1975, 0.77], [1985, 0.82], [2000, 0.92], [2011, 0.96], [2026, 1.00], [2040, 1.12]
+  ]).toFixed(3));
+  const sbMult = Number(_lerpEraTable(yr, [
+    [1958, 1.35], [1975, 1.28], [1985, 1.20], [2000, 0.95], [2011, 1.05], [2026, 1.00], [2040, 1.10]
+  ]).toFixed(3));
+  const velDisplayOffset = Math.round(_lerpEraTable(yr, [
+    [1958, -6], [1975, -5], [1985, -4], [2000, -2], [2011, -1], [2026, 0], [2040, 2]
+  ]));
+  const spWorkloadMult = Number(_lerpEraTable(yr, [
+    [1958, 1.45], [1975, 1.32], [1985, 1.22], [2000, 1.08], [2011, 1.02], [2026, 1.00], [2040, 0.86]
+  ]).toFixed(3));
+
+  return {
+    eraId: preset.id,
+    year: yr,
+    label: preset.label,
+    shortLabel: preset.shortLabel,
+    ballEnvBias,
+    soMult,
+    sbMult,
+    velDisplayOffset,
+    spWorkloadMult,
+    salaryScale,
+    npbSeasonGames
+  };
+}
+
 
 function formatInnings(ipOuts) {
   const outs = Math.max(0, Math.floor(ipOuts || 0));
@@ -3663,6 +4509,28 @@ function formatPlayerPosWithSub(p = player) {
   return `${baseName} (サブ: ${shorts}${utilTag})`;
 }
 
+
+function syncPotentialsFloorToStats(p = player) {
+  if (!p || !p.stats || !p.potentials) return;
+  const keys = typeof getStatKeys === "function" ? getStatKeys(p.isPitcher) : Object.keys(p.stats);
+  keys.forEach(k => {
+    const cur = Number(p.stats[k]);
+    const pot = Number(p.potentials[k] || 0);
+    if (Number.isFinite(cur) && cur > pot) {
+      p.potentials[k] = Math.min(100, cur);
+    }
+  });
+  if (p.batStats && p.batPotentials) {
+    ["contact", "power", "eye", "speed", "arm", "defense"].forEach(k => {
+      const cur = Number(p.batStats[k]);
+      const pot = Number(p.batPotentials[k] || 0);
+      if (Number.isFinite(cur) && cur > pot) {
+        p.batPotentials[k] = Math.min(100, cur);
+      }
+    });
+  }
+}
+
 function getRelatedSubPositionCandidates(mainPosKey, p = player) {
   const map = {
     SS: ["2B", "3B", "OF"],
@@ -3673,11 +4541,24 @@ function getRelatedSubPositionCandidates(mainPosKey, p = player) {
     C: ["1B", "3B", "OF"],
     DH: ["1B", "OF", "3B"]
   };
-  const cands = map[mainPosKey] || ["OF", "1B", "3B"];
+  let cands = [...(map[mainPosKey] || ["OF", "1B", "3B"])];
   if (p && p.throws === "L") {
     const blocked = ["C", "2B", "3B", "SS"];
     const filtered = cands.filter(k => !blocked.includes(k));
-    return filtered.length > 0 ? filtered : ["OF", "1B"].filter(k => k !== mainPosKey);
+    cands = filtered.length > 0 ? filtered : ["OF", "1B"].filter(k => k !== mainPosKey);
+  }
+  if (p) {
+    const isMiddleInfRestricted = p.weaknessKey === "slowFoot"
+      || (p.stats && typeof p.stats.speed === "number" && p.stats.speed < 55)
+      || (p.age || 25) >= 31
+      || Boolean(p._convertedToLowerLoad);
+    if (isMiddleInfRestricted) {
+      cands = cands.filter(k => {
+        if (k === "SS") return false;
+        if (k === "2B" && mainPosKey !== "SS") return false;
+        return true;
+      });
+    }
   }
   return cands;
 }
@@ -4436,7 +5317,12 @@ function consumeMlbMinorOption(p = player) {
 function isDhRuleActiveForPlayer(p = player) {
   if (!p) return false;
   if (p.leagueMode === "MLB" || p.leagueMode === "KBO" || p.leagueMode === "CPBL") return true;
-  if (getTeamInfo(p.teamKey).league === "P") return true;
+  if (getTeamInfo(p.teamKey).league === "P") {
+    if (typeof getEraInstitutionalRules === "function") {
+      return getEraInstitutionalRules(p).hasPaDH;
+    }
+    return true;
+  }
   // セ・リーグは2027年シーズンからDH制導入
   return (p.calendarYear || 2027) >= 2027;
 }
@@ -4585,10 +5471,19 @@ const NPB_TEAM_FINANCE = [
 
 function getTeamFinanceProfile(teamName) {
   if (!teamName) return { budgetFactor: 1.0, maxCap: 55000 };
-  const found = NPB_TEAM_FINANCE.find(t => teamName.includes(t.key));
+  let resolvedName = teamName;
+  if (typeof ERA_TEAM_NAME_HISTORY !== "undefined" && typeof teamsData !== "undefined") {
+    const histTk = Object.keys(ERA_TEAM_NAME_HISTORY).find(k =>
+      ERA_TEAM_NAME_HISTORY[k].some(entry => entry.name === teamName || teamName.includes(entry.name))
+    );
+    if (histTk && teamsData[histTk]) {
+      resolvedName = teamsData[histTk].name;
+    }
+  }
+  const found = NPB_TEAM_FINANCE.find(t => resolvedName.includes(t.key));
   const base = found || { budgetFactor: 1.0, maxCap: 55000 };
   if (typeof teamsData !== "undefined" && typeof getTeamIdentityProfile === "function") {
-    const tk = Object.keys(teamsData).find(k => teamsData[k].name === teamName || teamName.includes(teamsData[k].name));
+    const tk = Object.keys(teamsData).find(k => teamsData[k].name === resolvedName || resolvedName.includes(teamsData[k].name));
     if (tk) {
       const prof = getTeamIdentityProfile(tk);
       const dynShift = ((prof.teamStrength || 4) - 4.0) * 0.03;
@@ -4963,6 +5858,17 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
       mlbContractType: opts.mlbContractType
     });
     player.managerTrust = typeof opts.managerTrust === "number" ? opts.managerTrust : 55;
+    if (targetLg === "NPB" || targetLg === "KBO" || targetLg === "CPBL") {
+      const mlbPed = typeof getMlbPedigreeBonus === "function" ? getMlbPedigreeBonus(player, targetLg) : null;
+      if (mlbPed && mlbPed.tier >= 1) {
+        player.managerTrust = Math.max(player.managerTrust, mlbPed.initialTrustFloor);
+        if (player.isPitcher && mlbPed.isProvenMlbCloser && (player.pitcherRole === "RP" || player.pitcherRole === "CP") && mlbPed.mlbSV >= 50) {
+          player.pitcherRole = "CP";
+          player.posKey = "CP";
+          if (typeof posData !== "undefined" && posData.CP) player.posName = posData.CP.name;
+        }
+      }
+    }
   }
 
   player.asiaYearsCount = 1;
@@ -4974,6 +5880,67 @@ function applyCrossLeagueTransition(targetLg, opts = {}) {
     player.rivalRating = generateRivalRating(targetLg === "MLB");
   }
   recordPlayerTeamMove(false, opts.resetTeamMoveCounts !== false);
+}
+
+/**
+ * MLB1軍での通算実績に応じたNPB/KBO/CPBLでの起用優先・抑え優先・初期信頼度補正を返す。
+ * MLB在籍中やMLB実績のない選手には常に0補正を返す。
+ */
+function getMlbPedigreeBonus(p, targetLeagueOverride = null) {
+  const zero = {
+    tier: 0, mlbSeasons: 0, mlbSV: 0, mlbW: 0, mlbH: 0, mlbHR: 0, mlbTitles: 0,
+    isProvenMlbCloser: false, evalBonus: 0, batLineupBonus: 0, initialTrustFloor: 55
+  };
+  if (!p) return zero;
+  const lg = String(targetLeagueOverride || p.leagueMode || "NPB").toUpperCase();
+  if (lg !== "NPB" && lg !== "KBO" && lg !== "CPBL") return zero;
+  const hist = Array.isArray(p.history) ? p.history : [];
+  let mlbSeasons = 0, mlbSV = 0, mlbW = 0, mlbH = 0, mlbHR = 0, mlbTitles = 0;
+  const seenMlbYears = new Set();
+  hist.forEach(h => {
+    if (!h) return;
+    const hLg = String(h.leagueMode || (h.isMLB ? "MLB" : "NPB")).toUpperCase();
+    if (hLg !== "MLB" || h.isMinor) return;
+    const s1 = h.stats1 || {};
+    const played = (s1.g || 0) > 0 || (s1.ab || 0) > 0 || (s1.ipOuts || 0) > 0;
+    if (!played) return;
+    const yrKey = h.year || h.calendarYear || `idx_${seenMlbYears.size}`;
+    seenMlbYears.add(yrKey);
+    mlbSV += s1.sv || 0;
+    mlbW += s1.w || 0;
+    mlbH += s1.h || 0;
+    mlbHR += s1.hr || 0;
+    const tList = Array.isArray(h.titles) ? h.titles : [];
+    tList.forEach(t => {
+      const tName = typeof t === "string" ? t : (t && t.name) || "";
+      if (tName && !tName.startsWith("月間MVP")) mlbTitles += 1;
+    });
+  });
+  mlbSeasons = seenMlbYears.size;
+  if (mlbSeasons <= 0) return zero;
+
+  let tier = 0;
+  if (mlbSV >= 150 || mlbW >= 80 || mlbH >= 1000 || mlbHR >= 150 || mlbTitles >= 2) {
+    tier = 3;
+  } else if (mlbSV >= 50 || mlbW >= 30 || mlbH >= 400 || mlbHR >= 50 || mlbSeasons >= 5 || mlbTitles >= 1) {
+    tier = 2;
+  } else if (mlbSV >= 15 || mlbW >= 10 || mlbH >= 150 || mlbHR >= 15 || mlbSeasons >= 3) {
+    tier = 1;
+  }
+  if (tier === 0) return zero;
+
+  const isAsianMinor = lg === "KBO" || lg === "CPBL";
+  const ageDecay = (p.age || 30) >= 40 ? 0.5 : 1.0;
+  const baseEval = tier === 3 ? (isAsianMinor ? 12 : 10) : (tier === 2 ? (isAsianMinor ? 8 : 6) : (isAsianMinor ? 4 : 3));
+  const evalBonus = Math.round(baseEval * ageDecay * 10) / 10;
+  const batLineupBonus = Math.round((tier === 3 ? 6.0 : (tier === 2 ? 3.5 : 1.5)) * ageDecay * 10) / 10;
+  const initialTrustFloor = tier === 3 ? 76 : (tier === 2 ? 68 : 62);
+  const isProvenMlbCloser = Boolean(p.isPitcher && (mlbSV >= 50 || (mlbSV >= 20 && mlbTitles >= 1)));
+
+  return {
+    tier, mlbSeasons, mlbSV, mlbW, mlbH, mlbHR, mlbTitles,
+    isProvenMlbCloser, evalBonus, batLineupBonus, initialTrustFloor
+  };
 }
 
 function calcCareerSalaryScore(totalSalaryMan) {
@@ -4998,11 +5965,44 @@ function getCareerScoreLeagueMultiplier(leagueMode, isPitcher = false) {
 
 function calculateCareerScore() {
   if (!player) return 0;
-  let score = calcCareerSalaryScore(player.totalSalary || 0);
 
   const hist = Array.isArray(player.history)
     ? player.history.filter(h => h && !h.isSeasonTotalRow && !h.isSeasonTotal && !String(h.teamName || "").includes("兵役"))
     : [];
+
+  // 時代別年俸スケール（昭和1/20〜未来1.5倍）の物価差によるスコア不公平を解消するため、
+  // NPB歴史/未来モードのみ各年年俸を現代NPB価値へ実質換算して年俸スコアを算出（MODERN_2026はscale=1.0で完全互換）
+  const _presetCS = typeof getActiveEraPreset === "function" ? getActiveEraPreset(player) : null;
+  let effectiveTotalSalary = player.totalSalary || 0;
+  if (_presetCS && _presetCS.useHistoricalSalary && hist.length > 0 && typeof getHistoricalSalaryScale === "function") {
+    let realSalSum = 0;
+    let rawHistSalSum = 0;
+    hist.forEach(h => {
+      const hSal = Math.max(0, Number(h.salary) || 0);
+      rawHistSalSum += hSal;
+      const hLg = String(h.leagueMode || "NPB").toUpperCase();
+      if (hLg === "NPB" && hSal > 0) {
+        const sc = Math.max(0.035, getHistoricalSalaryScale(h.year || player.calendarYear, player) || 1.0);
+        realSalSum += hSal / sc;
+      } else {
+        realSalSum += hSal;
+      }
+    });
+    // 進行中シーズンや契約金等の差分（raw）は現在年のスケールで補完
+    const remRaw = Math.max(0, (player.totalSalary || 0) - rawHistSalSum);
+    if (remRaw > 0) {
+      const curSc = (player.leagueMode === "NPB")
+        ? Math.max(0.035, getHistoricalSalaryScale(player.calendarYear, player) || 1.0)
+        : 1.0;
+      realSalSum += remRaw / curSc;
+    }
+    effectiveTotalSalary = realSalSum;
+  } else if (_presetCS && _presetCS.useHistoricalSalary && player.leagueMode === "NPB" && typeof getHistoricalSalaryScale === "function") {
+    const curSc = Math.max(0.035, getHistoricalSalaryScale(player.calendarYear, player) || 1.0);
+    effectiveTotalSalary = (player.totalSalary || 0) / curSc;
+  }
+
+  let score = calcCareerSalaryScore(effectiveTotalSalary);
 
   let weightedTitlesCount = 0;
   let rawTitlesInHist = 0;
@@ -5078,6 +6078,8 @@ function calculateCareerScore() {
   score += (player.japanChampions || 0) * 3500;
   score += (player.wbcChampions || 0) * 3500;
   score += (player.proToCorpBonus || 0);
+  score += (player.ghostModeState && player.ghostModeState.bonusScore ? player.ghostModeState.bonusScore : 0);
+  score += (player.scenarioState && player.scenarioState.bonusScore ? player.scenarioState.bonusScore : 0);
   return Math.floor(score);
 }
 
@@ -5107,8 +6109,9 @@ function calcRates(s) {
   };
 }
 
-function generateDeclineProfile(isPitcher) {
+function generateDeclineProfile(isPitcher, targetPlayer = null) {
   const isP = Boolean(isPitcher);
+  const pRef = targetPlayer || (typeof player !== "undefined" ? player : null);
   const keys = isP
     ? ["velocity", "control", "stamina", "breaking", "recovery", "defense"]
     : ["contact", "power", "eye", "speed", "defense", "arm"];
@@ -5123,9 +6126,21 @@ function generateDeclineProfile(isPitcher) {
     { type: "SPEED_KEEP", label: "韋駄天・代走特化型", pitLabel: "鉄腕・タフネス維持型", bat: { speed: 0.30 }, pit: { recovery: 0.30 } }
   ];
   const cliffProb = isP ? 0.11 : 0.07;
+  const filteredSpecs = (!isP && pRef)
+    ? specs.filter(sp => {
+        if (sp.type !== "SPEED_KEEP") return true;
+        const posK = String(pRef.posKey || "");
+        const totalSb = ((pRef.career1 && pRef.career1.sb) || 0) + ((pRef.career2 && pRef.career2.sb) || 0);
+        const curSpd = Number(pRef.stats && pRef.stats.speed) || 50;
+        if (posK === "C") return false;
+        if (pRef.typeKey === "slugger" && totalSb < 15 && curSpd < 65) return false;
+        return true;
+      })
+    : specs;
+  const specPool = filteredSpecs.length > 0 ? filteredSpecs : specs;
   const chosen = Math.random() < cliffProb
     ? { type: "CLIFF_DROP", label: "崖落ち・燃え尽き型", fixed: true }
-    : specs[Math.floor(Math.random() * specs.length)];
+    : specPool[Math.floor(Math.random() * specPool.length)];
   const mods = {};
   const baseMap = isP ? chosen.pit : chosen.bat;
   keys.forEach(k => {
@@ -5417,7 +6432,8 @@ function getEffectiveDeclineStartAge(p = player, curveInfo = null) {
     ? 2
     : ((p && p.hiddenPotential === "EARLY_CEILING") ? -1 : 0);
   const longevDelay = Math.max(0, Math.min(2, (p && p.longevityShiftYears) || 0));
-  return baseDecline + delay + longevDelay;
+  const eraShift = typeof getEraMedicalAndEnvRules === "function" ? (getEraMedicalAndEnvRules(p).declineAgeShift || 0) : 0;
+  return baseDecline + delay + longevDelay + eraShift;
 }
 
 /**
@@ -5427,6 +6443,11 @@ function revealHiddenPotentialIfEligible(p = player, context = "PERFORMANCE") {
   if (!p || p._hiddenPotentialRevealed) return null;
   if (p.hiddenPotential !== "GEM" && p.hiddenPotential !== "SUPER_GEM") return null;
   if (!isUnderdogDraftOrigin(p)) return null;
+  const topModes = ["NPB", "MLB", "KBO", "CPBL"];
+  if (!topModes.includes(p.leagueMode)) return null;
+  const ageNow = Number(p.age) || 25;
+  const hasTopLeagueRecord = ((p.career1 && p.career1.g) || 0) >= 20 || ((p.current1 && p.current1.g) || 0) >= 15;
+  if (ageNow >= 32 && !hasTopLeagueRecord) return null;
 
   p._hiddenPotentialRevealed = true;
   const isSuper = p.hiddenPotential === "SUPER_GEM";
@@ -5642,4 +6663,529 @@ if (typeof addStat === "function" && !addStat._hiddenWrapped) {
     return _origAddStat(key, effDelta);
   };
   addStat._hiddenWrapped = true;
+}
+// ============================================================================
+// Ver 5.10: 実在モデル「なりきりIF」＆「分岐点ショートシナリオ」エンジン
+// ============================================================================
+const GBC_SPECIAL_RECORDS_KEY = "gbc_v510_special_records";
+
+function getSpecialModeRecords() {
+  try {
+    if (typeof localStorage === "undefined") return { models: {}, scenarios: {} };
+    const raw = localStorage.getItem(GBC_SPECIAL_RECORDS_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return {
+      models: (parsed && parsed.models && typeof parsed.models === "object") ? parsed.models : {},
+      scenarios: (parsed && parsed.scenarios && typeof parsed.scenarios === "object") ? parsed.scenarios : {}
+    };
+  } catch (e) {
+    return { models: {}, scenarios: {} };
+  }
+}
+
+function saveSpecialModeRecord(kind, id, entry) {
+  if (!id) return;
+  try {
+    if (typeof localStorage === "undefined") return;
+    const rec = getSpecialModeRecords();
+    const bucket = kind === "scenario" ? rec.scenarios : rec.models;
+    bucket[id] = { ...(bucket[id] || {}), ...(entry || {}), updatedAt: Date.now() };
+    localStorage.setItem(GBC_SPECIAL_RECORDS_KEY, JSON.stringify(rec));
+  } catch (e) {}
+}
+
+function getRealPlayerModelById(modelId) {
+  if (typeof REAL_PLAYER_MODELS === "undefined" || !Array.isArray(REAL_PLAYER_MODELS)) return null;
+  return REAL_PLAYER_MODELS.find(m => m && m.id === modelId) || null;
+}
+
+function getCareerScenarioById(scenarioId) {
+  if (typeof CAREER_SCENARIOS === "undefined" || !Array.isArray(CAREER_SCENARIOS)) return null;
+  return CAREER_SCENARIOS.find(s => s && s.id === scenarioId) || null;
+}
+
+function evaluateGhostSeasonAndMilestones(p = player, yearPlayed = null, stats1 = null, titlesWon = []) {
+  if (!p || !p.ghostModeState || !p.ghostModeState.modelId) return null;
+  const model = getRealPlayerModelById(p.ghostModeState.modelId);
+  if (!model) return null;
+  const st = p.ghostModeState;
+  const yr = yearPlayed || p.calendarYear;
+  if (st.lastEvaluatedYear === yr) return st.lastComparison || null;
+  st.lastEvaluatedYear = yr;
+
+  const s1 = stats1 || p.current1 || {};
+  const age = p.age || model.startAge;
+  const ghostAge = (model.ghostByAge && model.ghostByAge[age]) ? model.ghostByAge[age] : null;
+  let seasonResult = "none";
+  let seasonSummaryText = "";
+  let seasonBonus = 0;
+
+  if (ghostAge) {
+    st.seasonsTotal = (st.seasonsTotal || 0) + 1;
+    if (model.isPitcher) {
+      const myW = s1.w || 0;
+      const mySO = s1.so || 0;
+      const myEra = (s1.ipOuts || 0) > 0 ? ((s1.er || 0) * 27 / s1.ipOuts) : 9.99;
+      const gW = ghostAge.w || 0;
+      const gEra = ghostAge.era || 0;
+      const gSO = ghostAge.so || 0;
+      const winScore = (myW - gW) * 2 + (mySO - gSO) * 0.05 + (gEra > 0 ? (gEra - myEra) * 3 : 0);
+      if (winScore >= 1.5) {
+        seasonResult = "win";
+        st.seasonsWon = (st.seasonsWon || 0) + 1;
+        seasonBonus = 5000;
+        st.bonusScore = (st.bonusScore || 0) + seasonBonus;
+      } else if (winScore >= -2.5) {
+        seasonResult = "close";
+      } else {
+        seasonResult = "behind";
+      }
+      seasonSummaryText = `あなた: ${myW}勝 防御率${myEra < 9.9 ? myEra.toFixed(2) : "-"} ${mySO}奪三振 ／ 史実(${age}歳): ${gW}勝 防御率${gEra > 0 ? gEra.toFixed(2) : "-"} ${gSO}奪三振`;
+    } else {
+      const myH = s1.h || 0;
+      const myHR = s1.hr || 0;
+      const mySB = s1.sb || 0;
+      const myAvg = (s1.ab || 0) > 0 ? (myH / s1.ab) : 0;
+      const gH = ghostAge.h || 0;
+      const gHR = ghostAge.hr || 0;
+      const gAvg = ghostAge.avg || 0;
+      const winScore = (myH - gH) * 0.12 + (myHR - gHR) * 0.8 + (myAvg - gAvg) * 60;
+      if (winScore >= 1.5) {
+        seasonResult = "win";
+        st.seasonsWon = (st.seasonsWon || 0) + 1;
+        seasonBonus = 5000;
+        st.bonusScore = (st.bonusScore || 0) + seasonBonus;
+      } else if (winScore >= -2.5) {
+        seasonResult = "close";
+      } else {
+        seasonResult = "behind";
+      }
+      seasonSummaryText = `あなた: ${myH}安打 ${myHR}本 打率${myAvg.toFixed(3).replace(/^0/, "")} ／ 史実(${age}歳): ${gH}安打 ${gHR}本 打率${gAvg.toFixed(3).replace(/^0/, "")}`;
+    }
+  }
+
+  // Cumulative pace comparison up to current age
+  let ghostCumMain = 0;
+  let myCumMain = 0;
+  let mainLabel = model.isPitcher ? "勝" : "安打";
+  let maxGhostAge = 0;
+  if (model.ghostByAge) {
+    Object.keys(model.ghostByAge).forEach(ak => {
+      const aNum = Number(ak);
+      if (aNum > maxGhostAge) maxGhostAge = aNum;
+      if (aNum <= age) {
+        ghostCumMain += model.isPitcher ? (model.ghostByAge[ak].w || 0) : (model.ghostByAge[ak].h || 0);
+      }
+    });
+  }
+  if (age >= maxGhostAge && model.ghostCareer) {
+    const careerTarget = model.isPitcher ? (model.ghostCareer.w || 0) : (model.ghostCareer.h || 0);
+    if (careerTarget > ghostCumMain) ghostCumMain = careerTarget;
+  }
+  // career1 にはすでに今季分が含まれているため二重加算しない
+  myCumMain = model.isPitcher
+    ? ((p.career1 && p.career1.w) || 0)
+    : ((p.career1 && p.career1.h) || 0);
+  const cumDiff = myCumMain - ghostCumMain;
+  const cumPaceText = `${age}歳時点の通算ペース: ${myCumMain}${mainLabel}（史実 ${ghostCumMain}${mainLabel} 比 ${cumDiff >= 0 ? "+" : ""}${cumDiff}${mainLabel}）`;
+
+  // Check signature historical milestones
+  if (!Array.isArray(st.unlockedMilestones)) st.unlockedMilestones = [];
+  const newlyUnlocked = [];
+  if (Array.isArray(model.milestones)) {
+    const tempP = {
+      ...p,
+      career1: model.isPitcher
+        ? { ...(p.career1 || {}), w: ((p.career1 && p.career1.w) || 0) + (s1.w || 0), so: ((p.career1 && p.career1.so) || 0) + (s1.so || 0) }
+        : { ...(p.career1 || {}), h: ((p.career1 && p.career1.h) || 0) + (s1.h || 0), hr: ((p.career1 && p.career1.hr) || 0) + (s1.hr || 0) }
+    };
+    model.milestones.forEach(ms => {
+      if (!ms || st.unlockedMilestones.includes(ms.id)) return;
+      try {
+        if (typeof ms.check === "function" && ms.check(tempP, s1, titlesWon)) {
+          st.unlockedMilestones.push(ms.id);
+          st.bonusScore = (st.bonusScore || 0) + (ms.bonus || 30000);
+          newlyUnlocked.push(ms);
+        }
+      } catch (e) {}
+    });
+  }
+
+  if (newlyUnlocked.length > 0 || (st.seasonsWon || 0) >= 3) {
+    saveSpecialModeRecord("model", model.id, {
+      beaten: (st.seasonsWon || 0) >= 3 || st.unlockedMilestones.length >= 2,
+      bestSeasonsWon: Math.max((getSpecialModeRecords().models[model.id]?.bestSeasonsWon || 0), st.seasonsWon || 0),
+      milestonesUnlocked: st.unlockedMilestones.length
+    });
+  }
+
+  st.lastComparison = {
+    year: yr,
+    age,
+    modelLabel: model.modelLabel,
+    icon: model.icon,
+    seasonResult,
+    seasonSummaryText,
+    seasonBonus,
+    cumPaceText,
+    cumDiff,
+    newlyUnlocked
+  };
+  return st.lastComparison;
+}
+
+function evaluateScenarioSeasonProgress(p = player, yearPlayed = null, stats1 = null, titlesWon = []) {
+  if (!p || !p.scenarioState || !p.scenarioState.scenarioId) return null;
+  const sc = getCareerScenarioById(p.scenarioState.scenarioId);
+  if (!sc) return null;
+  const st = p.scenarioState;
+  const yr = yearPlayed || p.calendarYear;
+  const s1 = stats1 || p.current1 || {};
+  const seasonsElapsed = Math.max(1, (yr - (st.startYear || yr)) + 1);
+  const yearsLeft = Math.max(0, (sc.maxYears || 5) - seasonsElapsed);
+
+  // Include current season stats in a lightweight view for career totals
+  const tempP = {
+    ...p,
+    career1: p.isPitcher
+      ? { ...(p.career1 || {}), w: ((p.career1 && p.career1.w) || 0) + (s1.w || 0), sv: ((p.career1 && p.career1.sv) || 0) + (s1.sv || 0) }
+      : { ...(p.career1 || {}), h: ((p.career1 && p.career1.h) || 0) + (s1.h || 0), hr: ((p.career1 && p.career1.hr) || 0) + (s1.hr || 0) }
+  };
+
+  let res = { cleared: false, rank: null, pct: 0, detail: "" };
+  try {
+    res = sc.evaluate(tempP, s1, titlesWon) || res;
+  } catch (e) {}
+
+  let newlyCleared = false;
+  if (res.cleared && !st.cleared) {
+    st.cleared = true;
+    st.clearRank = res.rank || "A";
+    st.clearYear = yr;
+    const bonusMap = { S: 80000, A: 50000, B: 30000 };
+    st.bonusScore = (st.bonusScore || 0) + (bonusMap[st.clearRank] || 50000);
+    newlyCleared = true;
+    saveSpecialModeRecord("scenario", sc.id, {
+      cleared: true,
+      bestRank: st.clearRank
+    });
+  } else if (!st.cleared && yearsLeft <= 0 && st.lastEvaluatedYear !== yr) {
+    st.failed = true;
+  }
+  st.lastEvaluatedYear = yr;
+  st.lastProgress = {
+    title: sc.title,
+    icon: sc.icon,
+    goalText: sc.goalText,
+    pct: st.cleared ? 100 : (res.pct || 0),
+    detail: res.detail || "",
+    yearsLeft,
+    cleared: Boolean(st.cleared),
+    clearRank: st.clearRank || null,
+    failed: Boolean(st.failed),
+    newlyCleared
+  };
+  return st.lastProgress;
+}
+
+async function startRealModelCareer(modelId, opts = {}) {
+  const model = getRealPlayerModelById(modelId);
+  if (!model) return;
+  const customName = (opts.customName || "").trim() || model.aliasName;
+  const useRandomTeam = Boolean(opts.randomTeam);
+  const allTeamKeys = typeof teamsData !== "undefined" ? Object.keys(teamsData) : [model.teamKey];
+  const chosenTeamKey = useRandomTeam
+    ? allTeamKeys[Math.floor(Math.random() * allTeamKeys.length)]
+    : model.teamKey;
+
+  if (typeof amateur !== "undefined" && amateur) {
+    amateur.backgroundHistory = model.backgroundHistory || "高卒";
+    amateur.seasonRecords = [];
+  }
+
+  const posInfo = (typeof posData !== "undefined" && posData[model.posKey])
+    ? posData[model.posKey]
+    : ((typeof positionData !== "undefined" && positionData[model.posKey])
+      ? positionData[model.posKey]
+      : { name: model.isPitcher ? "先発投手" : "野手", uzrAdj: 0 });
+
+  const baseStats = { ...model.stats };
+  const basePotentials = { ...model.potentials };
+  if (model.isPitcher) {
+    if (typeof baseStats.recovery !== "number") baseStats.recovery = 60;
+    if (typeof baseStats.defense !== "number") baseStats.defense = 55;
+    if (typeof basePotentials.recovery !== "number") basePotentials.recovery = 88;
+    if (typeof basePotentials.defense !== "number") basePotentials.defense = 78;
+  }
+  const growthRates = {};
+  Object.keys(baseStats).forEach(k => { growthRates[k] = 1.05; });
+
+  player = {
+    name: customName,
+    nationality: "JPN",
+    homeCountry: "JP",
+    eraId: model.eraId || "HISTORIC_1985",
+    isPitcher: Boolean(model.isPitcher),
+    posKey: model.posKey,
+    posName: posInfo.name || model.posKey,
+    posUzrAdj: typeof posInfo.uzrAdj === "number" ? posInfo.uzrAdj : 0,
+    throws: model.throws || "R",
+    bats: model.bats || "R",
+    batHand: model.bats || "R",
+    pitcherRole: model.isPitcher ? "SP" : null,
+    pitchForm: "THREE_QUARTER",
+    formSwitchAdaptYears: 0,
+    typeKey: model.isPitcher ? "ace" : "balanced",
+    type: model.typeLabel || "レジェンドモデル",
+    weaknessKey: "none",
+    weaknessName: "標準（弱点なし）",
+    subPositions: [],
+    isGenius: true,
+    growthRates,
+    growthSpeedMult: 1.08,
+    injuryResilience: model.injuryResilience || "A",
+    stats: baseStats,
+    potentials: basePotentials,
+    isIkusei: Boolean(model.isIkusei),
+    uniformNumber: model.uniformNumber,
+    agentPolicy: "BALANCED",
+    hadNonMoneyAgent: true,
+    growthCurve: (typeof curveData !== "undefined" && model.growthCurve && curveData[model.growthCurve]) ? model.growthCurve : "normal",
+    platoonProfile: !model.isPitcher
+      ? (typeof generateBatterPlatoonProfile === "function"
+        ? generateBatterPlatoonProfile(model.bats || "R")
+        : { type: "BALANCED", label: "標準", vsLMod: 0, vsRMod: 0 })
+      : null,
+    signaturePitch: null,
+    hiddenPotential: "NONE",
+    seasonHighlights: [],
+    createdVersion: typeof APP_VERSION !== "undefined" ? APP_VERSION : null,
+    ...(typeof createEmptyTwoWayState === "function" ? createEmptyTwoWayState() : {}),
+    ghostModeState: {
+      modelId: model.id,
+      modelLabel: model.modelLabel,
+      icon: model.icon,
+      seasonsWon: 0,
+      seasonsTotal: 0,
+      unlockedMilestones: [],
+      bonusScore: 0,
+      lastComparison: null
+    }
+  };
+  if (player.isPitcher && typeof getSignaturePitch === "function") {
+    player.signaturePitch = getSignaturePitch(player);
+  }
+  if (typeof generateDeclineProfile === "function") {
+    player.declineProfile = generateDeclineProfile(Boolean(player.isPitcher));
+  }
+  if (typeof normalizeTwoWayAndConvertFields === "function") {
+    normalizeTwoWayAndConvertFields(player);
+  }
+
+  if (typeof setupProScreenAndBaseState === "function") {
+    setupProScreenAndBaseState({
+      startAge: model.startAge,
+      teamKey: chosenTeamKey,
+      salary: model.initSalary,
+      signBonus: model.signBonus,
+      trust: 62,
+      fanSupport: 58,
+      leagueMode: "NPB",
+      contractYears: 0,
+      draftRank: model.draftRank
+    });
+  }
+  player.calendarYear = model.startCalendarYear;
+  player.uniformNumber = model.uniformNumber;
+  player.isIkusei = Boolean(model.isIkusei);
+  if (model.isTwoWay) {
+    const bStats = model.batStats ? { ...model.batStats } : { contact: 50, power: 62, eye: 48, speed: 60, arm: 68, defense: 48 };
+    const bPots = model.batPotentials ? { ...model.batPotentials } : { contact: 92, power: 99, eye: 94, speed: 94, arm: 96, defense: 78 };
+    player.hiddenBatterProfile = {
+      tier: "S",
+      revealed: true,
+      preferredPosKey: "OF",
+      batTypeKey: "slugger",
+      baseStats: bStats,
+      potentials: bPots
+    };
+    if (typeof activateMidCareerTwoWay === "function") {
+      activateMidCareerTwoWay(player, { origin: "CREATION" });
+    }
+    player.twoWayStartYear = player.calendarYear;
+    if (!player.twoWayBatCurrent1 && typeof createStatObject === "function") player.twoWayBatCurrent1 = createStatObject(false);
+    if (!player.twoWayBatCareer1 && typeof createStatObject === "function") player.twoWayBatCareer1 = createStatObject(false);
+  }
+
+  ["createScreen", "startScreen", "amateurScreen", "retirementScreen"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  });
+  const gameEl = document.getElementById("gameScreen");
+  if (gameEl) gameEl.style.display = "block";
+
+  if (typeof recordCareerHighlight === "function") {
+    recordCareerHighlight(`${model.icon} 【なりきりIF開始】${model.modelLabel}（${model.startCalendarYear}年・${getEraTeamName(chosenTeamKey, model.startCalendarYear)}）`);
+  }
+  if (typeof saveGameState === "function") saveGameState("pro");
+  if (typeof updateUI === "function") updateUI();
+
+  if (typeof showAlertModal === "function") {
+    await showAlertModal(
+      `${model.icon} なりきりIF：${model.modelLabel} スタート！`,
+      `<div style="line-height:1.65;">
+        <p style="margin:0 0 8px;"><b>${customName}</b>（${model.startCalendarYear}年 / ${getEraTeamName(chosenTeamKey, model.startCalendarYear)} / 背番号#${model.uniformNumber}）として伝説のキャリアを歩み始めます。</p>
+        <p style="margin:0 0 8px; font-size:13px; color:#334155;">${model.tagline}</p>
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:8px 10px; font-size:12.5px;">
+          <b>👻 史実ゴースト目標：</b>${model.ghostCareer.label}<br>
+          毎オフ、同年齢の史実成績との比較と限定マイルストーン達成でボーナススコアを獲得できます！
+        </div>
+      </div>`
+    );
+  }
+}
+
+async function startCareerScenario(scenarioId, opts = {}) {
+  const sc = getCareerScenarioById(scenarioId);
+  if (!sc) return;
+  const customName = (opts.customName || "").trim() || sc.aliasName;
+  const posInfo = (typeof posData !== "undefined" && posData[sc.posKey])
+    ? posData[sc.posKey]
+    : ((typeof positionData !== "undefined" && positionData[sc.posKey])
+      ? positionData[sc.posKey]
+      : { name: sc.isPitcher ? "先発投手" : "野手", uzrAdj: 0 });
+
+  if (typeof amateur !== "undefined" && amateur) {
+    amateur.backgroundHistory = "高卒";
+    amateur.seasonRecords = [];
+  }
+
+  const baseStats = { ...sc.stats };
+  const basePotentials = { ...sc.potentials };
+  if (sc.isPitcher) {
+    if (typeof baseStats.recovery !== "number") baseStats.recovery = 62;
+    if (typeof baseStats.defense !== "number") baseStats.defense = 56;
+    if (typeof basePotentials.recovery !== "number") basePotentials.recovery = 84;
+    if (typeof basePotentials.defense !== "number") basePotentials.defense = 76;
+  }
+  const growthRates = {};
+  Object.keys(baseStats).forEach(k => { growthRates[k] = 1.0; });
+
+  player = {
+    name: customName,
+    nationality: "JPN",
+    homeCountry: "JP",
+    eraId: "MODERN_2026",
+    isPitcher: Boolean(sc.isPitcher),
+    posKey: sc.posKey,
+    posName: posInfo.name || sc.posKey,
+    posUzrAdj: typeof posInfo.uzrAdj === "number" ? posInfo.uzrAdj : 0,
+    throws: sc.throws || "R",
+    bats: sc.bats || "R",
+    batHand: sc.bats || "R",
+    pitcherRole: sc.isPitcher ? "SP" : null,
+    pitchForm: "THREE_QUARTER",
+    formSwitchAdaptYears: 0,
+    typeKey: sc.isPitcher ? "ace" : "balanced",
+    type: "分岐点シナリオ",
+    weaknessKey: "none",
+    weaknessName: "標準（弱点なし）",
+    subPositions: [],
+    isGenius: false,
+    growthRates,
+    growthSpeedMult: 1.0,
+    injuryResilience: "B",
+    stats: baseStats,
+    potentials: basePotentials,
+    isIkusei: Boolean(sc.isIkusei),
+    uniformNumber: sc.uniformNumber,
+    agentPolicy: "BALANCED",
+    hadNonMoneyAgent: true,
+    growthCurve: "normal",
+    platoonProfile: !sc.isPitcher
+      ? (typeof generateBatterPlatoonProfile === "function"
+        ? generateBatterPlatoonProfile(sc.bats || "R")
+        : { type: "BALANCED", label: "標準", vsLMod: 0, vsRMod: 0 })
+      : null,
+    signaturePitch: null,
+    hiddenPotential: "NONE",
+    seasonHighlights: [],
+    createdVersion: typeof APP_VERSION !== "undefined" ? APP_VERSION : null,
+    ...(typeof createEmptyTwoWayState === "function" ? createEmptyTwoWayState() : {}),
+    scenarioState: {
+      scenarioId: sc.id,
+      title: sc.title,
+      icon: sc.icon,
+      startYear: 2026,
+      maxYears: sc.maxYears || 5,
+      cleared: false,
+      clearRank: null,
+      failed: false,
+      bonusScore: 0,
+      lastProgress: null
+    }
+  };
+  if (player.isPitcher && typeof getSignaturePitch === "function") {
+    player.signaturePitch = getSignaturePitch(player);
+  }
+  if (typeof generateDeclineProfile === "function") {
+    player.declineProfile = generateDeclineProfile(Boolean(player.isPitcher));
+  }
+  if (typeof normalizeTwoWayAndConvertFields === "function") {
+    normalizeTwoWayAndConvertFields(player);
+  }
+
+  if (typeof setupProScreenAndBaseState === "function") {
+    setupProScreenAndBaseState({
+      startAge: sc.age,
+      teamKey: sc.teamKey,
+      salary: sc.salary,
+      signBonus: 0,
+      trust: sc.id === "farm_king_awakening" ? 38 : 65,
+      fanSupport: 65,
+      leagueMode: "NPB",
+      contractYears: 0,
+      draftRank: sc.isIkusei ? "IKUSEI" : 1
+    });
+  }
+  player.calendarYear = 2026;
+  player.age = sc.age;
+  player.proYear = sc.proYear;
+  player.salary = sc.salary;
+  player.totalSalary = Math.round(sc.salary * Math.max(2, sc.proYear * 0.5));
+  player.uniformNumber = sc.uniformNumber;
+  player.isIkusei = Boolean(sc.isIkusei);
+  player.faTotalDays = sc.faTotalDays || 0;
+  player.overseasFaDays = sc.overseasFaDays || 0;
+  player.hasDomesticFA = Boolean(sc.hasDomesticFA);
+  player.hasOverseasFA = Boolean(sc.hasOverseasFA);
+  player.career1 = { ...createStatObject(sc.isPitcher), ...(sc.seedCareer1 || {}) };
+  player._scenarioStartHistLen = 0;
+
+  ["createScreen", "startScreen", "amateurScreen", "retirementScreen"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  });
+  const gameEl = document.getElementById("gameScreen");
+  if (gameEl) gameEl.style.display = "block";
+
+  if (typeof recordCareerHighlight === "function") {
+    recordCareerHighlight(`${sc.icon} 【分岐点シナリオ開始】${sc.title}（${sc.age}歳・プロ${sc.proYear}年目）`);
+  }
+  if (typeof saveGameState === "function") saveGameState("pro");
+  if (typeof updateUI === "function") updateUI();
+
+  if (typeof showAlertModal === "function") {
+    await showAlertModal(
+      `${sc.icon} 分岐点シナリオ：${sc.title}`,
+      `<div style="line-height:1.65;">
+        <p style="margin:0 0 8px;"><b>${customName}</b>（${sc.age}歳・プロ${sc.proYear}年目 / ${getEraTeamName(sc.teamKey, 2026)} / 年俸${sc.salary}万）のキャリア途中から乗っ取ります！</p>
+        <p style="margin:0 0 8px; font-size:13px; color:#334155;">${sc.premise}</p>
+        <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:8px 10px; font-size:12.5px;">
+          <b>🎯 クリア条件（${sc.maxYears}年以内）：</b>${sc.clearLabel}<br>
+          <b>⭐ Sランク条件：</b>${sc.sRankLabel}
+        </div>
+      </div>`
+    );
+  }
 }
