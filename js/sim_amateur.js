@@ -1574,13 +1574,13 @@ function getDraftSnubInfo(scoutPt, bgLabel = "高卒", candidateAge = null, opti
     prob = 0.04;
   } else if (pt >= 35) {
     rankLabel = "C";
-    prob = 0.12;
+    prob = 0.16;
   } else if (pt >= 20) {
     rankLabel = "D";
-    prob = 0.25;
+    prob = 0.48;
   } else if (pt >= 12) {
     rankLabel = "E";
-    prob = bgLabel.includes("社会人") ? 0.72 : 0.55;
+    prob = bgLabel.includes("社会人") ? 0.82 : 0.78;
   }
 
   if (bgLabel.includes("独立")) {
@@ -2383,7 +2383,7 @@ function buildAmateurDecisionChoices(stage, p = player, a = amateur) {
     choices.push({ action: "pro_college_cap3", title: "📄 3位以内縛りでプロ志望届（日本人枠）", subtitle: "4位以下・指名漏れ時は超名門社会人へ入社", color: "#e53e3e" });
     choices.push({ action: "pro_college_declined_corp", title: "🔥 内定辞退・プロ一本（全順位・育成OK）", subtitle: "退路を断ちプロ入りに懸ける", color: "#dd6b20" });
     choices.push({ action: "corp_offer_meimon", title: "🏢 超名門社会人へそのまま就職", subtitle: "安定待遇＋2年後に再度ドラフト挑戦可", color: "#2b6cb0" });
-  } else if (colEval >= 20) {
+  } else if (colEval >= 25) {
     headerDesc = "🏭 <b>中堅社会人</b>から内定オファーが届いています。";
     choices.push({ action: "pro_college_cap6", title: "📄 支配下縛りでプロ志望届（日本人枠）", subtitle: "育成指名・漏れ時は中堅社会人へ入社", color: "#e53e3e" });
     choices.push({ action: "pro_college_declined_corp", title: "🔥 内定辞退・プロ一本（育成OK）", subtitle: "育成枠も含めてプロ入りを目指す", color: "#dd6b20" });
@@ -2854,8 +2854,9 @@ async function resumeAmateurFromSavedStage() {
       const savedIndYr = (typeof amateur.currentYearInStage === "number" && amateur.currentYearInStage > 0)
         ? amateur.currentYearInStage
         : indRecsCount;
+      const isCorpInd = recs.some(r => r && r.category === "社会人野球");
       const isColInd = recs.some(r => r && r.category === "大学野球");
-      const indLabel = amateur.indieLabel || (isColInd ? "大卒独立L" : "高卒独立L");
+      const indLabel = amateur.indieLabel || (isCorpInd ? "社会人独立L" : (isColInd ? "大卒独立L" : "高卒独立L"));
       const baseStartAge = (typeof amateur.indieStartAge === "number")
         ? amateur.indieStartAge
         : Math.max(18, lastAge - savedIndYr);
@@ -3100,20 +3101,20 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
 
   const collegeProfile = collegeCountry === "KR"
     ? (collegeTier === "MEIMON"
-      ? { teamLabel: "ソウル名門大学(Uリーグ)", reqShift: 3, scoutMult: 1.25 * generalGrowthMult, growthBonus: 1, titleNeedBonus: 0 }
+      ? { teamLabel: "ソウル名門大学(Uリーグ)", reqShift: 3, scoutMult: 1.05 * generalGrowthMult, growthBonus: 1, titleNeedBonus: 0 }
       : (collegeTier === "SHINKO_2YR"
         ? { teamLabel: "2年制専門・サイバー大", reqShift: -3, scoutMult: 0.85 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 4 }
         : { teamLabel: "地方4年制大学(Uリーグ)", reqShift: 0, scoutMult: 1.00 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 }))
     : (collegeCountry === "TW"
       ? (collegeTier === "MEIMON"
-        ? { teamLabel: "UBL公開一級・体育名門", reqShift: 3, scoutMult: 1.25 * generalGrowthMult, growthBonus: 1, titleNeedBonus: 0 }
+        ? { teamLabel: "UBL公開一級・体育名門", reqShift: 3, scoutMult: 1.05 * generalGrowthMult, growthBonus: 1, titleNeedBonus: 0 }
         : (collegeTier === "SHINKO"
-          ? { teamLabel: "UBL公開二級・一般大", reqShift: -4, scoutMult: 0.75 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 5 }
+          ? { teamLabel: "UBL公開二級・一般大", reqShift: -4, scoutMult: 0.88 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 5 }
           : { teamLabel: "UBL公開一級・中堅大", reqShift: 0, scoutMult: 1.00 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 }))
       : (collegeTier === "MEIMON"
-        ? { teamLabel: "名門大学(東都1部級)", reqShift: 5, scoutMult: 1.25 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 }
+        ? { teamLabel: "名門大学(東都1部級)", reqShift: 5, scoutMult: 1.05 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 }
         : (collegeTier === "SHINKO"
-          ? { teamLabel: "新興大学(地方2部)", reqShift: -4, scoutMult: 0.68 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 3 }
+          ? { teamLabel: "新興大学(地方2部)", reqShift: -4, scoutMult: 0.88 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 4 }
           : { teamLabel: "中堅大学(地方1部)", reqShift: 0, scoutMult: 1.00 * generalGrowthMult, growthBonus: 0, titleNeedBonus: 0 })));
   amateur.collegeTeamLabel = collegeProfile.teamLabel;
 
@@ -3122,7 +3123,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   const statBonus = Math.max(-0.10, Math.min(0.15, (avgStat - 45) * 0.008));
   const perfRoll = Math.random() + scoutBonus + statBonus;
 
-  const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor(hsScoutPt * 0.90);
+  const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor(hsScoutPt * 0.72);
   const colActionEl = document.getElementById("amatActionArea");
   if (colActionEl) colActionEl.innerHTML = "";
   const colPhaseEl = document.getElementById("amatPhaseTitle");
@@ -3134,7 +3135,18 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   let addPt = 0;
   let collegeMsg = "";
 
-  const isMiracleBreakout = perfRoll < 0.90 && Math.random() < 0.03;
+  if (resolvedStartYear === 1) {
+    amateur.collegeEntryAvg = avgStat;
+  }
+  const entryAvg = (typeof amateur.collegeEntryAvg === "number") ? amateur.collegeEntryAvg : avgStat;
+  const gCurve = player.growthCurve || "normal";
+  const baseBreakoutProb = gCurve === "super_late" ? 0.14
+    : (gCurve === "late" ? 0.10
+      : (gCurve === "normal" ? 0.07
+        : (gCurve === "steady" ? 0.06 : 0.02)));
+  const shinkoBreakoutBonus = collegeTier === "SHINKO" ? 0.02 : 0;
+  const colBreakoutProb = Math.min(0.16, baseBreakoutProb + shinkoBreakoutBonus);
+  const isMiracleBreakout = perfRoll < 0.90 && Math.random() < colBreakoutProb;
   if (perfRoll >= 0.90 || isMiracleBreakout) {
     mainMin = 7 + collegeProfile.growthBonus; mainSpan = 5; subMin = 4; subSpan = 4; potBonusProb = 0.50;
     addPt = Math.round((22 + Math.floor(Math.random() * 9)) * collegeProfile.scoutMult);
@@ -3147,7 +3159,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
   }
 
   // 4年間の成長総量を決定し、1年次〜4年次にかけて毎年段階的に成長させる
-  const colCurveMult = getAmateurGrowthCurveMult(player, "COLLEGE");
+  const rawColCurveMult = getAmateurGrowthCurveMult(player, "COLLEGE");
+  const colCurveMult = isMiracleBreakout ? Math.min(1.10, rawColCurveMult) : rawColCurveMult;
   const totalGains = {};
   keys.forEach(k => {
     const isMain = mainKeys.includes(k);
@@ -3194,7 +3207,10 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     const divShift = relegatedTo2ndDiv ? -2 : 0;
     const yearReqShift = collegeProfile.reqShift + gradeWall + tokutaiRelief + divShift;
 
-    const yearPerf = Math.max(0.15, Math.min(1.15, perfRoll * (0.68 + cy * 0.09) + (Math.random() * 0.16 - 0.08)));
+    const curColAvg = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+    const colGrownDelta = Math.max(0, curColAvg - entryAvg);
+    const growthPerfBoost = Math.min(0.18, Math.max(0, (colGrownDelta - 5) * 0.014));
+    const yearPerf = Math.max(0.15, Math.min(1.15, perfRoll * (0.68 + cy * 0.09) + growthPerfBoost + (Math.random() * 0.16 - 0.08)));
     const activeTeamLabel = relegatedTo2ndDiv
       ? collegeProfile.teamLabel.replace("1部", "2部")
       : (collegeTier === "SHINKO" && promotedTo1stDiv
@@ -3216,10 +3232,12 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     // 実戦出場ベースの成長連動（レギュラーは実戦で伸び、名門ベンチ外は停滞）
     if (uRatio >= 0.70) {
       let repBonusCount = 0;
-      const isSuperYear = uRatio >= 0.88 && yearPerf >= 0.80;
+      const isSuperYear = collegeTier === "SHINKO"
+        ? (uRatio >= 0.82 && yearPerf >= 0.74)
+        : (uRatio >= 0.88 && yearPerf >= 0.80);
       if (collegeTier === "MEIMON") repBonusCount = 2;
       else if (collegeTier === "CHUKEN") repBonusCount = 1;
-      else if (collegeTier === "SHINKO") repBonusCount = isSuperYear ? 3 : (promotedTo1stDiv ? 2 : 0);
+      else if (collegeTier === "SHINKO") repBonusCount = (isSuperYear || promotedTo1stDiv) ? 2 : 1;
       for (let ri = 0; ri < repBonusCount; ri++) {
         const rk = keys[Math.floor(Math.random() * keys.length)];
         if ((s[rk] || 0) < 100) {
@@ -3230,7 +3248,7 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
       if (collegeTier === "SHINKO" && isSuperYear && player.potentials) {
         const pk = mainKeys[Math.floor(Math.random() * mainKeys.length)];
         const capPk = typeof getWeaknessPotentialCap === "function" ? getWeaknessPotentialCap(player, pk, { baseCap: 100 }) : 100;
-        player.potentials[pk] = Math.min(capPk, (player.potentials[pk] || 60) + 2);
+        player.potentials[pk] = Math.min(capPk, (player.potentials[pk] || 60) + 1);
       }
     } else if (uRatio < 0.20 && collegeTier === "MEIMON") {
       const rk = keys[Math.floor(Math.random() * keys.length)];
@@ -3263,8 +3281,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     let yearEventNote = "";
     // 中堅大（CHUKEN）および台湾UBL公開二級（SHINKO）限定：2・3年秋の1部・2部入替戦（昇格勝利／2部降格）
     if ((collegeTier === "CHUKEN" || collegeTier === "SHINKO") && (cy === 2 || cy === 3)) {
-      const promoPerfBar = collegeTier === "SHINKO" ? 0.85 : 0.70;
-      const promoUsageBar = collegeTier === "SHINKO" ? 0.75 : 0.60;
+      const promoPerfBar = collegeTier === "SHINKO" ? 0.70 : 0.70;
+      const promoUsageBar = collegeTier === "SHINKO" ? 0.65 : 0.60;
       if (collegeTier === "CHUKEN" && !relegatedTo2ndDiv && yearPerf < 0.36 && Math.random() < 0.45) {
         relegatedTo2ndDiv = true;
         const relDrop = 3 + Math.floor(Math.random() * 2); // -3〜-4pt
@@ -3308,7 +3326,8 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
         recRes.record.avg = (recRes.record.h / Math.max(1, recRes.record.ab)).toFixed(3).replace(/^0/, "");
         recRes.summaryText = `${recRes.record.g}試合(${recRes.roleNote}) 打率${recRes.record.avg} (${recRes.record.ab}-${recRes.record.h}) ${recRes.record.hr}本 ${recRes.record.rbi}打点 ${recRes.record.sb}盗塁 OPS ${recRes.record.ops}`;
       }
-      const natBonus = 5 + Math.floor(Math.random() * 8);
+      const alreadyPlayedNat = amateur.collegeTitles.includes("大学全国大会出場") || amateur.collegeTitles.includes("大学全国大会ベスト4");
+      const natBonus = alreadyPlayedNat ? (3 + Math.floor(Math.random() * 4)) : (5 + Math.floor(Math.random() * 8));
       totalUsageBonusPt += natBonus;
       const natTitle = natBonus >= 10 ? "大学全国大会ベスト4" : "大学全国大会出場";
       if (!recRes.record.titles.includes(natTitle)) recRes.record.titles.push(natTitle);
@@ -3335,19 +3354,17 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
 
     // 所属大学ごとの注目度×出場実績ボーナス（控え・ベンチ外が続くと減点）
     if (collegeTier === "MEIMON") {
-      if (uRatio >= 0.70) totalUsageBonusPt += 2;
-      else if (cy >= 3 && uRatio < 0.40) totalUsageBonusPt -= 4;
+      if (cy >= 3 && uRatio < 0.40) totalUsageBonusPt -= 4;
       else if (cy === 2 && uRatio < 0.25) totalUsageBonusPt -= 2;
     } else if (collegeTier === "CHUKEN") {
       if (cy >= 3 && uRatio < 0.40) totalUsageBonusPt -= 3;
     } else if (collegeTier === "SHINKO") {
-      if (recRes.record.titles.length > 0) totalUsageBonusPt += collegeProfile.titleNeedBonus;
-      if (uRatio >= 0.85 && yearPerf >= 0.82) {
-        const shinkoDomPt = 2 + Math.floor(Math.random() * 2); // +2〜+3pt
+      const leagueOnlyTitles = recRes.record.titles.filter(t => !t.includes("入替戦") && !t.includes("全国大会") && !t.includes("代表"));
+      if (leagueOnlyTitles.length > 0) totalUsageBonusPt += Math.min(2, collegeProfile.titleNeedBonus);
+      if (!promotedTo1stDiv && uRatio >= 0.75 && yearPerf >= 0.72) {
+        const shinkoDomPt = 3 + Math.floor(Math.random() * 2); // +3〜+4pt
         totalUsageBonusPt += shinkoDomPt;
-        const domLabel = promotedTo1stDiv
-          ? "昇格組の主軸として注目"
-          : (collegeCountry === "TW" ? "公開二級の隠し玉として注目" : "地方2部の隠し玉として注目");
+        const domLabel = collegeCountry === "TW" ? "公開二級の隠し玉として注目" : "地方2部の隠し玉として注目";
         yearEventNote += `\n✨【${domLabel}】圧倒的な活躍がスカウトの目に留まり評価+${shinkoDomPt}pt！`;
       }
       if (cy >= 3 && !promotedTo1stDiv && (uRatio < 0.70 || yearPerf < 0.55)) {
@@ -3445,6 +3462,22 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
     collegeMsg = `🎓 【${finalCollegeTeamLabel}（${entryFrameLabel}）】の選手層の前にレギュラー定着ならず、苦しい${maxCollegeYears}年間となりました…。`;
   }
 
+  if (upperYearsRegularCount >= 1) {
+    const endColAvg = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+    const finalGrownDelta = Math.max(0, endColAvg - entryAvg);
+    const maxColStat = keys.reduce((mx, k) => Math.max(mx, s[k] || 0), 0);
+    const growthEvalBonus = finalGrownDelta >= 18 ? 6 : (finalGrownDelta >= 13 ? 4 : (finalGrownDelta >= 9 ? 2 : 0));
+    const toolEvalBonus = maxColStat >= 74 ? 4 : (maxColStat >= 66 ? 2 : 0);
+    const gradBonusCap = (perfRoll >= 0.90 || isMiracleBreakout) ? 4 : 6;
+    const gradCombinedBonus = Math.min(gradBonusCap, growthEvalBonus + toolEvalBonus);
+    if (gradCombinedBonus > 0) {
+      totalUsageBonusPt += gradCombinedBonus;
+      const bonusReasons = [];
+      if (growthEvalBonus > 0) bonusReasons.push(`大学での急成長(+${Math.round(finalGrownDelta)})`);
+      if (toolEvalBonus > 0) bonusReasons.push(`際立つ一芸ツール(最大${Math.round(maxColStat)})`);
+      logAmateur(`🌟 【大学成長・素質評価ボーナス】レギュラー定着に加え${bonusReasons.join("・")}がスカウト陣に高く評価され、ドラフト評価+${gradCombinedBonus}pt！`);
+    }
+  }
   amateur.isFourYearCollegeGrad = (maxCollegeYears === 4);
   amateur.scoutPoint = Math.max(10, carryPt + accumulatedRolePt + totalUsageBonusPt);
   await maybeTriggerAmateurStealEvent("COLLEGE", { tier: collegeTier });
@@ -3501,14 +3534,14 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
 
   const corpProfile = isTwCorp
     ? (corpTier === "MEIMON"
-      ? { teamLabel: "合作金庫・台湾電力(公営名門)", reqShift: 3, scoutMult: 1.25, growthMinAdj: 1, growthSpan: 5, titleNeedBonus: 0 }
+      ? { teamLabel: "合作金庫・台湾電力(公営名門)", reqShift: 3, scoutMult: 1.12, growthMinAdj: 1, growthSpan: 5, titleNeedBonus: 0 }
       : (corpTier === "CLUB"
-        ? { teamLabel: "民間成棒・クラブ", reqShift: -4, scoutMult: 0.75, growthMinAdj: -1, growthSpan: 3, titleNeedBonus: 3 }
+        ? { teamLabel: "民間成棒・クラブ", reqShift: -4, scoutMult: 0.79, growthMinAdj: 0, growthSpan: 3, titleNeedBonus: 3 }
         : { teamLabel: "城市隊(自治体成棒)", reqShift: 0, scoutMult: 1.00, growthMinAdj: 0, growthSpan: 4, titleNeedBonus: 0 }))
     : (corpTier === "MEIMON"
-      ? { teamLabel: "超名門社会人", reqShift: 4, scoutMult: 1.25, growthMinAdj: 1, growthSpan: 5, titleNeedBonus: 0 }
+      ? { teamLabel: "超名門社会人", reqShift: 4, scoutMult: 1.12, growthMinAdj: 1, growthSpan: 5, titleNeedBonus: 0 }
       : (corpTier === "CLUB"
-        ? { teamLabel: "クラブ・新興社会人", reqShift: -4, scoutMult: 0.72, growthMinAdj: -1, growthSpan: 3, titleNeedBonus: 3 }
+        ? { teamLabel: "クラブ・新興社会人", reqShift: -4, scoutMult: 0.78, growthMinAdj: 0, growthSpan: 3, titleNeedBonus: 3 }
         : { teamLabel: "中堅社会人", reqShift: 1, scoutMult: 1.00, growthMinAdj: 0, growthSpan: 4, titleNeedBonus: 0 }));
   amateur.corpTier = corpTier;
   amateur.corpYears = years;
@@ -3543,7 +3576,8 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
 
   if (!Array.isArray(amateur.seasonRecords)) amateur.seasonRecords = [];
   const startCorpAge = draftAge - years + 1;
-  const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor((amateur.scoutPoint || 0) * 0.85);
+  const carryRate = label.includes("高卒") ? 0.68 : 0.78;
+  const carryPt = resolvedStartYear > 1 ? (amateur.scoutPoint || 20) : Math.floor((amateur.scoutPoint || 0) * carryRate);
   const endAvgEst = keys.reduce((acc, k) => acc + Math.min(100, (s[k] || 0) + corpGains[k]), 0) / keys.length;
   const perfRoll = Math.random() + Math.max(-0.15, (endAvgEst - 55) * 0.01);
 
@@ -3669,7 +3703,8 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
     }
 
     if (qualifiedDome) {
-      const domeRoll = Math.random() + (corpTier === "MEIMON" ? 0.18 : (corpTier === "CHUKEN" ? 0.05 : -0.10)) + (yrPerf - 0.5) * 0.35;
+      const domeTeamMod = isReinforcement ? 0.08 : (corpTier === "MEIMON" ? 0.18 : (corpTier === "CHUKEN" ? 0.05 : -0.10));
+      const domeRoll = Math.random() + domeTeamMod + (yrPerf - 0.5) * 0.35;
       let domeStage = "初戦敗退";
       let rawDomePt = 2;
       if (domeRoll >= 0.98) { domeStage = "優勝（黒獅子旗）"; rawDomePt = 5; }
@@ -3708,7 +3743,8 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
 
     // ② 秋の社会人野球日本選手権大会（企業チーム MEIMON / CHUKEN 限定・レギュラー格のみ評価）
     if ((corpTier === "MEIMON" || corpTier === "CHUKEN") && yrPerf >= 0.74 && uRatio >= 0.70) {
-      const champBonus = 4 + Math.floor(Math.random() * 5); // +4〜+8pt
+      const alreadyChamp = amateur.corpTitles.includes("日本選手権優秀選手") || amateur.corpTitles.includes("日本選手権出場活躍");
+      const champBonus = alreadyChamp ? (2 + Math.floor(Math.random() * 3)) : (4 + Math.floor(Math.random() * 5)); // 初回+4〜+8pt、2回目以降+2〜+4pt
       totalCorpTournamentBonus += champBonus;
       const champTitle = champBonus >= 7 ? "日本選手権優秀選手" : "日本選手権出場活躍";
       if (!recRes.record.titles.includes(champTitle)) recRes.record.titles.push(champTitle);
@@ -3723,13 +3759,18 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
     amateur.seasonRecords.push(recRes.record);
 
     if (corpTier === "MEIMON") {
-      if (uRatio >= 0.70) totalCorpTournamentBonus += 2;
-      else if (uRatio < 0.40) totalCorpTournamentBonus -= 4;
+      if (y >= 2 && uRatio >= 0.70) totalCorpTournamentBonus += 1;
+      else if (uRatio < 0.40) totalCorpTournamentBonus -= 5;
+      else if (y === years && uRatio < 0.70) totalCorpTournamentBonus -= 4; // 解禁年までにレギュラー定着できず伸び悩み
     } else if (corpTier === "CHUKEN") {
-      if (uRatio < 0.40) totalCorpTournamentBonus -= 3;
+      if (uRatio < 0.40) totalCorpTournamentBonus -= 4;
+      else if (y === years && uRatio < 0.70) totalCorpTournamentBonus -= 3;
     } else if (corpTier === "CLUB") {
       if (recRes.record.titles.length > 0) totalCorpTournamentBonus += corpProfile.titleNeedBonus;
       else if (uRatio < 0.70) totalCorpTournamentBonus -= 2;
+    }
+    if (y === years && corpRegularYearsCount === 0) {
+      totalCorpTournamentBonus -= (isHsEntry ? 6 : 4);
     }
     amateur.scoutPoint = Math.max(10, carryPt + accumulatedCorpRolePt + totalCorpTournamentBonus);
 

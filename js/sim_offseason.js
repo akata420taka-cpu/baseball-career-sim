@@ -7704,7 +7704,7 @@ async function wrapUpJpIndieSeason(isVoluntaryRetire = false) {
     indTitles.forEach(t => { if (Array.isArray(amateur.indTitles) && !amateur.indTitles.includes(t)) amateur.indTitles.push(t); });
 
     const proEntryAge = agePlayed + 1;
-    const labelA = amateur.backgroundHistory && amateur.backgroundHistory.includes("大卒") ? "大卒独立L" : "高卒独立L";
+    const labelA = amateur.backgroundHistory && amateur.backgroundHistory.includes("社会人") ? "社会人独立L" : (amateur.backgroundHistory && amateur.backgroundHistory.includes("大卒") ? "大卒独立L" : "高卒独立L");
     const effPt = isLowLg
       ? (isLowLgSuperDom ? Math.min(80, amateur.scoutPoint + 6) : Math.max(10, Math.min(24, amateur.scoutPoint - 18)))
       : amateur.scoutPoint;
