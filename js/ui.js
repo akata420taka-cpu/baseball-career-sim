@@ -11511,7 +11511,12 @@ function formatDeveloperDebugDumpText(p, ama) {
   lines.push(`- 選手名: ${p.name || "-"} / 国籍: ${p.nationality || "-"} / 年齢: ${p.age ?? "-"}歳 / プロ${p.proYear ?? "-"}年目 (${p.calendarYear ?? "-"}年)${_dumpEraTxt}`);
   const dumpLeague = p.leagueMode || p.lastRecordedLeagueMode || p.league || "-";
   const dumpTeam = p.teamName || p.team || p.teamKey || "-";
-  lines.push(`- 所属: ${dumpLeague} / ${dumpTeam} / 背番号: #${p.uniformNumber ?? "-"} (旧: ${p.previousUniformNumber ?? "-"}) / 育成: ${Boolean(p.isIkusei)} / 引退: ${Boolean(p.isRetired)}`);
+  const lastHistYr = Array.isArray(p.history) && p.history.length > 0 ? (p.history[p.history.length - 1]?.year || 0) : 0;
+  const retiredAfterIndie = Boolean(p.isRetired && p.hadIndieExperience && lastHistYr > 0 && (p.calendarYear || 0) > lastHistYr);
+  const dumpAffilText = retiredAfterIndie
+    ? `独立リーグ等で引退（最終プロ所属: ${dumpLeague} / ${dumpTeam} #${p.uniformNumber ?? "-"}・${lastHistYr}年）`
+    : `${dumpLeague} / ${dumpTeam} / 背番号: #${p.uniformNumber ?? "-"} (旧: ${p.previousUniformNumber ?? "-"})`;
+  lines.push(`- 所属: ${dumpAffilText} / 育成: ${Boolean(p.isIkusei)} / 引退: ${Boolean(p.isRetired)}`);
   lines.push(`- ポジション: ${p.posName || p.pos || "-"} (posKey=${p.posKey || "-"}, subPos=${JSON.stringify(p.subPos || p.subPositions || [])}, pitcherRole=${p.pitcherRole || "-"}, pitchForm=${p.pitchForm || "-"})`);
   const dumpBgHist = p.backgroundHistory || (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory) || "-";
   lines.push(`- 経歴・ドラフト: ${dumpBgHist} / draftRank=${p.draftRank ?? "-"} (initial=${p.initialDraftRank ?? "-"}) / mlbDraft=${p.mlbDraftRound ? `R${p.mlbDraftRound} (#${p.mlbDraftOverall})` : "-"}`);

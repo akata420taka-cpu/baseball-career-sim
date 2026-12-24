@@ -119,6 +119,21 @@ async function startHighSchool(options = {}) {
         maxPotCap = isPhysWeak ? (isGenius ? 62 : 54) : (isGenius ? 76 : 66);
       }
       potentials[key] = Math.min(100, Math.max(initStats[key], minPotFloor, Math.min(maxPotCap, pot)));
+      // 野手の走力・肩力は先天性が高く、アピールポイント・弱点に応じて初期到達率を振り分ける
+      if (!isPitcher && (key === "speed" || key === "arm")) {
+        if (wModVal < 0) {
+          // 弱点（鈍足・守備難の肩など）は引き上げない
+        } else {
+          const isAppealTool = Boolean((tData.guarantee && tData.guarantee.includes(key)) || wModVal >= 5);
+          const toolRatio = isAppealTool
+            ? (key === "speed" ? (0.70 + Math.random() * 0.08) : (0.64 + Math.random() * 0.08))
+            : (key === "speed" ? (0.56 + Math.random() * 0.08) : (0.52 + Math.random() * 0.08));
+          const toolInitTarget = Math.min(82, Math.max(1, Math.min(potentials[key] - 6, Math.round(potentials[key] * toolRatio))));
+          if (toolInitTarget > initStats[key]) {
+            initStats[key] = toolInitTarget;
+          }
+        }
+      }
     });
 
     const curveShift = (initTierObj.tier === "S" || initTierObj.tier === "A")
@@ -3338,7 +3353,9 @@ async function simulateCollege(collegeOpts = {}, startYear = 1) {
 
     // 4年次に実際に主力レギュラー／主戦エースとして高パフォーマンスを発揮した場合のみ大学代表選出
     const colRepTitle = collegeCountry === "TW" ? "台湾大学代表" : (collegeCountry === "KR" ? "韓国大学代表" : "大学日本代表");
-    if (cy === 4 && uRatio >= 0.85 && (perfRoll >= 0.88 || isMiracleBreakout || yearPerf >= 0.92)) {
+    const hasNatStage = amateur.collegeTitles.some(t => t.includes("全国大会"));
+    const canRepByLeague = collegeTier !== "SHINKO" || promotedTo1stDiv || hasNatStage;
+    if (cy === 4 && canRepByLeague && uRatio >= 0.85 && (perfRoll >= 0.88 || isMiracleBreakout || yearPerf >= 0.92)) {
       const isNewRep = !amateur.collegeTitles.includes(colRepTitle);
       if (isNewRep) amateur.collegeTitles.push(colRepTitle);
       if (!recRes.record.titles.includes(colRepTitle)) recRes.record.titles.push(colRepTitle);

@@ -938,8 +938,16 @@ function _buildMlbOfferTermsRaw(lastSeasonStats, lastTitles, customMult = null, 
     (22000 + Math.max(0, avgAbility - 52) * 3400 + (player.fanSupport * 85) + perfBonus + titleBonus) * ageSalaryMult * tierMult * wbcMult * npbRelieverMlbMult
   );
   const relieverFaMarketMult = (isMlbFaMarket && isRelieverMlb) ? (isStrongCloserCreds ? 0.82 : 0.56) : 1.0;
+  const _lastBatOpsMlb = (!player.isPitcher && lastSeasonStats && typeof calcRates === "function")
+    ? (parseFloat(calcRates(lastSeasonStats).ops) || 0)
+    : 0;
+  const _lastBatHrMlb = (!player.isPitcher && lastSeasonStats) ? (lastSeasonStats.hr || 0) : 0;
+  const isVetNonSluggerMlbFa = isMlbFaMarket && !player.isPitcher && (player.age || 25) >= 32 && _lastBatHrMlb < 15 && _lastBatOpsMlb < 0.800;
+  const vetNonSluggerSalMult = isVetNonSluggerMlbFa
+    ? ((player.age || 25) >= 34 ? 0.68 : ((player.age || 25) >= 33 ? 0.74 : 0.82))
+    : 1.0;
   const baseAnnual = isMlbFaMarket
-    ? Math.max(15000, calcMlbMarketAnnualSalary(lastSeasonStats, lastTitles || []) * lowOpsMlbMult * relieverFaMarketMult)
+    ? Math.max(15000, calcMlbMarketAnnualSalary(lastSeasonStats, lastTitles || []) * lowOpsMlbMult * relieverFaMarketMult * vetNonSluggerSalMult)
     : npbBaseAnnual;
   const perfLevel = hasRecentTitles ? 3 : (perfBonus >= 6000 ? 2 : 1);
   const isMlbStayOffer = routeLabel === "MLB残留";
@@ -1610,17 +1618,26 @@ function _buildMlbOfferTermsRaw(lastSeasonStats, lastTitles, customMult = null, 
     if (isNonTenderMove || hasSlumpOrLowSample) {
       years = isNonTenderMove ? 1 : calcOfferContractYears({ age: player.age, avgAbility, perfLevel: 0, minYears: 1, maxYears: 2 });
     } else {
-      const maxMlbYrs = (player.age <= 28 && avgAbility >= 74) ? 10 : ((player.age <= 30 && avgAbility >= 68) ? 8 : 6);
-      const balancedMinYrs = (avgAbility >= 66 && perfLevel >= 2 && player.age <= 34) ? 2 : 1;
+      let maxMlbYrs = (player.age <= 28 && avgAbility >= 74) ? 10 : ((player.age <= 30 && avgAbility >= 68) ? 8 : 6);
+      if (isVetNonSluggerMlbFa && (player.age || 25) >= 33) {
+        maxMlbYrs = Math.min(maxMlbYrs, (player.age || 25) >= 35 ? 2 : 3);
+      }
+      const balancedMinYrs = (avgAbility >= 66 && perfLevel >= 2 && player.age <= 34 && !(isVetNonSluggerMlbFa && (player.age || 25) >= 33)) ? 2 : 1;
       if (offerStyle === "SHORT_HIGH") {
         years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel, minYears: 1, maxYears: 2 });
       } else if (offerStyle === "LONG_STABLE") {
-        years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel, minYears: (player.age <= 33 && perfLevel >= 2) ? 3 : 2, maxYears: maxMlbYrs });
+        const longMinYrs = (isVetNonSluggerMlbFa && (player.age || 25) >= 33)
+          ? ((player.age || 25) >= 35 ? 1 : 2)
+          : ((player.age <= 33 && perfLevel >= 2) ? 3 : 2);
+        years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel, minYears: longMinYrs, maxYears: maxMlbYrs });
       } else {
         years = calcOfferContractYears({ age: player.age, avgAbility, perfLevel, minYears: balancedMinYrs, maxYears: Math.min(7, maxMlbYrs) });
       }
     }
-    const mlbMaxSalaryCap = isRelieverMlb ? (isStrongCloserCreds ? 220000 : 120000) : 600000;
+    let mlbMaxSalaryCap = isRelieverMlb ? (isStrongCloserCreds ? 220000 : 120000) : 600000;
+    if (isVetNonSluggerMlbFa && (player.age || 25) >= 33) {
+      mlbMaxSalaryCap = Math.min(mlbMaxSalaryCap, (player.age || 25) >= 35 ? 220000 : 270000);
+    }
     majorSalary = isNonTenderMove ? Math.max(15000, Math.min(65000, rawEstSalary)) : Math.max(35000, Math.min(mlbMaxSalaryCap, rawEstSalary));
     minorSalary = majorSalary;
     if (years >= 3 && majorSalary >= 220000) {

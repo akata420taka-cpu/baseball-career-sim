@@ -1066,6 +1066,8 @@ function loadGameState() {
       if (typeof p.hasNagataRuleOrigin !== "boolean") p.hasNagataRuleOrigin = false;
       if (typeof p.freshAllStarCount !== "number" || !Number.isFinite(p.freshAllStarCount)) p.freshAllStarCount = 0;
       if (typeof p.farmStep !== "string" || !["SAN_GUN", "NI_GUN"].includes(p.farmStep)) p.farmStep = "NI_GUN";
+      if (typeof p.sanGunYears !== "number" || !Number.isFinite(p.sanGunYears)) p.sanGunYears = 0;
+      if (typeof p._prevSeasonFarmStruggle !== "boolean") p._prevSeasonFarmStruggle = false;
       if (typeof p._farmKingWallDone !== "boolean") p._farmKingWallDone = false;
       if (typeof p._nextSpringCampBoost !== "boolean") p._nextSpringCampBoost = false;
       if (p.initialDraftRank === undefined) {

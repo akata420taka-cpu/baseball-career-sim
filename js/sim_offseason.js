@@ -115,9 +115,9 @@ function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
       releaseProb = 0.35;
       tierLabel = "AVERAGE";
     } else {
-      // 3年目・2軍低迷：同球団育成再契約 20〜35%、見送り 65〜80%
+      // 3年目・2軍低迷（強化練習期間のまま2軍未到達ならさらに厳格化）
       promoProb = 0;
-      releaseProb = 0.72;
+      releaseProb = (p.farmStep === "SAN_GUN") ? 0.85 : 0.72;
       tierLabel = "POOR";
     }
 
@@ -320,10 +320,13 @@ function evaluateOffseasonIkuseiStatus(p = player, farmStats = {}) {
       releaseReasonMsg = `独立リーグから育成入団して${ikYears}年目のオフを迎えましたが支配下昇格には届かず、短期決戦の期限により戦力外通告を受けました。`;
     }
   } else {
-    // DRAFT 1〜2年目（NPB時は保留者名簿自動継続が原則、極度の不振等のみ既存戦力外判定）
+    // DRAFT 1〜2年目（NPB時は保留者名簿自動継続が原則、極度の不振や2年連続2軍未到達は戦力外リスクあり）
     if (ikYears === 2 && !isHighSchool && poorFarm && ovr < 50 && Math.random() < 0.55) {
       shouldRelease = true;
       releaseReasonMsg = `育成${ikYears}年目のシーズン終了後、2軍での成績低迷により球団から戦力外を通告されました。`;
+    } else if (ikYears === 2 && isHighSchool && p.farmStep === "SAN_GUN" && ovr < 42 && Math.random() < 0.30) {
+      shouldRelease = true;
+      releaseReasonMsg = `育成${ikYears}年目を終えても2軍公式戦出場の目処が立たず、球団から戦力外を通告されました。`;
     }
   }
 
@@ -5775,12 +5778,19 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
     const isGoodCatcher = player.posKey === "C" && ((player.stats.defense || 0) >= 56 || ((player.stats.defense || 0) >= 52 && (player.stats.arm || 0) >= 60));
     
     const vetCatcherHeavy = player.posKey === "C" && player.age >= 34 && ((player.career1?.gC || 0) >= 900);
+    const isYoungOffCatcherPoorDef = player.posKey === "C"
+      && player.age >= 24 && player.age <= 31
+      && !isGoodCatcher
+      && (player.weaknessKey === "poorFielding" || (player.stats.defense || 0) < 46 || (player.stats.arm || 0) < 45)
+      && ((lastOps1 >= 0.740 && lastG1 >= 50) || (player.stats.contact || 0) >= 62 || (player.stats.eye || 0) >= 65);
     if (player.posKey === "SS" && ((player.age >= 26 && (player.stats.speed < 50 || player.stats.defense < 50)) || (player.age >= 31 && (player.stats.speed < 62 || player.stats.defense < 62)))) {
       convertProb = player.age >= 31 ? 28 : 25; targetPos = Math.random() < 0.65 ? "3B" : "2B";
     } else if (player.posKey === "2B" && ((player.age >= 26 && player.stats.defense < 45) || (player.age >= 32 && (player.stats.defense < 58 || player.stats.speed < 55)))) {
       convertProb = 25; targetPos = isGoodFielder ? "OF" : (Math.random() < 0.5 ? "1B" : "3B");
     } else if (player.age >= 26 && player.posKey === "3B" && player.stats.defense < 40) {
       convertProb = 20; targetPos = "1B";
+    } else if (isYoungOffCatcherPoorDef) {
+      convertProb = 26; targetPos = (player.stats.speed || 0) >= 50 ? "OF" : "1B";
     } else if (player.posKey === "C" && ((player.age >= 32 && !isGoodCatcher) || vetCatcherHeavy)) {
       convertProb = vetCatcherHeavy ? 24 : 20; targetPos = (player.stats.speed || 0) >= 52 ? "OF" : "1B";
     } else if (player.age >= 26 && player.posKey === "OF" && player.stats.speed < 40 && !isGoodFielder) {
@@ -5812,7 +5822,9 @@ async function checkOffseasonEvents(lastSeasonStats = null, lastTitles = [], ski
         ? (lastOps1 < 0.650 && isGoodFielder
           ? `「打撃面で苦しんでいる今、心機一転【${newPosData.name}】へコンバートして持ち味の守備力や起用の幅を活かしてみないか？」\n\n打診を受諾しますか？`
           : `「出場機会や成績が伸び悩んでいる今、心機一転【${newPosData.name}】へコンバートして持ち味を活かしてみないか？」\n\n打診を受諾しますか？`)
-        : `「守備の負担やチーム事情を考えて、来季から【${newPosData.name}】へ転向しないか？」\n\n打診を受諾しますか？`;
+        : (isYoungOffCatcherPoorDef
+          ? `「持ち味の打撃力を最大限に活かすため、守備負担の大きい捕手から【${newPosData.name}】へコンバートして打撃に専念してみないか？」\n\n打診を受諾しますか？`
+          : `「守備の負担やチーム事情を考えて、来季から【${newPosData.name}】へ転向しないか？」\n\n打診を受諾しますか？`);
       const confirmConv = await showConfirmModal(
         "⚾ 監督からのコンバート打診",
         convPrompt,
@@ -9627,7 +9639,8 @@ async function wrapUpSeason(isVoluntaryRetire = false) {
       if (player.leagueMode === "MLB") {
         player.mlbContractElapsedYears = (player.mlbContractElapsedYears || 0) + 1;
         if (player.mlbHasReached40Man) {
-          player.mlb40ManYearsCount = Math.max(1, player.mlb40ManYearsCount || 1) + 1;
+          const mlbYrCap = Math.max(1, player.mlbYearsCount || 1);
+          player.mlb40ManYearsCount = Math.min(mlbYrCap, Math.max(0, player.mlb40ManYearsCount || 0) + 1);
         }
       }
       if (!player._tradedViaPetitionThisOffseason && (player.contractYearsLeft === 0 || player.leagueMode === "MLB" || isKboPendingMil)) {
@@ -9819,6 +9832,19 @@ async function wrapUpSeason(isVoluntaryRetire = false) {
     player.current1.teamG = player._preserveMidSeasonJoinTeamG;
   }
   delete player._cpblMidSeasonJoinTeamG;
+  if (player.leagueMode === "NPB" && player.current2) {
+    if (player.isPitcher) {
+      const ipOutsPrev = player.current2.ipOuts || 0;
+      const eraPrev = parseFloat(calcPitcherRates(player.current2).era);
+      player._prevSeasonFarmStruggle = ipOutsPrev >= 30 && !isNaN(eraPrev) && eraPrev > 6.80;
+    } else {
+      const abPrev = player.current2.ab || 0;
+      const opsPrev = parseFloat(calcRates(player.current2).ops);
+      player._prevSeasonFarmStruggle = abPrev >= 40 && !isNaN(opsPrev) && opsPrev < 0.520;
+    }
+  } else {
+    player._prevSeasonFarmStruggle = false;
+  }
   player.current2 = createStatObject(player.isPitcher);
   if ((typeof isTwoWayActive === "function" && isTwoWayActive(player)) || player.batCurrent1 || player.batCurrent2) {
     player.batCurrent1 = createStatObject(false);

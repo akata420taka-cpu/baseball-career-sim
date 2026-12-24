@@ -1603,9 +1603,17 @@ function checkGrowth(isFarmDay = false, options = {}) {
       if (isFarmDay && player.age <= 25) {
         actualGrowthProb *= 1.15;
       }
-      if (isFarmDay && player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
-        const sanGunCoreKeys = isP ? ["stamina", "velocity", "recovery"] : ["contact", "power", "arm", "speed"];
-        actualGrowthProb *= sanGunCoreKeys.includes(key) ? 1.32 : 1.25;
+      const isInSanGun = isFarmDay && player.leagueMode === "NPB" && player.farmStep === "SAN_GUN";
+      if (isInSanGun) {
+        const sanGunCoreKeys = isP ? ["stamina", "velocity", "recovery"] : ["power", "arm", "speed"];
+        const isMultiYearSanGun = (player.sanGunYears || 1) >= 2;
+        const coreMult = isMultiYearSanGun ? 1.08 : 1.28;
+        const otherMult = isMultiYearSanGun ? 1.02 : 1.15;
+        actualGrowthProb *= sanGunCoreKeys.includes(key) ? coreMult : otherMult;
+      } else if (!isP) {
+        // 通常プロシーズン中は走力・肩力の自然成長を大幅抑制（先天性が高く強化練習期間外では伸びにくい）
+        if (key === "speed") actualGrowthProb *= 0.30;
+        else if (key === "arm") actualGrowthProb *= 0.42;
       }
       if (!isP && player.bats === "S" && (player.proYear || 1) <= 3 && ["contact", "power", "eye"].includes(key)) {
         actualGrowthProb *= 0.95; // 両打（スイッチ）プロ1〜3年目の習得負荷
@@ -2150,10 +2158,17 @@ function determineAppearance() {
  * 2軍（ファーム）滞在日の野手出場判定（2軍スタメン・2軍途中出場・2軍ベンチ外/3軍練習）を返す。
  * 能力・年齢・そのシーズンの2軍成績（打率・OPS）に応じて2軍での出場機会が増減する。
  */
+function getNpbSanGunLabel(p = player) {
+  const yr = (p && typeof p.calendarYear === "number") ? p.calendarYear : 2026;
+  if (yr < 2010) {
+    return { short: "2軍練習組", full: "2軍練習組（体づくり専念）", badge: "2軍練習組" };
+  }
+  return { short: "3軍", full: "3軍・体づくり強化指定", badge: "3軍（体づくり）" };
+}
+
 function determineFarmBatterUsage() {
   const s = player.stats || {};
   if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
-    if (Math.random() < 0.14) return { type: "FARM_SUB", atBats: 1 };
     return { type: "FARM_BENCH", atBats: 0 };
   }
   const avgStat = (s.contact + s.power + s.eye + s.speed + s.defense + s.arm) / 6;
@@ -2700,10 +2715,7 @@ function determinePitcherAppearance() {
     }
 
     if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
-      if (role === "SP") {
-        return (gameIdx % 12 === 2 && Math.random() < 0.25) ? "PITCH_2" : "REST_2";
-      }
-      return Math.random() < 0.08 ? "PITCH_2" : "REST_2";
+      return "REST_2";
     }
 
     if (role === "SP") {
@@ -3093,9 +3105,11 @@ function buildPreseasonReportData(options = {}) {
   } else if (leagueMode === "NPB_FARM_EXP") {
     rosterBadgeText = "NPB2軍公式戦";
   } else if (p.isIkusei) {
-    rosterBadgeText = p.farmStep === "SAN_GUN" ? "3軍（育成）" : "2軍（育成）";
+    const _sgLblB = typeof getNpbSanGunLabel === "function" ? getNpbSanGunLabel(p) : { short: "3軍", badge: "3軍（体づくり）" };
+    rosterBadgeText = p.farmStep === "SAN_GUN" ? `${_sgLblB.short}（育成）` : "2軍（育成）";
   } else if (!p._npbIsFirstTeam) {
-    rosterBadgeText = p.farmStep === "SAN_GUN" ? "3軍（体づくり）" : "2軍スタート";
+    const _sgLblB2 = typeof getNpbSanGunLabel === "function" ? getNpbSanGunLabel(p) : { short: "3軍", badge: "3軍（体づくり）" };
+    rosterBadgeText = p.farmStep === "SAN_GUN" ? _sgLblB2.badge : "2軍スタート";
   }
 
   let roleText = "";
@@ -5704,13 +5718,25 @@ async function processMonthChunk(skipEvent = false) {
       const ovrOpen = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 50);
       const bgOpen = (typeof amateur !== "undefined" && amateur && amateur.backgroundHistory) ? String(amateur.backgroundHistory) : "";
       const isHsOpen = bgOpen === "高卒" || (bgOpen.includes("高卒") && !bgOpen.includes("大卒") && !bgOpen.includes("社会人") && !bgOpen.includes("独立"));
-      if ((player.proYear || 1) === 1 && (isHsOpen || player.isIkusei) && ovrOpen < 50 && !player.isGenius && !player._npbIsFirstTeam) {
+      const proYrOpen = player.proYear || 1;
+      const ageOpen = player.age || 20;
+      const isYr1SanGun = proYrOpen === 1 && (isHsOpen || player.isIkusei) && ovrOpen < 46 && !player.isGenius && !player._npbIsFirstTeam;
+      const isYr23Eligible = proYrOpen >= 2 && proYrOpen <= 3
+        && (ageOpen <= 22 || (player.isIkusei && ageOpen <= 24))
+        && !player.isGenius && !player._npbIsFirstTeam;
+      const isYr23SanGun = isYr23Eligible && (ovrOpen < 42 || (ovrOpen < 44 && Boolean(player._prevSeasonFarmStruggle)));
+      if (isYr1SanGun || isYr23SanGun) {
         player.farmStep = "SAN_GUN";
+        player.sanGunYears = (player.sanGunYears || 0) + 1;
+        const sgLbl = typeof getNpbSanGunLabel === "function" ? getNpbSanGunLabel(player) : { short: "3軍", full: "3軍・体づくり強化指定" };
+        const isFirstSanGunYr = (player.sanGunYears || 1) <= 1;
         extraCampItems.push({
           icon: "🌱",
           tone: "info",
-          title: "3軍・育成試合（体づくり期間）",
-          text: "プロ1年目の育成方針により、春先は3軍を中心に基礎能力と体力の土台づくりに専念します（成長効率UP・故障リスク軽減）。"
+          title: sgLbl.full,
+          text: isFirstSanGunYr
+            ? `2軍公式戦への出場を見送り、${sgLbl.short}でフィジカルと基礎能力の土台づくりに専念します（基礎成長効率UP・故障リスク軽減）。`
+            : `2軍水準到達を目指すため、今季も${sgLbl.short}での体づくり専念スタートとなります（実戦実績は積まれないため、早期の2軍昇格が求められます）。`
         });
       } else {
         player.farmStep = "NI_GUN";
@@ -6455,9 +6481,13 @@ async function processMonthChunk(skipEvent = false) {
     } else {
       const era2Num = mIP2 > 0 ? (mER2 * 27) / mIP2 : 9.99;
       const farmTag = player.leagueMode === "MLB" ? `マイナー(${getMlbMinorLevel(player)})` : "2軍";
-      monthLog += `【${farmTag}月間成績】 ${mG2}登板 ${mW2}勝${mL2}敗 ${mHLD2}H ${mSV2}S / ${formatInnings(mIP2)}回 ${mSO2}奪三振 (月間防御率 ${mERA2})<br>`;
       if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
-        monthLog += `<span style="color: #15803d; font-weight: bold;">🌱 【3軍・育成試合】体づくり期間として基礎トレーニングと育成試合を消化しました。</span><br>`;
+        const sgLblP = typeof getNpbSanGunLabel === "function" ? getNpbSanGunLabel(player) : { full: "3軍・体づくり強化指定" };
+        monthLog += `<span style="color: #15803d; font-weight: bold;">🌱 【${sgLblP.full}】2軍公式戦出場なし（基礎トレーニングと体づくりに専念しました）。</span><br>`;
+      } else {
+        monthLog += `【${farmTag}月間成績】 ${mG2}登板 ${mW2}勝${mL2}敗 ${mHLD2}H ${mSV2}S / ${formatInnings(mIP2)}回 ${mSO2}奪三振 (月間防御率 ${mERA2})<br>`;
+      }
+      if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
       } else if (mIP2 >= 21 && era2Num <= 2.20) {
         monthLog += `<span style="color: #2f855a; font-weight: bold;">🔥 ファームで快投！1軍昇格が目前です！</span><br>`;
         player.managerTrust = Math.min(100, player.managerTrust + 3);
@@ -6551,9 +6581,13 @@ async function processMonthChunk(skipEvent = false) {
     } else {
       const farmTag = player.leagueMode === "MLB" ? `マイナー(${getMlbMinorLevel(player)})` : "2軍";
 
-      monthLog += `【${farmTag}月間成績】 ${mG2}試合 ${mAB2}打数 ${mH2}安打 ${mHR2}本塁打 ${mRBI2}打点 ${mSB2}盗塁 (月間打率 ${mAVG2Str})<br>`;
       if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
-        monthLog += `<span style="color: #15803d; font-weight: bold;">🌱 【3軍・育成試合】体づくり期間として基礎トレーニングと育成試合を消化しました。</span><br>`;
+        const sgLblB = typeof getNpbSanGunLabel === "function" ? getNpbSanGunLabel(player) : { full: "3軍・体づくり強化指定" };
+        monthLog += `<span style="color: #15803d; font-weight: bold;">🌱 【${sgLblB.full}】2軍公式戦出場なし（基礎トレーニングと体づくりに専念しました）。</span><br>`;
+      } else {
+        monthLog += `【${farmTag}月間成績】 ${mG2}試合 ${mAB2}打数 ${mH2}安打 ${mHR2}本塁打 ${mRBI2}打点 ${mSB2}盗塁 (月間打率 ${mAVG2Str})<br>`;
+      }
+      if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
       } else if (mAB2 >= 30 && (mAVG2 >= 0.330 || mHR2 >= 4)) {
         monthLog += `<span style="color: #2f855a; font-weight: bold;">🔥 ファームで猛アピール！1軍昇格に近づいています！</span><br>`;
         player.managerTrust = Math.min(100, player.managerTrust + 3);
@@ -6611,16 +6645,28 @@ async function processMonthChunk(skipEvent = false) {
     }
   }
 
-  // 3軍・育成試合ステップ卒業判定（6〜7月頃またはOVR到達時）
+  // 強化練習期間（3軍／2軍練習組）卒業判定（実力ライン到達または後半戦テスト合流）
   if (player.leagueMode === "NPB" && player.farmStep === "SAN_GUN") {
     const ovrSan = typeof getEffectivePlayerOvr === "function" ? getEffectivePlayerOvr(player) : (typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 45);
-    if (ovrSan >= 50 || currentMonth >= 7 || (currentMonth === 6 && (ovrSan >= 46 || Math.random() < 0.70))) {
+    const sSan = player.stats || {};
+    const toolVals = isP
+      ? [sSan.velocity || 0, sSan.control || 0, sSan.stamina || 0, sSan.breaking || 0]
+      : [sSan.contact || 0, sSan.power || 0, sSan.eye || 0, sSan.speed || 0, sSan.defense || 0, sSan.arm || 0];
+    const maxToolSan = Math.max(...toolVals);
+    const isSkillGrad = ovrSan >= 45 || (ovrSan >= 42 && maxToolSan >= 55);
+    const isTestGrad = !isSkillGrad && currentMonth >= 7 && ovrSan >= 40 && Math.random() < 0.40;
+    if (isSkillGrad || isTestGrad) {
       player.farmStep = "NI_GUN";
-      player.managerTrust = Math.min(100, (player.managerTrust || 40) + 3);
-      const gradMsg = "体づくり期間をクリアし、ついに2軍公式戦へ本格合流しました！（監督信頼+3）";
-      monthLog += `<span style="color: #0d9488; font-weight: bold;">📢 【3軍卒業・2軍公式戦デビュー！】${gradMsg}</span><br>`;
+      const trustGain = isSkillGrad ? 3 : 2;
+      player.managerTrust = Math.min(100, (player.managerTrust || 40) + trustGain);
+      const sgLblG = typeof getNpbSanGunLabel === "function" ? getNpbSanGunLabel(player) : { short: "3軍" };
+      const gradTitle = isSkillGrad ? `${sgLblG.short}卒業・2軍公式戦デビュー！` : `後半戦・2軍テスト合流！`;
+      const gradMsg = isSkillGrad
+        ? `体づくり期間で基礎水準に到達し、ついに2軍公式戦へ本格合流しました！（監督信頼+${trustGain}）`
+        : `実戦経験を積ませる球団方針により、後半戦から2軍公式戦のテスト出場へ合流しました！（監督信頼+${trustGain}）`;
+      monthLog += `<span style="color: #0d9488; font-weight: bold;">📢 【${gradTitle}】${gradMsg}</span><br>`;
       if (typeof isFastForwardMode !== "undefined" && isFastForwardMode && typeof pushGameToast === "function") {
-        pushGameToast("📢 3軍卒業・2軍公式戦デビュー！", gradMsg);
+        pushGameToast(`📢 ${gradTitle}`, gradMsg);
       }
     }
   }
@@ -8812,6 +8858,11 @@ async function checkMLBRosterMovementMonthly(skipEvent = false) {
           : (lvlStats.ab >= 160 && lvlOps >= 0.940));
       }
       isEmergencyCallup3A = false;
+      if (!isDominating3A && !player.isPitcher && lvlStats.ab >= 220 && lvlOps >= 0.820 && avgAbilityM >= 55) {
+        const tmProfVet3A = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(player.teamKey, player) : { phase: "BALANCED" };
+        const vetCallProb = tmProfVet3A.phase === "SELLER" ? 0.22 : 0.10;
+        if (Math.random() < vetCallProb) isEmergencyCallup3A = true;
+      }
       if (isDominating3A) {
         const tmProfNon40 = typeof getMlbTeamProfile === "function" ? getMlbTeamProfile(player.teamKey, player) : { phase: "BALANCED" };
         const isSuperStats3A = player.isPitcher

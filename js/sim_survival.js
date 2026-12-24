@@ -1,7 +1,7 @@
 async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "", evaluation = 0, flowOpts = {}) {
   const fromIkuseiAutoFa = Boolean(flowOpts && flowOpts.fromIkuseiAutoFreeAgent);
   const declinedSameTeamIkuseiOffer = Boolean(flowOpts && flowOpts.declinedSameTeamOffer);
-  if (reason === "SENRYOKUGAI" && (player.age || 0) >= 28 && (!player.senryokugaiAge || player.senryokugaiAge < 28)) {
+  if (reason === "SENRYOKUGAI" && player.leagueMode !== "MLB" && (player.age || 0) >= 28 && (!player.senryokugaiAge || player.senryokugaiAge < 28)) {
     player.senryokugaiAge = player.age;
     player._titlesBeforeSenryokugai = player.totalTitles || 0;
   }
@@ -1275,7 +1275,7 @@ async function startReleaseAndTryoutFlow(reason = "SENRYOKUGAI", oldTeamName = "
 async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReasonText = "", cutPhaseInfo = null, preRolledFarmOffers = null, npbReleaseRates = null, flowFlags = {}) {
   let hadNpbRegOffer = Boolean(flowFlags && flowFlags.hadNpbRegOffer);
   const reasonLine = cutReasonText || buildSenryokugaiReasonText(player);
-  if ((player.age || 0) >= 28 && (!player.senryokugaiAge || player.senryokugaiAge < 28)) {
+  if (reason === "SENRYOKUGAI" && player.leagueMode !== "MLB" && (player.age || 0) >= 28 && (!player.senryokugaiAge || player.senryokugaiAge < 28)) {
     player.senryokugaiAge = player.age;
     player._titlesBeforeSenryokugai = player.totalTitles || 0;
   }

@@ -421,10 +421,7 @@ async function openTeamPetitionModal(fromReview = false) {
       if (player.throws !== "L" && player.posKey !== "3B") choices.push({ label: `🔥 ホットコーナー・三塁手（3B）へのコンバートを志願する${subTag("3B")}`, value: "conv_3B" });
       if (player.posKey !== "OF") choices.push({ label: `🏃 出場機会・負担調整のため外野手（OF）へのコンバートを志願する${subTag("OF")}`, value: "conv_OF" });
       if (player.posKey !== "1B") choices.push({ label: `🛡️ 負担軽減のため一塁手（1B）へのコンバートを志願する${subTag("1B")}`, value: "conv_1B" });
-      const hasDH = isDhRuleActiveForPlayer(player);
-      if (hasDH && player.posKey !== "DH") {
-        choices.push({ label: "🏏 打撃専念のため指名打者（DH）への転向を志願する", value: "conv_DH" });
-      }
+      // 指名打者（DH）への固定コンバート要望は廃止
     }
 
     const ovReqDaysPost = player.faRequirementDays === 580 ? 580 : 1305;
@@ -713,13 +710,6 @@ async function openTeamPetitionModal(fromReview = false) {
         ok = Math.random() < Math.max(0.20, Math.min(0.95, prob));
         approveReason = `「守備負担を減らして打撃に集中してくれ！一塁へのコンバートを許可する」と監督が承認しました！`;
         rejectReason = `「今はまだ${player.posName}の守備力をチームが必要としている」と監督に諭され見送りとなりました。`;
-      } else {
-        // DH
-        let prob = 0.32;
-        if (trust >= 52 || player.age >= 30 || s.power >= 62) prob += 0.42;
-        ok = Math.random() < Math.max(0.15, Math.min(0.95, prob));
-        approveReason = `「打撃専念でチームの主軸を担ってくれ！指名打者（DH）への転向を許可する」と監督が承認しました！`;
-        rejectReason = `「まだ守備についてチームに貢献できるはずだ。DH専念はまだ早い」と監督に却下されました。`;
       }
 
       if (alreadyHasSubPos) {

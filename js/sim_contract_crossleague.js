@@ -968,6 +968,13 @@ function calculateNpbReturnContract(p = player, opts = {}) {
         const adjMinorRetSal = rawMinorRetSal * unprovenMinorSlumpDisc;
         const unitMinRet = adjMinorRetSal < 1000 ? 50 : 100;
         salary = Math.max(minSal, Math.min(maxSal, Math.round(adjMinorRetSal / unitMinRet) * unitMinRet));
+        if (mlbGames === 0 && age >= 36) {
+          const seniorNoMlbCap = age >= 38 ? 12000 : 15000;
+          salary = Math.min(salary, seniorNoMlbCap);
+          maxSal = Math.min(maxSal, seniorNoMlbCap);
+          years = 1;
+          maxYears = 1;
+        }
       } else if (mlbLegNpb.isLegend && age >= 34 && age <= 43 && !isExtremeDecline) {
         tier = "VETERAN_RETURN";
         const relRetMult = isRelieverRet ? 0.62 : 1.00;
