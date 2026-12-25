@@ -82,7 +82,31 @@ function evaluateSeasonMvpAward(titles, seasonWAR, isPitcher) {
   } else {
     const warNorm = lg === "CPBL" ? (seasonWAR * (143 / 120)) : seasonWAR;
     const pitAceAdj = (isPitcher && (lg === "KBO" || lg === "CPBL")) ? (majorTitleCount >= 1 ? 6.0 : 3.0) : 0;
-    const mvpScore = warNorm * 8.5 + (isTeamChamp ? 12.0 : (teamRank === 2 ? 4.0 : 0)) + majorTitleCount * 3.5 + pitAceAdj;
+    let reporterBatPen = 0;
+    // Ver 4.28: NPB/KBO/CPBL野手MVPに記者投票らしい打撃インパクト基準（低打率・低OPS抑制）を適用
+    if (!isPitcher) {
+      const bStatM = (c1Ref && (c1Ref.ab || 0) > 0) ? c1Ref : (player.batCurrent1 || {});
+      const abM = bStatM.ab || 0;
+      const hM = bStatM.h || 0;
+      const bbM = bStatM.bb || 0;
+      const hbpM = bStatM.hbp || 0;
+      const sfM = bStatM.sf || 0;
+      const hrM = bStatM.hr || 0;
+      const tbM = bStatM.tb || (hM + (bStatM.double || bStatM.b2 || 0) + (bStatM.triple || bStatM.b3 || 0) * 2 + hrM * 3);
+      const avgM = abM > 0 ? hM / abM : 0;
+      const obpDen = abM + bbM + hbpM + sfM;
+      const opsM = (obpDen > 0 ? (hM + bbM + hbpM) / obpDen : 0) + (abM > 0 ? tbM / abM : 0);
+      const hasCoreBatTitle = (titles || []).some(t => t && /^(?:首位打者|本塁打王|打点王)/.test(t.name));
+      if (abM >= 200) {
+        if (avgM < 0.250 && hrM < 35) {
+          reporterBatPen += avgM < 0.235 ? 16.0 : 10.0;
+        }
+        if (!hasCoreBatTitle && opsM < 0.830) {
+          reporterBatPen += opsM < 0.790 ? 10.0 : 5.0;
+        }
+      }
+    }
+    const mvpScore = warNorm * 8.5 + (isTeamChamp ? 12.0 : (teamRank === 2 ? 4.0 : 0)) + majorTitleCount * 3.5 + pitAceAdj - reporterBatPen;
     // BクラスからのMVPは2リーグ制後わずか4例（落合・バレンティン・岩隈ら）の超歴史的例外に限定
     const hasHistoricBClassFeat = majorTitleCount >= 2
       || seasonWAR >= 9.2

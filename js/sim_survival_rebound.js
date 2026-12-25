@@ -706,6 +706,53 @@ async function simulateOverseasSurvivalForNPBReturn(routeType) {
     const perfRoll = Math.random() + Math.max(-0.20, (avgStat - 48) * 0.015);
     const seasonRes = generateOverseasSurvivalSeasonRecord(cfg, avgStat, perfRoll);
     player.amateurRecords.push(seasonRes.record);
+    if (routeType === "US_INDIE" && Array.isArray(player.history)) {
+      const isPOv = Boolean(player.isPitcher);
+      const rOv = seasonRes.record || {};
+      const c2Ov = typeof createStatObject === "function" ? createStatObject(isPOv) : {};
+      if (isPOv) {
+        c2Ov.g = rOv.g || 0;
+        c2Ov.w = rOv.w || 0;
+        c2Ov.l = rOv.l || 0;
+        c2Ov.sv = rOv.sv || 0;
+        c2Ov.ipOuts = rOv.ipOuts || 0;
+        c2Ov.so = rOv.so || 0;
+        const ipOv = (rOv.ipOuts || 0) / 3;
+        const eraOv = parseFloat(rOv.era);
+        c2Ov.er = (!isNaN(eraOv) && ipOv > 0) ? Math.round((eraOv * ipOv) / 9) : 0;
+        c2Ov.r = c2Ov.er;
+      } else {
+        c2Ov.g = rOv.g || 0;
+        c2Ov.ab = rOv.ab || 0;
+        c2Ov.h = rOv.h || 0;
+        c2Ov.hr = rOv.hr || 0;
+        c2Ov.rbi = rOv.rbi || 0;
+        c2Ov.sb = rOv.sb || 0;
+        c2Ov.bb = Math.max(0, Math.round((rOv.ab || 0) * 0.10));
+        c2Ov.tb = Math.max(rOv.h || 0, Math.round((rOv.h || 0) * 1.25 + (rOv.hr || 0) * 3));
+      }
+      player.history.push({
+        year: player.calendarYear || 2027,
+        age: player.age || 25,
+        leagueMode: "US_INDIE",
+        teamKey: "US_INDIE",
+        teamName: `${pickedTeam}(米独立L)`,
+        teamRank: null,
+        uniformNumber: player.uniformNumber ?? null,
+        contractStatus: "indie",
+        posName: player.posName,
+        posKey: player.posKey,
+        lineupLabel: "",
+        minorLevelLabel: "米独立L",
+        salary: Math.round(((cfg.salaryRange[0] + cfg.salaryRange[1]) * 0.5) / 100) * 100,
+        ovr: Math.round(avgStat),
+        statsSnapshot: { ...s },
+        stats1: typeof createStatObject === "function" ? createStatObject(isPOv) : {},
+        stats2: c2Ov,
+        titles: [],
+        farmTitles: Array.isArray(seasonRes.titles) ? seasonRes.titles.map(t => ({ name: t })) : []
+      });
+    }
 
     const salMin = cfg.salaryRange[0];
     const salMax = cfg.salaryRange[1];
@@ -1114,16 +1161,32 @@ async function simulateCorporateReturnFromPro(corpTier = "CHUKEN") {
     const tourTxt = tourLogs.length > 0 ? `\n【大会実績】 ${tourLogs.join(" / ")}` : "";
     const titleTxt = seasonRes.record.titles.length > 0 ? `\n【獲得表彰】 🏆 ${seasonRes.record.titles.join(" / ")}` : "";
 
-    if ((curAge >= 38 || corpYears >= 10) || (curAge >= 34 && uRatio < 0.45 && Math.random() < 0.45)) {
-      player.proToCorpBonus = (cfg.isCorpFirm ? 5000 : 2500) + totalBlackLion * 1500 + corpAwards * 500;
-      player.funds = getFunds() + (cfg.isCorpFirm ? 2000 : 800);
-      if (typeof amateur !== "undefined" && amateur) amateur.dedicatedRoute = "PRO_TO_CORP";
-      await showAlertModal(
-        `💐 社会人野球・勇退＆社業専念（${curAge}歳）`,
-        `【成績】${seasonRes.summaryText}${tourTxt}\n\nプロから社会人へ転身し、チームを支えた末に社業専念（大手正社員キャリア）として誇りある形でユニフォームを脱ぎました。`,
-        "第二の人生へ"
-      );
-      return { retired: true, triedTryout: true, proToCorp: true };
+    const isHardCorpLimit = curAge >= 39 || corpYears >= 10;
+    const shouldRecommendCorpRetire = isHardCorpLimit || (curAge >= 33 && (uRatio < 0.52 || avgStat <= 38) && Math.random() < (curAge >= 36 ? 0.72 : 0.45));
+    if (shouldRecommendCorpRetire) {
+      let acceptCorpRec = true;
+      const corpRecMsg = `【成績】${seasonRes.summaryText}${tourTxt}\n\nプロから転身して長年【${cfg.label}】を支えてきましたが、${curAge}歳を迎え、会社・野球部首脳陣から世代交代と功労を称える引退勧告（社業専念・指導者ポスト打診）を受けました。`;
+      if (!isHardCorpLimit) {
+        const cRecChoice = await triggerEvent({
+          title: `🎖️ 社会人チームからの功労者・引退勧告（${curAge}歳）`,
+          text: corpRecMsg,
+          choices: [
+            { label: "💐 引退勧告を受け入れ、社業専念・指導者へ転身する", value: "accept" },
+            { label: `🔥 「まだ都市対抗を目指したい！」と固辞し、来季（${curAge + 1}歳）も現役続行する`, value: "refuse" }
+          ]
+        });
+        acceptCorpRec = cRecChoice !== "refuse";
+      } else {
+        await showAlertModal(`🎖️ 社会人チームからの功労者・引退勧告（${curAge}歳）`, corpRecMsg, "第二の人生へ");
+      }
+      if (acceptCorpRec) {
+        player.proToCorpBonus = (cfg.isCorpFirm ? 5000 : 2500) + totalBlackLion * 1500 + corpAwards * 500;
+        player.funds = getFunds() + (cfg.isCorpFirm ? 2000 : 800);
+        if (typeof amateur !== "undefined" && amateur) amateur.dedicatedRoute = "PRO_TO_CORP";
+        recordCareerHighlight(`💐 ${curAge}歳で${cfg.label}から功労者として引退勧告を受け、現役引退を決断。`);
+        return { retired: true, triedTryout: true, proToCorp: true };
+      }
+      recordCareerHighlight(`🔥 ${curAge}歳で${cfg.label}からの引退勧告を固辞し、社会人野球での現役続行を決断。`);
     }
 
     const nextCorpChoice = await triggerEvent({
@@ -1269,6 +1332,54 @@ async function simulateIndependentLeagueForNPBReturn(opts = {}) {
       reqShift: retIndieProf.reqShift || 0
     });
     player.amateurRecords.push(seasonRes.record);
+    if (Array.isArray(player.history)) {
+      const isPReb = Boolean(player.isPitcher);
+      const rReb = seasonRes.record || {};
+      const c2Reb = typeof createStatObject === "function" ? createStatObject(isPReb) : {};
+      if (isPReb) {
+        c2Reb.g = rReb.g || 0;
+        c2Reb.gs = (player.pitcherRole || "SP") === "SP" ? (rReb.g || 0) : 0;
+        c2Reb.w = rReb.w || 0;
+        c2Reb.l = rReb.l || 0;
+        c2Reb.sv = rReb.sv || 0;
+        c2Reb.ipOuts = rReb.ipOuts || 0;
+        c2Reb.so = rReb.so || 0;
+        const ipR = (rReb.ipOuts || 0) / 3;
+        const eraR = parseFloat(rReb.era);
+        c2Reb.er = (!isNaN(eraR) && ipR > 0) ? Math.round((eraR * ipR) / 9) : 0;
+        c2Reb.r = c2Reb.er;
+      } else {
+        c2Reb.g = rReb.g || 0;
+        c2Reb.ab = rReb.ab || 0;
+        c2Reb.h = rReb.h || 0;
+        c2Reb.hr = rReb.hr || 0;
+        c2Reb.rbi = rReb.rbi || 0;
+        c2Reb.sb = rReb.sb || 0;
+        c2Reb.bb = Math.max(0, Math.round((rReb.ab || 0) * 0.10));
+        c2Reb.tb = Math.max(rReb.h || 0, Math.round((rReb.h || 0) * 1.25 + (rReb.hr || 0) * 3));
+      }
+      player.history.push({
+        year: player.calendarYear || 2027,
+        age: player.age || 25,
+        leagueMode: indieCountry === "JP" ? "JP_INDIE" : `${indieCountry}_INDIE`,
+        teamKey: `${indieCountry}_INDIE`,
+        teamName: `${indieTeam}(${indieCountry === "JP" ? "日本独立L" : indiePlaceLabel})`,
+        teamRank: null,
+        uniformNumber: player.uniformNumber ?? null,
+        contractStatus: "indie",
+        posName: player.posName,
+        posKey: player.posKey,
+        lineupLabel: "",
+        minorLevelLabel: indieCountry === "JP" ? (retIndieProf.league || "日本独立L") : indiePlaceLabel,
+        salary: player.salary || 0,
+        ovr: Math.round(avgStat),
+        statsSnapshot: { ...s },
+        stats1: typeof createStatObject === "function" ? createStatObject(isPReb) : {},
+        stats2: c2Reb,
+        titles: [],
+        farmTitles: Array.isArray(seasonRes.titles) ? seasonRes.titles.map(t => ({ name: t })) : []
+      });
+    }
 
     const titleCount = seasonRes.titles.length;
     const titleStr = titleCount > 0 ? `\n【獲得タイトル】 🏆 ${seasonRes.titles.join(" / ")}` : "";

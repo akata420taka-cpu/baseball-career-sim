@@ -75,6 +75,9 @@ function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trus
   if (player.convertedFromPitcher && typeof player.convertAge === "number" && player.convertAge > 0) {
     player.convertYear = Math.max(1950, player.calendarYear - Math.max(0, startAge - player.convertAge));
   }
+  if (player.twoWayOrigin === "CREATION" || (player.isTwoWay && (!player.twoWayStartYear || player.twoWayStartYear < player.calendarYear))) {
+    player.twoWayStartYear = player.calendarYear;
+  }
   player.salary = salary;
   player.totalSalary = signBonus;
   player.funds = signBonus;
@@ -158,9 +161,10 @@ function setupProScreenAndBaseState({ startAge, teamKey, salary, signBonus, trus
     player.activeDraftBoost = false;
     player.activeDraftBoostYears = 0;
   }
-  if ((player.isRule5Pick || player.isRule5PickThisYear) && player.mlbRosterStatus === "MAJOR") {
+  if ((player.isRule5Pick || player.isRule5PickThisYear) && player.mlbRosterStatus === "MAJOR" && player.rule5DraftedYear !== player.calendarYear) {
     player.isRule5Pick = false;
     player.isRule5PickThisYear = false;
+    player.rule5DraftedYear = null;
     player.rule5OriginalTeamKey = null;
     recordCareerHighlight("🎉 ルール5ドラフト加入1年目を26人枠で完走し、完全移籍が確定！");
     document.getElementById("gameLog").innerHTML = `<div style="background:#f0fff4; color:#2f855a; padding:8px 12px; border-radius:6px; margin:6px 0; border-left:4px solid #38a169;"><b>🎉 【ルール5ドラフト完走】</b> 26人枠で1年間を完走し、完全移籍が確定しました！</div>` + document.getElementById("gameLog").innerHTML;

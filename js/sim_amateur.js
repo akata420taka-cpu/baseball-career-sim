@@ -2436,6 +2436,7 @@ async function chooseCareer(choice) {
     const curHsCountry = amateur.hsCountry || (typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP");
     const curColCountry = amateur.collegeCountry || curHsCountry;
     if (choice === 'pro_hs') {
+      if (curHsCountry === "JP") await maybeRunPreDraftProEntryTest("高卒", 18, amateur.scoutPoint, "HS", true);
       const snub = getDraftSnubInfo(amateur.scoutPoint, "高卒");
       const hcHsFallback = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
       const isJpHsStudyFallback = curHsCountry === "JP" && hcHsFallback !== "JP";
@@ -2628,6 +2629,7 @@ async function chooseCareer(choice) {
       const promisedCorpTier = choice === 'pro_college_cap3' ? "MEIMON" : (choice === 'pro_college_cap6' ? "CHUKEN" : null);
       const declinedCorpOffer = choice === 'pro_college_declined_corp';
       const colEvalSnapshot = calculateDraftEvalPt("大卒", gradAge).evalPt;
+      if (curColCountry === "JP" && choice !== "pro_college_cpbl_study") await maybeRunPreDraftProEntryTest("大卒", gradAge, amateur.scoutPoint, "COLLEGE", true);
       const snub = getDraftSnubInfo(amateur.scoutPoint, "大卒", null, choice === 'pro_college_cpbl_study' ? { ignoreDraftQuestionnaires: true } : null);
 
       if (snub.snubbed) {
@@ -3902,6 +3904,7 @@ async function simulateCorporate(years, draftAge, label, forcedTier = null, firs
       logAmateur(`✈️ 【永田条項達成！】台湾社会人野球で通算3年以上の実績を積み、CPBL「台湾ローカル枠」資格を取得しました！`);
     }
     const isJpPreNagata = isJpInTwCorp && player.studyAbroadLocalLeague !== "CPBL";
+    if (!isTwCorp) await maybeRunPreDraftProEntryTest("社会人", curAge, amateur.scoutPoint, `CORP_${curAge}`, true);
     const corpSnub = getDraftSnubInfo(amateur.scoutPoint, label, curAge);
     if (!corpSnub.snubbed) {
       const corpDraftOpts = (isTwCorp && corpTier === "MEIMON")
@@ -4110,7 +4113,7 @@ async function simulateCorporateDedicatedCareer(startAge, startCorpYear, corpPro
     isTwCorpDed ? "終身雇用キャリアを歩む！" : "社会人野球に骨を埋める！"
   );
 
-  while (curAge < 40) {
+  while (true) {
     curAge++;
     corpYearNum++;
 
@@ -4194,14 +4197,32 @@ async function simulateCorporateDedicatedCareer(startAge, startCorpYear, corpPro
     renderAmateurUI();
     saveGameState("amateur");
 
-    // 35歳以降で衰え・控え落ち時は勇退勧告
-    if (curAge >= 35 && uRatio < 0.45 && Math.random() < 0.45) {
-      await showAlertModal(
-        `💐 社会人野球・勇退のお知らせ（${curAge}歳）`,
-        `【成績】${recRes.summaryText}${evText}\n\n長年にわたり${corpProfile.teamLabel}を支えましたが、世代交代の波もあり今季限りでユニフォームを脱ぎ、社業・指導者へ転身することになりました。`,
-        "引退セレモニーへ"
-      );
-      break;
+    // 33歳以降で衰え・控え落ち時、または37歳以降は企業チームから功労者・引退勧告
+    const corpAvgDed = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+    const isHardCorpDedLimit = curAge >= 40;
+    const shouldRecCorpDed = isHardCorpDedLimit
+      || (curAge >= 33 && (uRatio < 0.55 || corpAvgDed <= 38) && Math.random() < (curAge >= 36 ? 0.72 : 0.45))
+      || (curAge >= 37 && Math.random() < 0.55);
+    if (shouldRecCorpDed) {
+      const corpRecBody = `【成績】${recRes.summaryText}${evText}\n\n長年にわたり【${corpProfile.teamLabel}】の顔としてチームを支えてきましたが、${curAge}歳を迎え、会社・野球部首脳陣から世代交代と功労を称える引退勧告（社業専念・コーチ/監督ポスト打診）を受けました。`;
+      if (isHardCorpDedLimit) {
+        await showAlertModal(`🎖️ 社会人チームからの功労者・引退勧告（${curAge}歳）`, corpRecBody, "引退セレモニーへ");
+        logAmateur(`💐 【功労者・引退勧告受諾（${curAge}歳）】 ${corpProfile.teamLabel}から引退勧告を受け、社業・指導者への転身を決断。`);
+        break;
+      }
+      const corpRecChoice = await triggerEvent({
+        title: `🎖️ 社会人チームからの功労者・引退勧告（${curAge}歳）`,
+        text: corpRecBody,
+        choices: [
+          { label: "💐 引退勧告を受け入れ、ミスター社会人としてユニフォームを脱ぐ", value: "accept" },
+          { label: `🔥 「まだ現役で戦える！」と引退勧告を固辞し、来季（${curAge + 1}歳）も現役続行する`, value: "refuse" }
+        ]
+      });
+      if (corpRecChoice !== "refuse") {
+        logAmateur(`💐 【功労者・引退勧告受諾（${curAge}歳）】 ${corpProfile.teamLabel}からの引退勧告を受け入れ、社業・指導者へ転身。`);
+        break;
+      }
+      logAmateur(`🔥 【引退勧告を固辞（${curAge}歳）】 ${corpProfile.teamLabel}からの引退勧告を断り、現役続行を選択！`);
     }
 
     const nextChoice = await triggerEvent({
@@ -4556,7 +4577,8 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
     const proEntryAge = curAge + 1;
     const isLowIndieLg = (indieProf.leagueLevel || "MID") === "LOW";
     const effIndieScoutPt = isLowIndieLg ? Math.max(12, amateur.scoutPoint - 3) : amateur.scoutPoint;
-    const indSnub = getDraftSnubInfo(effIndieScoutPt, label, curAge);
+    const _preTestIndBonus = (!isKrIndie) ? await maybeRunPreDraftProEntryTest(indieLeagueLabel, curAge, effIndieScoutPt, `INDIE_${indYear}`, true) : 0;
+    const indSnub = getDraftSnubInfo(effIndieScoutPt + _preTestIndBonus, label, curAge);
     if (!indSnub.snubbed) {
       // 現実の独立Lドラフト比率に合わせ、大半は育成指名・支配下本指名は上位L＋2軍交流戦証明組などの一握りに限定
       const draftEval = calculateDraftEvalPt(label, curAge);
@@ -4584,7 +4606,7 @@ async function simulateIndependentLeagueFromAmateur(startAge, label = "独立リ
       }
       const indDraftOpts = {
         ikuseiDeclineChoices: (willBeIkusei && proEntryAge < 27)
-          ? [{ label: `🔥 ${isKrIndie ? "育成" : "育成"}指名を辞退して【${indieTeam}】に残留し、来年（${proEntryAge + 1}歳）の本指名を目指す（評価-3pt）`, value: "decline_ikusei" }]
+          ? [{ label: `🔥 育成指名を辞退し、${indieTeam}で来年（${proEntryAge + 1}歳）の本指名を目指す（評価-3pt）`, value: "decline_ikusei" }]
           : [],
         extraDeclineChoices: asianIndieDecline
       };
@@ -4767,7 +4789,7 @@ async function simulateIndieDedicatedCareer(startAge, startIndYear, indieTeam, i
     "独立リーグで輝き続ける！"
   );
 
-  while (curAge < 39) {
+  while (true) {
     curAge++;
     indYear++;
 
@@ -4811,13 +4833,31 @@ async function simulateIndieDedicatedCareer(startAge, startIndYear, indieTeam, i
     renderAmateurUI();
     saveGameState("amateur");
 
-    if (curAge >= 34 && (seasonRes.usageRatio || 0) < 0.55 && Math.random() < 0.45) {
-      await showAlertModal(
-        `💐 独立リーグ・現役引退（${curAge}歳）`,
-        `【成績】${seasonRes.summaryText}\n\n独立リーグで長年にわたりファンと若手選手を牽引してきましたが、体力の限界を感じて今季限りでの現役引退を決断しました。`,
-        "引退セレモニーへ"
-      );
-      break;
+    const indAvgDed = keys.reduce((acc, k) => acc + (s[k] || 0), 0) / keys.length;
+    const isHardIndDedLimit = curAge >= (isPlayerCoach ? 44 : 41);
+    const shouldRecIndDed = isHardIndDedLimit
+      || (curAge >= 34 && ((seasonRes.usageRatio || 0) < 0.55 || indAvgDed <= 36) && Math.random() < (curAge >= 37 ? 0.72 : 0.48))
+      || (curAge >= 38 && Math.random() < 0.55);
+    if (shouldRecIndDed) {
+      const indRecBody = `【成績】${seasonRes.summaryText}\n\n独立リーグの星として長年にわたり【${indieTeam}】のファンと若手選手を牽引してきましたが、${curAge}歳を迎え、球団から世代交代と功労を称える引退勧告（専任コーチ・球団スタッフ打診）を受けました。`;
+      if (isHardIndDedLimit) {
+        await showAlertModal(`🎖️ 独立球団からの功労者・引退勧告（${curAge}歳）`, indRecBody, "引退セレモニーへ");
+        logAmateur(`💐 【功労者・引退勧告受諾（${curAge}歳）】 ${indieTeam}から引退勧告を受け、現役生活に幕を下ろす。`);
+        break;
+      }
+      const indRecChoice = await triggerEvent({
+        title: `🎖️ 独立球団からの功労者・引退勧告（${curAge}歳）`,
+        text: indRecBody,
+        choices: [
+          { label: "💐 引退勧告を受け入れ、独立リーグの星としてユニフォームを脱ぐ", value: "accept" },
+          { label: `🔥 「まだファンにプレーを見せたい！」と引退勧告を固辞し、来季（${curAge + 1}歳）も現役続行する`, value: "refuse" }
+        ]
+      });
+      if (indRecChoice !== "refuse") {
+        logAmateur(`💐 【功労者・引退勧告受諾（${curAge}歳）】 ${indieTeam}からの引退勧告を受け入れ、現役引退を決断。`);
+        break;
+      }
+      logAmateur(`🔥 【引退勧告を固辞（${curAge}歳）】 ${indieTeam}からの引退勧告を断り、現役続行を選択！`);
     }
 
     const titleText = seasonRes.record.titles.length > 0 ? `\n【獲得タイトル】 🏆 ${seasonRes.record.titles.join(" / ")}` : "";
@@ -5183,9 +5223,15 @@ async function simulateUsCollegeD1(startYear = 1) {
       amateur.scoutPoint += summerPt;
       const sumKey = keys[Math.floor(Math.random() * keys.length)];
       s[sumKey] = Math.min(100, (s[sumKey] || 40) + 1);
-      logAmateur(`🪵 【D1 ${yr}年夏・${summerName}】 木製バットで実戦経験を積みアピール！（評価+${summerPt}pt / 木製適応UP）`);
+      const sumJpNames = typeof getStatNamesJP === "function" ? getStatNamesJP(player.isPitcher) : {};
+      logAmateur(`🪵 【D1 ${yr}年夏・${summerName}】 木製バットで実戦経験を積みアピール！（評価+${summerPt}pt / 木製適応UP / ${sumJpNames[sumKey] || sumKey}+1）`);
       if (typeof updateAmateurStatsDisplay === "function") updateAmateurStatsDisplay();
       if (typeof saveGameState === "function") saveGameState("amateur");
+      await showAlertModal(
+        `🪵 【NCAA D1 ${yr}年・夏】${summerName} 終了`,
+        `${summerName}で木製バットによる実戦経験を積み、MLBスカウトへアピールしました！\n\n・成長：${sumJpNames[sumKey] || sumKey}+1 / 木製バット適応UP\n・ドラフト評価：+${summerPt}pt（累計 ${amateur.scoutPoint}pt）`,
+        `大学${yr + 1}年シーズンへ`
+      );
       continue;
     }
 
@@ -5431,6 +5477,65 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
     if (isFromPro) {
       if (!Array.isArray(player.amateurRecords)) player.amateurRecords = [];
       player.amateurRecords.push(usIndRec.record);
+      if (Array.isArray(player.history)) {
+        const isPInd = Boolean(player.isPitcher);
+        const rInd = usIndRec.record || {};
+        const c2Ind = typeof createStatObject === "function" ? createStatObject(isPInd) : {};
+        if (isPInd) {
+          c2Ind.g = rInd.g || 0;
+          c2Ind.gs = (player.pitcherRole || "SP") === "SP" ? (rInd.g || 0) : 0;
+          c2Ind.w = rInd.w || 0;
+          c2Ind.l = rInd.l || 0;
+          c2Ind.sv = rInd.sv || 0;
+          c2Ind.ipOuts = rInd.ipOuts || 0;
+          c2Ind.so = rInd.so || 0;
+          const ipNum = (rInd.ipOuts || 0) / 3;
+          const eraNum = parseFloat(rInd.era);
+          const whipNum = parseFloat(rInd.whip);
+          c2Ind.er = (!isNaN(eraNum) && ipNum > 0) ? Math.round((eraNum * ipNum) / 9) : 0;
+          c2Ind.r = c2Ind.er;
+          const brTot = (!isNaN(whipNum) && ipNum > 0) ? Math.round(whipNum * ipNum) : 0;
+          c2Ind.bb = Math.round(brTot * 0.30);
+          c2Ind.h = Math.max(0, brTot - c2Ind.bb);
+        } else {
+          c2Ind.g = rInd.g || 0;
+          c2Ind.ab = rInd.ab || 0;
+          c2Ind.h = rInd.h || 0;
+          c2Ind.hr = rInd.hr || 0;
+          c2Ind.rbi = rInd.rbi || 0;
+          c2Ind.sb = rInd.sb || 0;
+          c2Ind.bb = Math.max(0, Math.round((rInd.ab || 0) * 0.10));
+          const opsNum = parseFloat(rInd.ops);
+          const avgNum = (rInd.ab || 0) > 0 ? ((rInd.h || 0) / rInd.ab) : 0;
+          const estObp = avgNum + 0.065;
+          const estSlg = (!isNaN(opsNum) && opsNum > estObp) ? Math.max(avgNum, opsNum - estObp) : (avgNum * 1.25);
+          c2Ind.tb = Math.max(rInd.h || 0, Math.round(estSlg * (rInd.ab || 0)));
+        }
+        player.history.push({
+          year: player.calendarYear || (2026 + yr),
+          age,
+          leagueMode: "US_INDIE",
+          teamKey: "US_INDIE",
+          teamName: `${lgInfo.name}(米独立L)`,
+          teamRank: null,
+          uniformNumber: player.uniformNumber ?? null,
+          contractStatus: "indie",
+          posName: player.posName,
+          posKey: player.posKey,
+          lineupLabel: "",
+          minorLevelLabel: "米独立L",
+          salary: seasonPayMan,
+          ovr: Math.round(avgStat),
+          statsSnapshot: { ...s },
+          stats1: typeof createStatObject === "function" ? createStatObject(isPInd) : {},
+          stats2: c2Ind,
+          titles: [],
+          farmTitles: Array.isArray(usIndRec.titles) ? usIndRec.titles.map(t => ({ name: t })) : []
+        });
+      }
+      if (typeof recordCareerHighlight === "function") {
+        recordCareerHighlight(`🇺🇸 米独立リーグ（${lgInfo.name}）でプレー（${usIndRec.summaryText}）。`);
+      }
     } else {
       if (!Array.isArray(amateur.seasonRecords)) amateur.seasonRecords = [];
       amateur.seasonRecords.push(usIndRec.record);
@@ -5623,13 +5728,66 @@ async function simulateUsIndieLeague(startAge, baseBgLabel = "米国独立L", st
         }
       }
     }
+    // Ver 4.26: プロ後米国独立リーグで好成績時、シーズン途中（6〜7月相当）の緊急クロスリーグ補強オファー（NPB/KBO/CPBL）
+    if (isFromPro && !signedMlb && perfRoll >= 0.58 && Math.random() < 0.34) {
+      const isJpInd = (player.nationality || "JP") === "JP";
+      const targetLgInd = isJpInd ? "NPB" : (Math.random() < 0.55 ? "NPB" : (Math.random() < 0.72 ? "KBO" : "CPBL"));
+      const poolInd = targetLgInd === "NPB"
+        ? Object.keys(typeof teamsData !== "undefined" ? teamsData : { softbank: 1 })
+        : (targetLgInd === "KBO"
+          ? Object.keys(typeof kboTeamsData !== "undefined" ? kboTeamsData : { kia: 1 })
+          : Object.keys(typeof cpblTeamsData !== "undefined" ? cpblTeamsData : { brothers: 1 }));
+      const tKeyInd = poolInd[Math.floor(Math.random() * poolInd.length)];
+      const tNameInd = targetLgInd === "NPB"
+        ? (typeof getTeamDisplayName === "function" ? getTeamDisplayName(tKeyInd) : tKeyInd)
+        : (targetLgInd === "KBO"
+          ? ((typeof kboTeamsData !== "undefined" && kboTeamsData[tKeyInd]) ? kboTeamsData[tKeyInd].name : "KBO首位争い球団")
+          : ((typeof cpblTeamsData !== "undefined" && cpblTeamsData[tKeyInd]) ? cpblTeamsData[tKeyInd].name : "CPBL首位争い球団"));
+      const indEmSal = Math.max(3500, Math.round(((typeof getPlayerOvr === "function" ? getPlayerOvr(player) : 54) * (targetLgInd === "NPB" ? 130 : 85)) / 100) * 100);
+      const acceptIndEm = await triggerEvent({
+        title: `🚨 【緊急クロスリーグ補強オファー】${targetLgInd}優勝争い・${tNameInd}が獲得打診！`,
+        text: `${lgInfo.name}での無双（${usIndRec.summaryText || perfTxt}）が現地スカウトの目に留まり、${targetLgInd}【${tNameInd}】から「優勝争いの切り札として今すぐ来てくれ！」と緊急オファーが届きました！
+
+・タグ：🏆優勝争い ／ 🛡️1軍即戦力
+・提示条件：${targetLgInd} 支配下1軍契約（年俸 ${formatMoney(indEmSal)}円）`,
+        choices: [
+          { label: `✈️ ${tNameInd}（${targetLgInd}）へ電撃移籍する！（年俸${formatMoney(indEmSal)}円）`, value: true },
+          { label: "✋ 断って米独立リーグでMLB復帰を目指し続ける", value: false }
+        ]
+      });
+      if (acceptIndEm) {
+        player.leagueMode = targetLgInd;
+        player.teamKey = tKeyInd;
+        player.salary = indEmSal;
+        player.contractYearsLeft = 1;
+        player.isIkusei = false;
+        player.mlbRosterStatus = "NONE";
+        recordCareerHighlight(`🚨 米独立L（${lgInfo.name}）での無双から${targetLgInd}・${tNameInd}へ緊急補強移籍（年俸${formatMoney(indEmSal)}円）。`);
+        if (typeof recordCareerTimeline === "function") {
+          recordCareerTimeline({
+            year: player.calendarYear,
+            age: player.age,
+            type: "TRANSFER",
+            title: `🚨 緊急補強移籍：${targetLgInd}・${tNameInd}`,
+            detail: `${lgInfo.name}から${targetLgInd}優勝争い中の${tNameInd}へ緊急移籍（年俸${formatMoney(indEmSal)}円）`
+          });
+        }
+        return { signed: true, joinedCrossLeague: true, leagueMode: targetLgInd, teamKey: tKeyInd, salary: indEmSal };
+      }
+    }
+
     if (yr >= maxUsIndieYears) {
+      await showAlertModal(
+        `🔥 【${lgInfo.name} ${yr}年目（最終年）】シーズン終了`,
+        `所属：${lgInfo.name}（${lgInfo.tier}）\n待遇：月給$${monthlyUsd.toLocaleString()}（約${formatMoney(seasonPayMan)}円/季）・${lgInfo.livingNote}\n今季成績：${usIndRec.summaryText || perfTxt}\n\n米独立リーグでの${maxUsIndieYears}年目のシーズンを終えましたが、MLB球団からの契約買い取りには届きませんでした。`,
+        "結果を見る"
+      );
       break;
     }
     {
       const retryChoice = await triggerEvent({
         title: `🔥 【${lgInfo.name} ${yr}年目】シーズン終了`,
-        text: `所属：${lgInfo.name}（${lgInfo.tier}）\n待遇：月給$${monthlyUsd.toLocaleString()}（約${formatMoney(seasonPayMan)}円/季）・${lgInfo.livingNote}\n今季成績：${perfTxt}\n\n残念ながらMLB球団からの契約買い取りには届きませんでした。`,
+        text: `所属：${lgInfo.name}（${lgInfo.tier}）\n待遇：月給$${monthlyUsd.toLocaleString()}（約${formatMoney(seasonPayMan)}円/季）・${lgInfo.livingNote}\n今季成績：${usIndRec.summaryText || perfTxt}\n\n残念ながらMLB球団からの契約買い取りには届きませんでした。`,
         choices: [
           { label: "🔥 翌年も米独立リーグで契約買い取りを狙う", value: "next" },
           { label: "🎤 現役を引退する", value: "retire" }
@@ -5753,6 +5911,7 @@ async function enterNpbFarmExpansionLeague(startAge, originLabel = "アマチュ
   }
 
   Object.assign(player, keepChallenge);
+  player.careerPeakSalary = Math.max(player.careerPeakSalary || 0, player.salary || 0, offerSal || 0);
   player.leagueMode = "NPB_FARM_EXP";
   player.proYear = preserveProYear;
   player.hasPlayedNpbFarmExp = true;
@@ -6265,4 +6424,131 @@ async function startCubaCareer() {
   }
   if (typeof updateUI === "function") updateUI();
   if (typeof saveGameState === "function") saveGameState("pro");
+}
+
+// ============================================================================
+// Ver 4.30: ドラフト前（8〜9月）NPB球団・入団テスト（1次体力→2次実技→指名リスト入り）
+// ※1965年以降のNPBルールどおり、合格しても即入団ではなくドラフト指名が必要
+// ============================================================================
+async function maybeRunPreDraftProEntryTest(originLabel, curAge, scoutPt, stageKey, isEligibleNpb = true) {
+  if (!player || !amateur || !isEligibleNpb) return 0;
+  const hc = typeof normalizeHomeCountry === "function" ? normalizeHomeCountry(player) : "JP";
+  if (hc !== "JP") return 0;
+  const pt = Number(scoutPt ?? amateur.scoutPoint ?? 0);
+  // スカウト評価C前半以下（42pt以下）かつ27歳以下で出現（C=35〜49pt, D=20〜34pt, E=~19pt）
+  if (pt > 42 || curAge > 27) return 0;
+  if (!amateur._entryTestTriedStages) amateur._entryTestTriedStages = {};
+  if (amateur._entryTestTriedStages[stageKey]) return 0;
+
+  // 調査書が2球団以上届いている場合はテスト案内を出さない（0〜1球団のみ対象）
+  const curQ = amateur.draftQuestionnaires;
+  if (curQ && Array.isArray(curQ.teams)) {
+    const stageStr = String(stageKey || "");
+    const isMatchingStage = (stageStr === "HS" && String(curQ.stage || "").startsWith("HS"))
+      || (stageStr === "COLLEGE" && String(curQ.stage || "").startsWith("COLLEGE"))
+      || (curQ.stage === stageStr);
+    if (isMatchingStage && curQ.teams.length > 1) {
+      amateur._entryTestTriedStages[stageKey] = true;
+      return 0;
+    }
+  }
+
+  // 出現確率制：独立40% / 大学・社会人22% / 高校12%（毎回確定で出ないように調整）
+  const stageStrP = String(stageKey || "");
+  const entryTestProb = stageStrP.startsWith("INDIE_") ? 0.40 : (stageStrP === "HS" ? 0.12 : 0.22);
+  if (Math.random() >= entryTestProb) {
+    amateur._entryTestTriedStages[stageKey] = true;
+    return 0;
+  }
+
+  const npbKeys = (typeof teamsData !== "undefined" && teamsData) ? Object.keys(teamsData) : ["G"];
+  const pickedKey = npbKeys[Math.floor(Math.random() * npbKeys.length)];
+  const teamObj = (typeof teamsData !== "undefined" && teamsData[pickedKey]) ? teamsData[pickedKey] : { name: "NPB球団" };
+  const teamName = (typeof getEraTeamName === "function" ? getEraTeamName(pickedKey) : null) || teamObj.name;
+
+  const applyChoice = await triggerEvent({
+    title: `📝 【ドラフト前・8〜9月】${teamName} 入団テストの案内`,
+    text: `秋のドラフト会議を前に、${teamName}が実施する入団テスト（1次：基礎体力測定 → 2次：実技テスト）を受験できます。\n\n※実際のNPB規定により、テストに合格しても即入団とはならず「ドラフト指名候補（育成含む）リスト入り」となります（他球団の横取り指名や、結局指名漏れとなる可能性もあります）。`,
+    choices: [
+      { label: `🔥 ${teamName}の入団テストを受験する（評価UPのチャンス）`, value: "take" },
+      { label: "⏭️ 受験せず、そのままドラフト会議へ進む", value: "skip" }
+    ]
+  });
+  amateur._entryTestTriedStages[stageKey] = true;
+  if (applyChoice !== "take") return 0;
+
+  const st = player.stats || {};
+  const isP = Boolean(player.isPitcher);
+  let pass1 = false;
+  let stage1Detail = "";
+  let pass2 = false;
+  let stage2Detail = "";
+
+  if (isP) {
+    const vel = Number(st.velocity || 45);
+    const ctl = Number(st.control || 40);
+    const brk = Number(st.breaking || 40);
+    const kmh = Math.round(132 + (vel - 30) * 0.42 + (Math.random() * 4 - 2));
+    const longThrow = Math.round(88 + (vel - 30) * 0.55 + (Math.random() * 8 - 4));
+    const p1Prob = Math.min(0.88, Math.max(0.18, (kmh >= 145 ? 0.58 : (kmh >= 141 ? 0.36 : 0.18)) + (longThrow >= 100 ? 0.18 : 0) + (player.isGenius ? 0.2 : 0)));
+    pass1 = Math.random() < p1Prob;
+    stage1Detail = `【1次・基礎体力測定】\n・球速測定：${kmh} km/h\n・遠投：${longThrow} m\n→ ${pass1 ? "✅ 1次テスト通過！（2次・ブルペン実技へ）" : "❌ 1次テスト不合格"}`;
+
+    if (pass1) {
+      const p2Prob = Math.min(0.75, Math.max(0.10, ((ctl + brk) / 2 - 30) * 0.012 + (pt >= 35 ? 0.14 : 0.04) + (player.isGenius ? 0.15 : 0)));
+      pass2 = Math.random() < p2Prob;
+      stage2Detail = `【2次・ブルペン実技テスト】\n・制球力／変化球のキレを首脳陣が視察\n→ ${pass2 ? "🎉 2次テスト合格！ドラフト指名候補リスト入り！" : "❌ 2次テスト落選（評価はわずかに記録）"}`;
+    }
+  } else {
+    const spd = Number(st.speed || 42);
+    const arm = Number(st.arm || 42);
+    const con = Number(st.contact || 42);
+    const pow = Number(st.power || 40);
+    const def = Number(st.defense || 40);
+    const dash50 = Math.max(5.5, Math.min(7.2, 6.75 - (spd - 30) * 0.022 + (Math.random() * 0.18 - 0.09))).toFixed(2);
+    const longThrow = Math.round(85 + (arm - 30) * 0.62 + (Math.random() * 8 - 4));
+    const dashOk = parseFloat(dash50) <= 6.20;
+    const armOk = longThrow >= 100;
+    const p1Prob = Math.min(0.88, Math.max(0.18, 0.20 + (dashOk ? 0.30 : 0) + (armOk ? 0.26 : 0) + (pow >= 52 ? 0.14 : 0) + (player.isGenius ? 0.18 : 0)));
+    pass1 = Math.random() < p1Prob;
+    stage1Detail = `【1次・基礎体力測定】\n・50m走：${dash50}秒（目安6.20秒以下）\n・遠投：${longThrow} m（目安100m以上）\n→ ${pass1 ? "✅ 1次テスト通過！（2次・実技テストへ）" : "❌ 1次テスト不合格"}`;
+
+    if (pass1) {
+      const skillAvg = (con + pow + def) / 3;
+      const p2Prob = Math.min(0.75, Math.max(0.10, (skillAvg - 32) * 0.014 + (pt >= 35 ? 0.14 : 0.04) + (player.isGenius ? 0.15 : 0)));
+      pass2 = Math.random() < p2Prob;
+      stage2Detail = `【2次・実技（フリー打撃＆シートノック）】\n・打球速度・スイング・守備の身のこなしを視察\n→ ${pass2 ? "🎉 2次テスト合格！ドラフト指名候補リスト入り！" : "❌ 2次テスト落選（評価はわずかに記録）"}`;
+    }
+  }
+
+  let scoutBonus = 0;
+  if (pass2) {
+    scoutBonus = 8 + Math.floor(Math.random() * 5); // +8〜12pt
+    amateur.scoutPoint = (amateur.scoutPoint || 0) + scoutBonus;
+    amateur._passedEntryTestTeamKey = pickedKey;
+    if (typeof logAmateur === "function") {
+      logAmateur(`🎉 【入団テスト合格（${curAge}歳）】 ${teamName}の1・2次テストを突破しドラフト指名候補リスト入り！（評価+${scoutBonus}pt）`);
+    }
+  } else if (pass1) {
+    scoutBonus = 1;
+    amateur.scoutPoint = (amateur.scoutPoint || 0) + scoutBonus;
+    if (typeof logAmateur === "function") {
+      logAmateur(`📝 【入団テスト2次落選（${curAge}歳）】 ${teamName}の1次テストは突破するも2次で落選（評価+1pt）。`);
+    }
+  } else if (typeof logAmateur === "function") {
+    logAmateur(`📝 【入団テスト1次落選（${curAge}歳）】 ${teamName}の1次基礎体力測定で落選。`);
+  }
+
+  const resultNote = pass2
+    ? `\n\nスカウト評価が +${scoutBonus}pt 上昇しました！\nこれから運命のドラフト会議へ向かいます（${teamName}の指名候補リスト入り。他球団が指名する場合や、指名見送りとなる場合もあります）。`
+    : (pass1
+      ? "\n\n惜しくも合格には届きませんでしたが、光る素質は記録されました（評価+1pt）。ドラフト会議へ向かいます。"
+      : "\n\n今回は不合格となりました。そのままドラフト会議の結果を待ちます。");
+
+  await showAlertModal(
+    pass2 ? `🎉 【入団テスト合格】${teamName} 指名候補入り！` : `📝 【入団テスト結果】${teamName}`,
+    `${stage1Detail}${stage2Detail ? "\n\n" + stage2Detail : ""}${resultNote}`,
+    "📺 本番のドラフト会議へ！"
+  );
+  return scoutBonus;
 }

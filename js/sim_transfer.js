@@ -725,7 +725,8 @@ async function openTeamPetitionModal(fromReview = false) {
         player.posUzrAdj = newPosData.uzrAdj;
         player.rivalRating = generateRivalRating(player.leagueMode === "MLB");
         const convRes = applyPositionConversionEffect(oldPosKey, targetPos);
-        recordCareerHighlight(`🔁 直訴により${oldName}から${player.posName}へコンバート（${convRes ? convRes.tierLabel : ""}）。`);
+        const tlConvTierTr = convRes ? (convRes.tier === "FAIL" ? "適応に苦戦" : convRes.tierLabel) : "";
+        recordCareerHighlight(`🔁 直訴により${oldName}から${player.posName}へコンバート${tlConvTierTr ? `（${tlConvTierTr}）` : ""}。`);
         if (typeof recordSeasonHighlight === "function") {
           recordSeasonHighlight(`直訴により${player.posName}へコンバート`, { priority: "A", type: "promotion" });
         }
@@ -760,7 +761,8 @@ async function openTeamPetitionModal(fromReview = false) {
         player.posName = newPosData.name;
         player.rivalRating = generateRivalRating(player.leagueMode === "MLB");
         const roleRes = applyPitcherRoleConversionEffect(oldRole, targetRole);
-        recordCareerHighlight(`⚾ 直訴により${oldName}から${player.posName}へ役割転向（${roleRes ? roleRes.tierLabel : ""}）。`);
+        const tlRoleTierTr = roleRes ? (roleRes.tier === "FAIL" ? "適応に苦戦" : roleRes.tierLabel) : "";
+        recordCareerHighlight(`⚾ 直訴により${oldName}から${player.posName}へ役割転向${tlRoleTierTr ? `（${tlRoleTierTr}）` : ""}。`);
         if (typeof recordSeasonHighlight === "function") {
           recordSeasonHighlight(`直訴により${player.posName}へ役割転向`, { priority: "A", type: "promotion" });
         }
@@ -1910,11 +1912,78 @@ async function startMLBChallenge(routeLabel, lastSeasonStats = null, lastTitles 
       modalTitle: `🗽 ${routeLabel}：${mlbCtxOffer && mlbCtxOffer.isHomeTarget ? "MLB FA・移籍オファー" : "MLB球団オファー"}（${offers.length}球団）`
     };
   }
-  chosen = await triggerEvent({
-    title: `🗽 ${routeLabel}：${mlbCtxOffer && mlbCtxOffer.isHomeTarget ? "MLB FA・移籍オファー" : "MLB球団オファー"}（${offers.length}球団）`,
-    text: `${posTagMlb}\n${offerIntro}\n来季からプレーする球団を選択してください（MLBは162試合制です）。`,
-    choices
-  });
+  // Ver 4.28: ポスティング・MLB挑戦時オークションもタイトルクリック解放（isDevPreviewUnlocked）時のみ発動
+  let handledByPostingAuction = false;
+  if (typeof isDevPreviewUnlocked === "function" && isDevPreviewUnlocked() && typeof showGlobalAuctionModal === "function" && offers.length >= 2) {
+    const postCands = offers.slice(0, 6).map((o, idx) => {
+      const tName = (typeof mlbTeamsData !== "undefined" && mlbTeamsData[o.teamKey]) ? mlbTeamsData[o.teamKey].name : (o.teamKey || "MLB球団");
+      const salVal = Number(o.annualSalary || o.majorSalary || o.minorSalary || 12000);
+      const yrsVal = Number(o.years || 1);
+      return {
+        id: `post_mlb_${idx}`,
+        league: "MLB",
+        teamName: tName,
+        salary: salVal,
+        years: yrsVal,
+        roleNote: o.contractBadge || o.salDisp || "MLB獲得オファー",
+        extraPerk: o.hasOptOut ? "🚀 オプトアウト条項付き" : (o.hasNTC ? "🛡️ トレード拒否権(NTC)" : ""),
+        tags: [
+          yrsVal >= 2 ? "📈複数年保証" : "🌶️超シビア単年",
+          o.startStatus === "MAJOR" ? "🛡️開幕メジャー" : "🔥3Aスタート"
+        ],
+        rawOffer: o
+      };
+    });
+    const stayChoicePost = choices.find(c => c && !c.value);
+    if (stayChoicePost) {
+      const curLgP = (player && player.leagueMode) || "NPB";
+      const curTeamP = (typeof getTeamDisplayName === "function" && player && player.teamKey) ? getTeamDisplayName(player.teamKey) : "現球団";
+      postCands.unshift({
+        id: "post_stay",
+        league: curLgP,
+        teamName: `${curTeamP}（見送り・残留）`,
+        salary: Math.max(1000, Number(player && player.salary) || 5000),
+        years: 1,
+        roleNote: String(stayChoicePost.label || "ポスティングを見送り現球団残留").slice(0, 46),
+        extraPerk: "🏠 現球団に残留して再挑戦",
+        isStay: true,
+        rawOffer: null
+      });
+    }
+
+    const postAucRes = await showGlobalAuctionModal({
+      title: `🗽 【${routeLabel || "ポスティング"} 一斉入札オークション】MLB ${offers.length}球団が激突！`,
+      subtitle: "各球団が3秒間で契約総額・年俸・条項を競り上げます（見送り・残留も選択可）",
+      mode: "GLOBAL",
+      allowFallbackBoard: true,
+      candidates: postCands
+    });
+    if (postAucRes && !postAucRes.fallbackBoard && postAucRes.chosen) {
+      handledByPostingAuction = true;
+      if (postAucRes.chosen.isStay) {
+        chosen = null;
+      } else if (postAucRes.chosen.raw) {
+        const pickedPost = postAucRes.chosen.raw;
+        if (typeof pickedPost.annualSalary === "number" && postAucRes.finalSalary > pickedPost.annualSalary) {
+          pickedPost.annualSalary = postAucRes.finalSalary;
+        }
+        if (typeof pickedPost.majorSalary === "number" && postAucRes.finalSalary > pickedPost.majorSalary) {
+          pickedPost.majorSalary = postAucRes.finalSalary;
+        }
+        if (typeof pickedPost.years === "number" && postAucRes.finalYears > pickedPost.years) {
+          pickedPost.years = postAucRes.finalYears;
+        }
+        chosen = pickedPost;
+      }
+    }
+  }
+  if (!handledByPostingAuction) {
+    chosen = await triggerEvent({
+      title: `🗽 ${routeLabel}：${mlbCtxOffer && mlbCtxOffer.isHomeTarget ? "MLB FA・移籍オファー" : "MLB球団オファー"}（${offers.length}球団）`,
+      text: `${posTagMlb}\n${offerIntro}\n来季からプレーする球団を選択してください（MLBは162試合制です）。`,
+      choices
+    });
+  }
   } // end if (!chosen)
 
   if (!chosen) {

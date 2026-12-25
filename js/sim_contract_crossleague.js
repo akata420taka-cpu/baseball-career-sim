@@ -566,8 +566,149 @@ async function openUnifiedOfferBoard(config = {}) {
     text = "",
     directActionsTop = [],
     groups = [],
-    directActionsBottom = []
+    directActionsBottom = [],
+    enableAuction = true
   } = config;
+
+  // Ver 4.26: 日米韓台「一斉入札オークション（3秒決着＋🔥もう一声煽る）」自動発動
+  const validGroupsInit = Array.isArray(groups) ? groups.filter(g => g && Array.isArray(g.offers) && g.offers.length > 0) : [];
+  const _auctionDevEnabled = typeof isDevPreviewUnlocked === "function" && isDevPreviewUnlocked();
+  if (_auctionDevEnabled && enableAuction && typeof showGlobalAuctionModal === "function" && validGroupsInit.length >= 2) {
+    const parseSalFromText = (str) => {
+      const s = String(str || "");
+      const oku = s.match(/(\d+)億(?:(\d+)万)?/);
+      if (oku) return Number(oku[1]) * 10000 + (oku[2] ? Number(oku[2]) : 0);
+      const man = s.match(/(\d[\d,]*)万/);
+      if (man) return Number(man[1].replace(/,/g, ""));
+      return 0;
+    };
+    const parseYrsFromText = (str) => {
+      const m = String(str || "").match(/(\d+)年契約|(\d+)年総額/);
+      return m ? Math.max(1, Number(m[1] || m[2] || 1)) : 1;
+    };
+    const detectLeague = (grp, off) => {
+      const src = `${grp.summaryLabel || ""} ${grp.detailTitle || ""} ${off.label || ""}`;
+      if (/MLB|メジャー|🗽/.test(src)) return "MLB";
+      if (/KBO|韓国|🇰🇷/.test(src)) return "KBO";
+      if (/CPBL|台湾|🇹🇼/.test(src)) return "CPBL";
+      return "NPB";
+    };
+    const extractTeamName = (off, lg) => {
+      const v = off && off.value && typeof off.value === "object" ? off.value : {};
+      if (v.teamName) return v.teamName;
+      if (v.offer && v.offer.teamName) return v.offer.teamName;
+      if (v.displayTeamName) return v.displayTeamName;
+      const lbl = String(off.label || "").replace(/^[🗽🇯🇵🇰🇷🇹🇼🇺🇸🔥⚡🤝✈️🌟👑🌎📋\s]+/, "");
+      const m = lbl.match(/(?:【[^】]+】\s*)?([^\s（(【｜|]+)/);
+      return (m && m[1]) ? m[1] : `${lg}代表球団`;
+    };
+
+    const auctionCands = [];
+
+    // ① 残留／宣言残留枠（directActionsTop から自動抽出して先頭1マスへ配置）
+    const stayAction = Array.isArray(directActionsTop)
+      ? directActionsTop.find(a => a && /残留|再契約/.test(String(a.label || "")))
+      : null;
+    if (stayAction) {
+      const curLgStay = (typeof player !== "undefined" && player && player.leagueMode) ? player.leagueMode : "NPB";
+      const curTeamDispStay = (typeof getTeamDisplayName === "function" && player && player.teamKey)
+        ? getTeamDisplayName(player.teamKey)
+        : "現球団";
+      const staySalParsed = parseSalFromText(stayAction.label) || (player && player.salary) || 5000;
+      const stayYrsParsed = parseYrsFromText(stayAction.label) || 1;
+      auctionCands.push({
+        id: "stay_slot",
+        league: curLgStay,
+        teamName: `${curTeamDispStay}（残留）`,
+        salary: staySalParsed,
+        years: stayYrsParsed,
+        roleNote: "現球団への残留・再契約",
+        extraPerk: "🏠 現球団の誠意ある残留提示",
+        isStay: true,
+        rawOffer: stayAction
+      });
+    }
+
+    // ② MLB他球団（最大5マス）・日本（NPB）・韓国（KBO）・台湾（CPBL）を実際の球団数に応じて動的展開
+    const mlbSlots = [];
+    const npbSlots = [];
+    const kboSlots = [];
+    const cpblSlots = [];
+
+    validGroupsInit.forEach((grp, gIdx) => {
+      const offersArr = Array.isArray(grp.offers) ? grp.offers : [];
+      if (offersArr.length === 0) return;
+      const firstLg = detectLeague(grp, offersArr[0]);
+      const takeCount = firstLg === "MLB" ? 5 : (firstLg === "NPB" && (player && player.leagueMode === "NPB") ? 2 : 1);
+      offersArr.slice(0, takeCount).forEach((off, oIdx) => {
+        const lg = detectLeague(grp, off);
+        const v = off.value && typeof off.value === "object" ? off.value : {};
+        const inner = (v.offer && typeof v.offer === "object")
+          ? v.offer
+          : ((v.mlbOffer && typeof v.mlbOffer === "object")
+            ? v.mlbOffer
+            : ((v.prebuiltOffer && typeof v.prebuiltOffer === "object") ? v.prebuiltOffer : v));
+        const sal = Number(inner.annualSalary || inner.salary || inner.majorSalary || parseSalFromText(off.label) || 5000);
+        const yrs = Number(inner.years || inner.displayYears || parseYrsFromText(off.label) || 1);
+        const wbBonus = typeof getReverseImportWarpBonus === "function" ? getReverseImportWarpBonus(player, lg) : null;
+        const perkTxt = (wbBonus && wbBonus.applied) ? wbBonus.note : (inner.promisedRole ? `主力確約（${inner.promisedRole}）` : "");
+        const candObj = {
+          id: `grp_${gIdx}_${oIdx}`,
+          league: lg,
+          teamName: extractTeamName(off, lg),
+          salary: sal,
+          years: yrs,
+          roleNote: String(off.label || "").slice(0, 48),
+          extraPerk: perkTxt,
+          rawOffer: off
+        };
+        if (lg === "MLB") mlbSlots.push(candObj);
+        else if (lg === "NPB") npbSlots.push(candObj);
+        else if (lg === "KBO") kboSlots.push(candObj);
+        else cpblSlots.push(candObj);
+      });
+    });
+
+    // 並び順：残留(0-1) → MLB他球団(最大5) → 日本(NPB) → 韓国(KBO) → 台湾(CPBL)（最大8〜9マスを球団数に応じて動的表示）
+    auctionCands.push(...mlbSlots.slice(0, 5), ...npbSlots.slice(0, 2), ...kboSlots.slice(0, 1), ...cpblSlots.slice(0, 1));
+    const finalCands = auctionCands.slice(0, 9);
+
+    const distinctLeagues = new Set(finalCands.map(c => c.league));
+    if (finalCands.length >= 2 && (distinctLeagues.size >= 2 || mlbSlots.length >= 2)) {
+      const aucRes = await showGlobalAuctionModal({
+        title: `🌎 【日米韓台 一斉入札オークション】全${finalCands.length}枠の大争奪戦！`,
+        subtitle: "残留・MLB他球団・日本・韓国・台湾が一画面で3秒間競り合います（球団数に応じて自動レイアウト）",
+        mode: "GLOBAL",
+        allowFallbackBoard: true,
+        candidates: finalCands
+      });
+      if (aucRes && !aucRes.fallbackBoard && aucRes.chosen && aucRes.chosen.raw) {
+        const pickedOff = aucRes.chosen.raw;
+        const val = pickedOff.value;
+        // 吊り上げ結果を元オファーへ安全に反映
+        if (val && typeof val === "object") {
+          const targetObj = (val.offer && typeof val.offer === "object")
+            ? val.offer
+            : ((val.mlbOffer && typeof val.mlbOffer === "object")
+              ? val.mlbOffer
+              : ((val.prebuiltOffer && typeof val.prebuiltOffer === "object") ? val.prebuiltOffer : val));
+          if (typeof targetObj.salary === "number" && aucRes.finalSalary > targetObj.salary) {
+            targetObj.salary = aucRes.finalSalary;
+          }
+          if (typeof targetObj.annualSalary === "number" && aucRes.finalSalary > targetObj.annualSalary) {
+            targetObj.annualSalary = aucRes.finalSalary;
+          }
+          if (typeof targetObj.majorSalary === "number" && aucRes.finalSalary > targetObj.majorSalary) {
+            targetObj.majorSalary = aucRes.finalSalary;
+          }
+          if (typeof targetObj.years === "number" && aucRes.finalYears > targetObj.years) {
+            targetObj.years = aucRes.finalYears;
+          }
+        }
+        return val;
+      }
+    }
+  }
 
   while (true) {
     const boardChoices = [];
@@ -1431,6 +1572,19 @@ function calculateNpbReturnContract(p = player, opts = {}) {
     salary = _scaleNpb(salary);
     minSal = _scaleNpb(minSal);
     maxSal = Math.max(minSal, _scaleNpb(maxSal));
+  }
+
+  // Ver 4.26: 逆輸入・世界ブランド補正（非日本選手の逆輸入ワープ＆全国籍ワールドスター）
+  if (typeof getReverseImportWarpBonus === "function") {
+    const _wbNpb = getReverseImportWarpBonus(p, "NPB");
+    if (_wbNpb && _wbNpb.applied && _wbNpb.salaryMult > 1.0) {
+      salary = Math.round((salary * _wbNpb.salaryMult) / 50) * 50;
+      minSal = Math.round((minSal * _wbNpb.salaryMult) / 50) * 50;
+      maxSal = Math.max(minSal, Math.round((maxSal * _wbNpb.salaryMult) / 50) * 50);
+      if (tierLabel && !tierLabel.includes(_wbNpb.badgeText)) {
+        tierLabel = `${tierLabel}・${_wbNpb.badgeText}`;
+      }
+    }
   }
 
   return {

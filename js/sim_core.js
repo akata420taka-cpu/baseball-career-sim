@@ -7189,3 +7189,219 @@ async function startCareerScenario(scenarioId, opts = {}) {
     );
   }
 }
+
+
+// ============================================================================
+// Ver 4.26: 逆輸入・世界ブランド（ワープ戦略可視化）＆ 1秒比較タグ共通ヘルパー
+// ============================================================================
+function getWorldBrandInfo(p = player) {
+  if (!p || typeof p !== "object") {
+    return { tier: 0, code: "NONE", label: "", badgeText: "", salaryMult: 1.0, starterGuarantee: false, sourceLeague: null, tooltip: "" };
+  }
+  const nat = String(p.nationality || p.homeCountry || "JPN").toUpperCase();
+  const home = String(p.homeCountry || "").toUpperCase();
+  const isJpPlayer = nat === "JP" || nat === "JPN" || home === "JP" || home === "JPN";
+  const homeLeague = isJpPlayer
+    ? "NPB"
+    : ((nat === "KR" || nat === "KOR" || home === "KR" || home === "KOR")
+      ? "KBO"
+      : ((nat === "TW" || nat === "TWN" || home === "TW" || home === "TWN")
+        ? "CPBL"
+        : ((nat === "US" || nat === "USA" || home === "US" || home === "USA") ? "MLB" : null)));
+  const hist = Array.isArray(p.history) ? p.history : [];
+  const isP = Boolean(p.isPitcher);
+  const curLeague = p.leagueMode || "NPB";
+
+  const eliteLeagues = new Set();
+  let recentForeignDominantLeague = null;
+  let recentForeignGoodLeague = null;
+  const recentSlice = hist.slice(-3);
+
+  const calcOpsFromStat = (s) => {
+    const ab = s.ab || 0;
+    const hCnt = s.h || 0;
+    const bb = s.bb || 0;
+    const hbp = s.hbp || 0;
+    const sf = s.sf || 0;
+    const hr = s.hr || 0;
+    const d2 = (typeof s.double === "number" ? s.double : (s.b2 || 0));
+    const d3 = (typeof s.triple === "number" ? s.triple : (s.b3 || 0));
+    const tb = (typeof s.tb === "number" && s.tb > 0) ? s.tb : (hCnt + d2 + d3 * 2 + hr * 3);
+    const obpDen = ab + bb + hbp + sf;
+    const obp = obpDen > 0 ? (hCnt + bb + hbp) / obpDen : 0;
+    const slg = ab > 0 ? tb / ab : 0;
+    return obp + slg;
+  };
+
+  const hasOfficialTitle = (h) => {
+    if (!h || !Array.isArray(h.titles) || h.titles.length === 0) return false;
+    return h.titles.some(t => {
+      if (typeof isOfficialSeasonTitleName === "function") return isOfficialSeasonTitleName(t);
+      const tName = typeof t === "string" ? t : (t && t.name ? String(t.name) : "");
+      return tName.length > 0 && !tName.startsWith("月間MVP");
+    });
+  };
+
+  const isDominantRow = (h) => {
+    const s1 = h && h.stats1 ? h.stats1 : null;
+    const s2 = h && h.stats2 ? h.stats2 : null;
+    const lg = h && h.leagueMode ? h.leagueMode : "NPB";
+    const s = (lg === "US_INDIE" || lg === "JP_INDIE") ? (s2 || s1) : s1;
+    if (!s) return false;
+    const hasTitle = hasOfficialTitle(h);
+    const war = typeof h.war === "number" ? h.war : 0;
+    if (isP) {
+      const ip = (s.ipOuts || 0) / 3;
+      const g = s.g || 0;
+      const era = ip > 0 ? ((s.er || 0) * 9) / ip : 99;
+      if ((ip >= 80 || g >= 38) && era <= 2.65) return true;
+      if (hasTitle || war >= 3.5) return true;
+      return false;
+    } else {
+      const ab = s.ab || 0;
+      const hr = s.hr || 0;
+      const ops = calcOpsFromStat(s);
+      if (ab >= 220 && (ops >= 0.880 || hr >= 25)) return true;
+      if (hasTitle || war >= 3.5) return true;
+      return false;
+    }
+  };
+
+  const isGoodRow = (h) => {
+    const s1 = h && h.stats1 ? h.stats1 : null;
+    const s2 = h && h.stats2 ? h.stats2 : null;
+    const lg = h && h.leagueMode ? h.leagueMode : "NPB";
+    const s = (lg === "US_INDIE" || lg === "JP_INDIE") ? (s2 || s1) : s1;
+    if (!s) return false;
+    const war = typeof h.war === "number" ? h.war : 0;
+    if (isP) {
+      const ip = (s.ipOuts || 0) / 3;
+      const g = s.g || 0;
+      const era = ip > 0 ? ((s.er || 0) * 9) / ip : 99;
+      return ((ip >= 45 || g >= 25) && era <= 3.45) || war >= 1.8;
+    } else {
+      const ab = s.ab || 0;
+      const hr = s.hr || 0;
+      const ops = calcOpsFromStat(s);
+      return (ab >= 160 && (ops >= 0.780 || hr >= 14)) || war >= 1.8;
+    }
+  };
+
+  hist.forEach((h) => {
+    const lg = h && h.leagueMode ? h.leagueMode : "NPB";
+    if (["NPB", "MLB", "KBO", "CPBL"].includes(lg) && (isDominantRow(h) || isGoodRow(h))) {
+      eliteLeagues.add(lg);
+    }
+  });
+
+  // 非日本選手向けの「逆輸入ワープ」実績判定（母国リーグ以外の海外リーグでの直近活躍のみ）
+  if (!isJpPlayer) {
+    for (let i = recentSlice.length - 1; i >= 0; i--) {
+      const h = recentSlice[i];
+      const lg = h && h.leagueMode ? h.leagueMode : "NPB";
+      if (["NPB", "KBO", "CPBL", "US_INDIE"].includes(lg) && lg !== homeLeague) {
+        if (!recentForeignDominantLeague && isDominantRow(h)) {
+          recentForeignDominantLeague = lg;
+        } else if (!recentForeignGoodLeague && isGoodRow(h)) {
+          recentForeignGoodLeague = lg;
+        }
+      }
+    }
+  }
+
+  // Tier 3: 全国籍共通・2リーグ以上で主力実績を持つ「ワールドスター」
+  if (eliteLeagues.size >= 2) {
+    const lgList = Array.from(eliteLeagues).join("・");
+    return {
+      tier: 3,
+      code: "WORLD_STAR",
+      label: "ワールドスター",
+      badgeText: "👑ワールドスター",
+      salaryMult: 1.20,
+      starterGuarantee: true,
+      sourceLeague: recentForeignDominantLeague || curLeague,
+      bg: "linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)",
+      color: "#92400e",
+      border: "#f59e0b",
+      tooltip: `${lgList}の複数リーグで主力実績を証明済み（他リーグ移籍・オークション時に年俸+20%＆主力確約補正）`
+    };
+  }
+
+  // 非日本選手限定：逆輸入ブレイク（メリル・ケリー／テームズ／ポンセ型）
+  if (!isJpPlayer && recentForeignDominantLeague) {
+    return {
+      tier: 2,
+      code: "REVERSE_BREAKOUT",
+      label: "逆輸入ブレイク",
+      badgeText: "🚀逆輸入ブレイク",
+      salaryMult: 1.35,
+      starterGuarantee: true,
+      sourceLeague: recentForeignDominantLeague,
+      bg: "linear-gradient(135deg, #f3e8ff 0%, #e9d5ff 100%)",
+      color: "#6b21a8",
+      border: "#a855f7",
+      tooltip: `${recentForeignDominantLeague}での圧倒的実績により世界評価が急騰中！MLB／他リーグ復帰時に年俸+35%＆スタメン保証の逆輸入補正が発動します`
+    };
+  }
+
+  // 非日本選手限定：逆輸入候補
+  if (!isJpPlayer && recentForeignGoodLeague) {
+    return {
+      tier: 1,
+      code: "REVERSE_CANDIDATE",
+      label: "逆輸入候補",
+      badgeText: "🌍逆輸入候補",
+      salaryMult: 1.15,
+      starterGuarantee: false,
+      sourceLeague: recentForeignGoodLeague,
+      bg: "#e0f2fe",
+      color: "#075985",
+      border: "#38bdf8",
+      tooltip: `${recentForeignGoodLeague}での好成績をスカウトが注視中！もう一段無双すれば「🚀逆輸入ブレイク(+35%＆スタメン保証)」へ昇格します（現在：他リーグ移籍時+15%）`
+    };
+  }
+
+  return { tier: 0, code: "NONE", label: "", badgeText: "", salaryMult: 1.0, starterGuarantee: false, sourceLeague: null, tooltip: "" };
+}
+
+function getReverseImportWarpBonus(p = player, targetLeague = "MLB") {
+  const wb = getWorldBrandInfo(p);
+  if (!wb || wb.tier <= 0) {
+    return { applied: false, salaryMult: 1.0, starterGuarantee: false, badgeText: "", note: "" };
+  }
+  const curLg = (p && p.leagueMode) || "NPB";
+  // 同リーグ残留には逆輸入ブーストをかけない（ワールドスターの複数リーグ実績は他リーグ移籍時に発動）
+  if (targetLeague === curLg && wb.tier < 3) {
+    return { applied: false, salaryMult: 1.0, starterGuarantee: false, badgeText: "", note: "" };
+  }
+  if (targetLeague === curLg && wb.tier === 3) {
+    return { applied: true, salaryMult: 1.08, starterGuarantee: true, badgeText: wb.badgeText, note: "世界ブランド評価(+8%)" };
+  }
+  const pct = Math.round((wb.salaryMult - 1) * 100);
+  return {
+    applied: true,
+    salaryMult: wb.salaryMult,
+    starterGuarantee: wb.starterGuarantee,
+    badgeText: wb.badgeText,
+    note: `${wb.badgeText}補正（年俸+${pct}%${wb.starterGuarantee ? "・スタメン保証" : ""}）`
+  };
+}
+
+
+function getTeamDisplayName(teamKey, leagueHint = null) {
+  if (!teamKey) return "球団";
+  const k = String(teamKey);
+  const lg = leagueHint || (typeof player !== "undefined" && player && player.leagueMode) || "NPB";
+  if (lg === "MLB" && typeof mlbTeamsData !== "undefined" && mlbTeamsData[k]) return mlbTeamsData[k].name || k;
+  if (lg === "KBO" && typeof kboTeamsData !== "undefined" && kboTeamsData[k]) return kboTeamsData[k].name || k;
+  if (lg === "CPBL" && typeof cpblTeamsData !== "undefined" && cpblTeamsData[k]) return cpblTeamsData[k].name || k;
+  if (typeof getEraTeamName === "function") {
+    const eraName = getEraTeamName(k, (typeof player !== "undefined" && player) ? player.calendarYear : null);
+    if (eraName && eraName !== k) return eraName;
+  }
+  if (typeof teamsData !== "undefined" && teamsData[k]) return teamsData[k].name || k;
+  if (typeof mlbTeamsData !== "undefined" && mlbTeamsData[k]) return mlbTeamsData[k].name || k;
+  if (typeof kboTeamsData !== "undefined" && kboTeamsData[k]) return kboTeamsData[k].name || k;
+  if (typeof cpblTeamsData !== "undefined" && cpblTeamsData[k]) return cpblTeamsData[k].name || k;
+  return k;
+}

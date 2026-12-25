@@ -1285,13 +1285,13 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
       pushBadge(b.text, b.cls, pVal);
     });
 
-    // メリット判定
+    // メリット判定（オファーカード時は下の専用比較バッジと重複しないよう絞る）
     const curSalPlayer = typeof player !== "undefined" && player && typeof player.salary === "number" ? player.salary : 0;
-    if (offerObj.isNeedMatch || /補強最優先/.test(rawLabel)) pushBadge("補強最優先", "badge-positive", 25);
-    if (/主力|主戦力|主軸|レギュラー(?:保証|確約)|起用確約|エース|4番|守護神/.test(`${offerObj.promisedRole || ""} ${!isMlbStructuredOffer ? roleText : ""} ${rawLabel}`)) {
+    if (!isOfferCard && (offerObj.isNeedMatch || /補強最優先/.test(rawLabel))) pushBadge("補強最優先", "badge-positive", 25);
+    if (!isOfferCard && /主力|主戦力|主軸|レギュラー(?:保証|確約)|起用確約|エース|4番|守護神/.test(`${offerObj.promisedRole || ""} ${!isMlbStructuredOffer ? roleText : ""} ${rawLabel}`)) {
       pushBadge("主力確約", "badge-positive", 28);
     }
-    if ((!isMlbStructuredOffer || (!isMinorOffer && !isSplitContract)) && ((Number.isFinite(salaryNum) && curSalPlayer > 0 && salaryNum >= curSalPlayer * 1.15) || /^▲/.test(diffText) || /大幅昇給|大幅増|破格/.test(rawLabel))) {
+    if (!isOfferCard && (!isMlbStructuredOffer || (!isMinorOffer && !isSplitContract)) && ((Number.isFinite(salaryNum) && curSalPlayer > 0 && salaryNum >= curSalPlayer * 1.15) || /^▲/.test(diffText) || /大幅昇給|大幅増|破格/.test(rawLabel))) {
       pushBadge("年俸UP", "badge-positive", 38);
     } else if (parsedYearsNum >= 2 && !isOfferCard) {
       pushBadge(`複数年(${parsedYearsNum}年)`, "badge-special", 42);
@@ -1301,12 +1301,79 @@ function parseChoiceCardData(rawChoice, evData, phaseInfo, currentFunds) {
     if (!(isMlbStructuredOffer && (isMinorOffer || isSplitContract)) && ((Number.isFinite(salaryNum) && curSalPlayer > 0 && salaryNum < curSalPlayer * 0.9) || /^▼/.test(diffText) || /減俸|減額/.test(rawLabel))) {
       pushBadge("減額条件", "badge-warning", 48);
     }
-    if (/競争激化|競争が激|定位置争い|控え/.test(rawLabel)) pushBadge("競争注意", "badge-warning", 55);
+    if (!isOfferCard && /競争激化|競争が激|定位置争い|控え/.test(rawLabel)) pushBadge("競争注意", "badge-warning", 55);
     if (/出来高|インセンティブ/.test(rawLabel)) pushBadge("出来高条件", "badge-warning", 55);
     if (/信頼低下|リスク|故障|ケガ.*リスク/.test(rawLabel)) pushBadge("リスク注意", "badge-warning", 55);
+
+    // FA残留時の将来手形バッジ
+    if (isStayChoice && /将来手形|指導者.*確約/.test(rawLabel)) {
+      pushBadge("📜将来手形付", "badge-special", 11);
+    }
+
+    // Ver 4.30: FA・移籍オファー比較バッジ（①契約 ②起用 ③環境 の3軸から各最大1個＝計3個に厳選）
+    if (isOfferCard && !isBackAction && !isExitChoice) {
+      const isJpNat = (typeof player !== "undefined" && player && (player.nationality || "JP") === "JP");
+      const isBatPlayer = typeof player !== "undefined" && player && !player.isPitcher;
+
+      // 軸① 金額・契約の決め手（1個）
+      let contractTag = null;
+      if (offerObj.isHighestSalary || /最高額/.test(rawLabel)) {
+        contractTag = { text: "💰最高年俸", cls: "badge-positive", prio: 8 };
+      } else if (offerObj.isHighestTotal) {
+        contractTag = { text: "💎最高総額", cls: "badge-positive", prio: 9 };
+      } else if (offerObj.isLongestYears && parsedYearsNum >= 2) {
+        contractTag = { text: `📅最長${parsedYearsNum}年`, cls: "badge-special", prio: 10 };
+      } else if (/短期高額/.test(offerObj.styleTag || "")) {
+        contractTag = { text: "🔥短期高額", cls: "badge-special", prio: 12 };
+      } else if (/証明契約/.test(offerObj.styleTag || "")) {
+        contractTag = { text: "🩺証明契約", cls: "badge-warning", prio: 12 };
+      } else if (leagueCode === "MLB" && (isMinorOffer || isSplitContract || (parsedYearsNum === 1 && !offerObj.hasOptOut))) {
+        contractTag = { text: "🌶️シビア単年", cls: "badge-warning", prio: 14 };
+      } else if (Number.isFinite(salaryNum) && curSalPlayer > 0 && salaryNum >= curSalPlayer * 1.25) {
+        contractTag = { text: "💰高年俸", cls: "badge-positive", prio: 15 };
+      } else if (parsedYearsNum >= 2) {
+        contractTag = { text: `📈${parsedYearsNum}年保証`, cls: "badge-special", prio: 16 };
+      }
+      if (contractTag) pushBadge(contractTag.text, contractTag.cls, contractTag.prio);
+
+      // 軸② 起用・出場機会（1個）
+      let roleTag = null;
+      if (/エース|守護神格確約|主軸・不動/.test(offerObj.promisedRole || "")) {
+        roleTag = { text: "👑主軸確約", cls: "badge-positive", prio: 17 };
+      } else if (offerObj.isNeedMatch || /補強最優先/.test(rawLabel)) {
+        roleTag = { text: "🎯補強最優先", cls: "badge-positive", prio: 18 };
+      } else if (/競争/.test(offerObj.promisedRole || "") || (typeof offerObj.rivalRating === "number" && offerObj.rivalRating >= 68)) {
+        roleTag = { text: "⚔️定位置争い", cls: "badge-warning", prio: 19 };
+      } else if (typeof offerObj.rivalRating === "number" && offerObj.rivalRating <= 50) {
+        roleTag = { text: "🚪出場機会◎", cls: "badge-positive", prio: 19 };
+      } else if (/主力|主戦力|レギュラー(?:保証|確約)|スタメン確約/.test(`${offerObj.promisedRole || ""} ${rawLabel}`)) {
+        roleTag = { text: "🛡️スタメン確約", cls: "badge-positive", prio: 20 };
+      }
+      if (roleTag) pushBadge(roleTag.text, roleTag.cls, roleTag.prio);
+
+      // 軸③ チーム状況・球場環境（1個）
+      let envTag = null;
+      const contStr = String(offerObj.contenderLabel || "");
+      if (/優勝候補/.test(contStr) || (leagueCode === "NPB" && /優勝|首位|強豪/.test(rawLabel))) {
+        envTag = { text: "🏆優勝候補", cls: "badge-positive", prio: 21 };
+      } else if (offerObj.hrLabel === "本塁打○") {
+        envTag = { text: isBatPlayer ? "🏟️打者有利" : "🏟️被弾注意", cls: isBatPlayer ? "badge-positive" : "badge-warning", prio: 22 };
+      } else if (offerObj.hrLabel === "本塁打△") {
+        envTag = { text: isBatPlayer ? "🏟️広い球場" : "🏟️投手有利", cls: isBatPlayer ? "badge-neutral" : "badge-positive", prio: 22 };
+      } else if (leagueCode === "NPB" && offerObj.leagueLabel === "パ" && isBatPlayer) {
+        envTag = { text: "⚾DH制あり", cls: "badge-neutral", prio: 23 };
+      } else if (/再建|育成期/.test(contStr)) {
+        envTag = { text: "🌱再建期", cls: "badge-neutral", prio: 24 };
+      } else if (/Aクラス/.test(contStr)) {
+        envTag = { text: "📈Aクラス圏", cls: "badge-neutral", prio: 24 };
+      } else if (leagueCode === "KBO" || leagueCode === "CPBL") {
+        envTag = { text: !isJpNat ? "🚀MLB注目" : "🔥打高天国", cls: "badge-special", prio: 22 };
+      }
+      if (envTag) pushBadge(envTag.text, envTag.cls, envTag.prio);
+    }
   }
   badges.sort((a, b) => (a.prio ?? 50) - (b.prio ?? 50));
-  const maxBadges = isOfferCard ? 3 : 4;
+  const maxBadges = 3;
   if (badges.length > maxBadges) badges.length = maxBadges;
 
   // 補足行は最大1〜2節の簡潔な1〜2行テキストへ整形（重複語句・長文を抑制）
@@ -6370,6 +6437,33 @@ function updateUI() {
     } else if (twConvBadge) {
       twConvBadge.style.display = "none";
     }
+
+    // Ver 4.26: 逆輸入・世界ブランドバッジ（非日本選手は逆輸入ワープ可視化、全国籍でワールドスター表示）
+    let wbBadge = document.getElementById("playerWorldBrandBadge");
+    const wbInfoNow = typeof getWorldBrandInfo === "function" ? getWorldBrandInfo(player) : null;
+    if (wbInfoNow && wbInfoNow.tier > 0) {
+      if (!wbBadge) {
+        wbBadge = document.createElement("span");
+        wbBadge.id = "playerWorldBrandBadge";
+        const anchorEl = (twConvBadge && twConvBadge.style.display !== "none") ? twConvBadge : posBadgeEl;
+        anchorEl.insertAdjacentElement("afterend", wbBadge);
+      }
+      wbBadge.style.display = "inline-flex";
+      wbBadge.style.alignItems = "center";
+      wbBadge.style.padding = "2px 8px";
+      wbBadge.style.marginLeft = "4px";
+      wbBadge.style.borderRadius = "999px";
+      wbBadge.style.fontSize = "11.5px";
+      wbBadge.style.fontWeight = "800";
+      wbBadge.style.whiteSpace = "nowrap";
+      wbBadge.style.background = wbInfoNow.bg || "#e0f2fe";
+      wbBadge.style.color = wbInfoNow.color || "#075985";
+      wbBadge.style.border = `1px solid ${wbInfoNow.border || "#38bdf8"}`;
+      wbBadge.innerText = wbInfoNow.badgeText;
+      wbBadge.title = wbInfoNow.tooltip || "";
+    } else if (wbBadge) {
+      wbBadge.style.display = "none";
+    }
   }
   const showDraftLbl = player.leagueMode === "NPB" && player.draftRank;
   const draftLabel = (player.draftRank === "IKUSEI" && player.leagueMode === "NPB")
@@ -10514,6 +10608,22 @@ function processRetirement() {
         epilogue = "独立リーグや社会人野球の現場で指導者として若手の育成に情熱を注ぎ、再びプロの世界へ選手を送り出すべく奔走している。";
       } else if (sc.includes("コーチ") || sc.includes("スタッフ")) {
         epilogue = "現役時代の経験と指導力を買われ、プロ球団のコーチや現場スタッフとして次世代の主力育成に尽力している。";
+      } else if (sc.includes("学生野球")) {
+        epilogue = "学生野球資格を回復し、高校・大学のグラウンドで球児たちに技術と野球の楽しさを伝える熱血指導者として第二の人生を歩んでいる。";
+      } else if (sc.includes("YouTuber") || sc.includes("配信")) {
+        epilogue = "元プロならではの深い視点とトーク力を武器に、動画配信やSNSを通じて野球ファンを沸かせる人気クリエイターとして活躍している。";
+      } else if (sc.includes("アンバサダー")) {
+        epilogue = "ファンに愛された人柄を活かし、球団アンバサダーや地域スポーツ振興の顔として子どもから大人まで笑顔を届け続けている。";
+      } else if (sc.includes("飲食") || sc.includes("実業家")) {
+        epilogue = "現役時代の勝負強さと人脈を活かし、飲食店のオーナーや実業家として新たなビジネスのフィールドで存在感を放っている。";
+      } else if (sc.includes("審判") || sc.includes("記録") || sc.includes("機構")) {
+        epilogue = "誰よりもルールと現場を知るプロフェッショナルとして、審判員やリーグ機構の立場で試合の公正さと球界の未来を支えている。";
+      } else if (sc.includes("データアナリスト") || sc.includes("スコアラー")) {
+        epilogue = "現役の感覚と最新のトラッキングデータを掛け合わせ、データアナリストとしてチームの勝利戦略を裏側から支えている。";
+      } else if (sc.includes("公務員") || sc.includes("警察") || sc.includes("消防")) {
+        epilogue = "プロで鍛え上げた強靭な肉体と使命感を活かし、市民の安心と安全を守る公務員として新たな誇りを胸に働いている。";
+      } else if (sc.includes("トレーナー") || sc.includes("医療")) {
+        epilogue = "自身の経験と専門知識を活かし、アスレチックトレーナーや治療家として選手・利用者の身体を支える頼れる存在となっている。";
       } else if (sc.includes("一般社会人")) {
         epilogue = "プロの世界で培った不屈の精神と規律を胸に、一般企業でビジネスパーソンとして新たな第二の人生を力強く歩み始めている。";
       } else {
@@ -10535,9 +10645,9 @@ function processRetirement() {
       epilogue = "野球界で培った不屈の精神を胸に、球団スタッフや一般社会人の世界で新たな第二の人生を力強く歩み始めている。";
     }
     if (player.secondCareer) {
-      epilogueText = `\n\n【引退後の歩み（${player.secondCareer}）】 ${epilogue}`;
+      epilogueText = `\n\n【引退後の歩み】${player.secondCareer}\n${epilogue}`;
     } else {
-      epilogueText = `\n\n【引退後の歩み】 ${epilogue}`;
+      epilogueText = `\n\n【引退後の歩み】\n${epilogue}`;
     }
   }
   document.getElementById("retireDescription").innerText = desc + epilogueText;
@@ -11524,7 +11634,11 @@ function formatDeveloperDebugDumpText(p, ama) {
   const dumpDeferred = ((Number(p.mlbDeferredBalance) || 0) > 0 || (Number(p.mlbDeferredAnnualAmount) || 0) > 0)
     ? ` / 後払い=年${p.mlbDeferredAnnualAmount || 0}(比率${Math.round((Number(p.mlbDeferredRatio) || 0) * 100)}% / 累計残高${p.mlbDeferredBalance || 0})`
     : "";
-  lines.push(`- 契約・FA: 年俸=${p.salary ?? "-"} / 契約年俸=${p.contractAnnualSalary ?? "-"} / 複数年=${Boolean(p.isMultiYearContract)} (残${p.contractYearsLeft ?? 0}年) / 通算年俸=${p.totalSalary ?? 0}${dumpClubOpt}${dumpDeferred}`);
+  const isDumpMinorOrSplit = p.leagueMode === "MLB" && (p.mlbContractType === "MINOR_INVITE" || p.mlbContractType === "SPLIT_CONTRACT");
+  const dumpContractPart = isDumpMinorOrSplit
+    ? `年俸=${p.salary ?? "-"} / 契約形態=${p.mlbContractType} (メジャー時=${p.mlbMajorSalary ?? p.contractAnnualSalary ?? "-"} / マイナー時=${p.mlbMinorSalary ?? p.salary ?? "-"})`
+    : `年俸=${p.salary ?? "-"} / 契約年俸=${p.contractAnnualSalary ?? "-"}`;
+  lines.push(`- 契約・FA: ${dumpContractPart} / 複数年=${Boolean(p.isMultiYearContract)} (残${p.contractYearsLeft ?? 0}年) / 通算年俸=${p.totalSalary ?? 0}${dumpClubOpt}${dumpDeferred}`);
   const faUsedNote = p.hasUsedDomesticFA ? "行使済 / " : "";
   lines.push(`- FA/ポスティング: 国内FA=${Boolean(p.hasDomesticFA)} (${faUsedNote}日数:${p.faTotalDays ?? 0}/${p.faRequirementDays ?? "-"}) / 海外FA=${Boolean(p.hasOverseasFA)} (日数:${p.overseasFaDays ?? 0}) / ポスティング容認=${Boolean(p.postingApproved)}`);
   lines.push("");
@@ -11794,6 +11908,25 @@ function formatDeveloperDebugDumpText(p, ama) {
     extraSnapshot[k] = v;
   });
   lines.push("");
+  if (Array.isArray(p.amateurRecords) && p.amateurRecords.length > 0) {
+    const proIndieRecs = p.amateurRecords.filter(r => r && String(r.category || "").includes("独立"));
+    if (proIndieRecs.length > 0) {
+      const hasTopProHistory = (p.proYear || 0) > 0
+        || (Array.isArray(p.history) && p.history.some(h => h && h.leagueMode && !["NPB_FARM_EXP", "JP_INDIE", "US_INDIE"].includes(h.leagueMode)));
+      const isPostProIndie = hasTopProHistory && (
+        Boolean(p.senryokugaiAge)
+        || proIndieRecs.some(r => /米独立|再起/.test(String(r.category || "")))
+      );
+      lines.push(isPostProIndie ? "### 独立リーグ年度別成績（プロ後再起）" : "### 独立リーグ年度別成績");
+      proIndieRecs.forEach(r => {
+        const statDetail = typeof r.ab === "number"
+          ? `${r.g ?? 0}試 打率${r.avg ?? ".---"} (${r.ab ?? 0}-${r.h ?? 0}) ${r.hr ?? 0}本 ${r.rbi ?? 0}打点 OPS ${r.ops ?? ".---"}`
+          : `${r.g ?? 0}登板 ${r.w ?? 0}勝${r.l ?? 0}敗 ${r.ipStr ?? "0.0"}回 防御率${r.era ?? "-.--"}`;
+        lines.push(`- ${r.yearLabel || "-"} (${r.age ?? "-"}歳) ${r.teamLabel || r.category || "独立L"}: ${statDetail}${r.note ? ` [${r.note}]` : ""}`);
+      });
+      lines.push("");
+    }
+  }
   lines.push("### 5. player 内部フィールド要約 (軽量JSON)");
   lines.push("```json");
   try {
@@ -16055,5 +16188,360 @@ function initDevPreviewSecretTrigger() {
       e.preventDefault();
       toggleDevPreviewMode();
     }
+  });
+}
+
+
+// ============================================================================
+// Ver 4.27: 日米韓台＆国内FA「一斉入札オークション」演出（総額強調・現在1位ハイライト・3秒決着＋🔥もう一声煽る）
+// ============================================================================
+function showGlobalAuctionModal(config = {}) {
+  return new Promise((resolve) => {
+    const title = config.title || "🔥 【一斉入札オークション】争奪戦開幕！";
+    const subtitle = config.subtitle || "各球団が3秒間で条件を競り上げます（スキップ可）";
+    const mode = config.mode || "GLOBAL"; // "GLOBAL" | "NPB_DOMESTIC"
+    const allowFallbackBoard = Boolean(config.allowFallbackBoard);
+    const rawCandidates = Array.isArray(config.candidates) ? config.candidates.slice(0, 9) : [];
+    if (rawCandidates.length < 2) {
+      resolve(null);
+      return;
+    }
+
+    const fmtSal = (v) => {
+      if (typeof formatMoney === "function") return `${formatMoney(Math.round(v))}円`;
+      return `${Math.round(v)}万円`;
+    };
+
+    const isJpNat = (typeof player !== "undefined" && player && (player.nationality || "JP") === "JP");
+    const leagueColorMap = {
+      MLB: { bg: "#eff6ff", border: "#2563eb", badge: "#1d4ed8", bar: "#2563eb", flag: "🇺🇸" },
+      NPB: { bg: "#fef2f2", border: "#dc2626", badge: "#b91c1c", bar: "#dc2626", flag: "🇯🇵" },
+      KBO: { bg: "#f0fdf4", border: "#16a34a", badge: "#15803d", bar: "#16a34a", flag: "🇰🇷" },
+      CPBL: { bg: "#fffbeb", border: "#d97706", badge: "#b45309", bar: "#d97706", flag: "🇹🇼" }
+    };
+
+    const state = rawCandidates.map((c, idx) => {
+      const lg = c.league || "NPB";
+      const baseSal = Math.max(500, Math.round(Number(c.salary) || 5000));
+      const baseYrs = Math.max(1, Math.round(Number(c.years) || 1));
+      const tags = Array.isArray(c.tags) ? c.tags.slice(0, 2) : [];
+      if (tags.length < 2) {
+        if (lg === "MLB" && baseYrs === 1) tags.push("🌶️超シビア単年");
+        else if (baseYrs >= 2) tags.push("📈複数年保証");
+        if (lg === "KBO" || lg === "CPBL") tags.push(isJpNat ? "🔥打高天国" : "🚀MLBスカウト注目");
+        else if (lg === "NPB" && tags.length < 2) tags.push("🛡️スタメン確約");
+      }
+      return {
+        idx,
+        id: c.id || `cand_${idx}`,
+        league: lg,
+        teamName: c.teamName || "球団",
+        salary: baseSal,
+        initSalary: baseSal,
+        years: baseYrs,
+        initYears: baseYrs,
+        roleNote: (() => {
+          if (c.isStay) return "現球団からの誠意ある残留提示";
+          const rawN = String(c.roleNote || "").trim();
+          if (!rawN || /(?:年俸|総額|\d+億|\d+万)/.test(rawN)) {
+            return lg === "MLB" ? "MLB獲得オファー" : "FA・移籍獲得オファー";
+          }
+          return rawN;
+        })(),
+        extraPerk: c.extraPerk || "",
+        tags: tags.slice(0, 2),
+        isStay: Boolean(c.isStay),
+        dropped: false,
+        flash: false,
+        raw: c.rawOffer || c
+      };
+    });
+
+    const getTotal = (s) => Math.round(s.salary * s.years);
+    const getInitTotal = (s) => Math.round(s.initSalary * s.initYears);
+
+    const overlay = document.createElement("div");
+    overlay.id = "gbcAuctionOverlay";
+    overlay.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.84);display:flex;align-items:center;justify-content:center;padding:12px;backdrop-filter:blur(3px);";
+
+    const box = document.createElement("div");
+    const modalMaxW = rawCandidates.length >= 5 ? "1080px" : "900px";
+    box.style.cssText = `background:#ffffff;border-radius:16px;max-width:${modalMaxW};width:100%;max-height:94vh;overflow-y:auto;box-shadow:0 24px 60px rgba(0,0,0,0.48);padding:16px 18px;font-family:inherit;color:#0f172a;`;
+
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    let phase = 0; // 0=STEP1, 1=STEP2, 2=STEP3, 3=FINISHED
+    let pushedOnce = false;
+    let tickerMsg = "📢 入札スタート！各球団が最初の契約総額を提示しました…";
+    let timers = [];
+
+    const clearAllTimers = () => {
+      timers.forEach(t => clearTimeout(t));
+      timers = [];
+    };
+
+    const cleanupAndResolve = (val) => {
+      clearAllTimers();
+      if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      resolve(val);
+    };
+
+    const applyWave1 = () => {
+      state.forEach(s => { s.flash = false; });
+      const active = state.filter(s => !s.dropped);
+      const msgs = [];
+      active.forEach((s) => {
+        if (s.league === "MLB") {
+          const bump = Math.max(500, Math.round(s.salary * (0.12 + Math.random() * 0.08) / 100) * 100);
+          s.salary += bump;
+          s.flash = true;
+          msgs.push(`🇺🇸 ${s.teamName}が年俸+${fmtSal(bump)}上乗せ！（総額${fmtSal(getTotal(s))}）`);
+        } else if (s.league === "NPB") {
+          const bump = Math.max(200, Math.round(s.salary * (0.08 + Math.random() * 0.07) / 100) * 100);
+          s.salary += bump;
+          if (!s.isStay && s.years < 4 && Math.random() < 0.65) {
+            s.years += 1;
+            s.extraPerk = s.extraPerk ? `${s.extraPerk}・複数年延長` : `${s.years}年完全保証＆主軸確約`;
+          } else {
+            s.extraPerk = s.extraPerk || (s.isStay ? "背番号＆将来幹部候補提示" : "🛡️ 4番/エース完全確約＆主力背番号提示");
+          }
+          s.flash = true;
+          msgs.push(`🇯🇵 ${s.teamName}が総額${fmtSal(getTotal(s))}（${s.years}年）へ引き上げ！`);
+        } else if (s.league === "KBO" || s.league === "CPBL") {
+          const bump = Math.max(100, Math.round(s.salary * 0.12 / 100) * 100);
+          s.salary += bump;
+          s.extraPerk = isJpNat ? "👑 絶対的主力＆打高無双環境" : "🚀 1年後MLB再挑戦オプトアウト自由＆絶対的主力";
+          s.flash = true;
+          msgs.push(`${(leagueColorMap[s.league] || {}).flag || "🌏"} ${s.teamName}が総額${fmtSal(getTotal(s))}＋特権提示！`);
+        }
+      });
+      tickerMsg = "🔥 第1波：" + (msgs.slice(0, 2).join(" ／ ") || "各球団が一斉に条件を引き上げ！");
+    };
+
+    const applyWave2 = () => {
+      state.forEach(s => { s.flash = false; });
+      const nonStay = state.filter(s => !s.isStay && !s.dropped);
+      let dropMsg = "";
+      if (state.length >= 4 && nonStay.length >= 3) {
+        const sortedAsc = [...nonStay].sort((a, b) => getTotal(a) - getTotal(b));
+        const loser = sortedAsc[0];
+        loser.dropped = true;
+        dropMsg = `💸 ${loser.teamName}がマネーゲームから撤退！ `;
+      }
+      const survivors = state.filter(s => !s.dropped);
+      if (survivors.length > 0) {
+        const topPick = survivors[Math.floor(Math.random() * survivors.length)];
+        const bump = Math.max(200, Math.round(topPick.salary * 0.08 / 100) * 100);
+        topPick.salary += bump;
+        topPick.flash = true;
+        tickerMsg = `⚡ 最終局面：${dropMsg}${topPick.teamName}がラストスパート（総額 ${fmtSal(getTotal(topPick))}）！`;
+      } else {
+        tickerMsg = `⚡ 最終局面：${dropMsg}全条件が出揃いました！`;
+      }
+    };
+
+    const finishAuction = () => {
+      clearAllTimers();
+      if (phase < 1) applyWave1();
+      if (phase < 2) applyWave2();
+      phase = 3;
+      state.forEach(s => { s.flash = false; });
+      tickerMsg = "🏁 3秒決着！最終条件が出揃いました。即決するか、1回だけ「🔥もう一声煽る」で勝負できます！";
+      render();
+    };
+
+    const handlePushLuck = () => {
+      if (pushedOnce || phase < 3) return;
+      pushedOnce = true;
+      const active = state.filter(s => !s.dropped);
+      const nonStayActive = active.filter(s => !s.isStay);
+      const success = Math.random() < 0.60;
+      if (success) {
+        active.forEach(s => {
+          const mult = s.league === "MLB" ? 0.15 : 0.10;
+          const add = Math.max(200, Math.round((s.salary * mult) / 100) * 100);
+          s.salary += add;
+          s.flash = true;
+          if (s.league !== "MLB" && !s.extraPerk) {
+            s.extraPerk = "🛡️ スタメン完全確約＋出来高ボーナス";
+          }
+        });
+        tickerMsg = "💥 【代理人交渉・大成功！】各球団が「絶対に逃せない！」と契約総額をさらに上乗せしました！！";
+      } else {
+        if (nonStayActive.length >= 2 || (nonStayActive.length === 1 && active.length >= 2)) {
+          const sortedDesc = [...nonStayActive].sort((a, b) => {
+            const aMlb = a.league === "MLB" ? 1 : 0;
+            const bMlb = b.league === "MLB" ? 1 : 0;
+            if (mode === "GLOBAL" && aMlb !== bMlb) return bMlb - aMlb;
+            return getTotal(b) - getTotal(a);
+          });
+          const walked = sortedDesc[0];
+          walked.dropped = true;
+          tickerMsg = `😱 【交渉決裂！】${walked.teamName}が「強欲すぎる！」と電撃撤退…残りの球団から選択してください！`;
+        } else {
+          const only = active[0];
+          if (only) only.salary = Math.max(500, Math.round(only.salary * 0.92 / 100) * 100);
+          tickerMsg = "😅 【交渉難航】球団の態度が硬化し、提示額がわずかに引き下げられました…";
+        }
+      }
+      render();
+    };
+
+    const render = () => {
+      const progressPct = phase === 0 ? 20 : (phase === 1 ? 52 : (phase === 2 ? 84 : 100));
+      const stepLabel = phase === 0
+        ? "STEP 1/3：初期入札"
+        : (phase === 1 ? "STEP 2/3：条件吊り上げ" : (phase === 2 ? "STEP 3/3：最終決戦" : "🏁 決着！選択可能"));
+
+      const activeList = state.filter(s => !s.dropped);
+      const maxTotal = activeList.length > 0 ? Math.max(...activeList.map(getTotal)) : 1;
+      const maxAnnual = activeList.length > 0 ? Math.max(...activeList.map(s => s.salary)) : 1;
+      const topTotalClub = activeList.find(s => getTotal(s) === maxTotal);
+      const topAnnualClub = activeList.find(s => s.salary === maxAnnual);
+
+      const leaderBannerHtml = topTotalClub ? `
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:linear-gradient(135deg,#fffbeb 0%,#fef3c7 100%);border:2px solid #f59e0b;border-radius:10px;padding:10px 14px;margin-bottom:10px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="background:#d97706;color:#fff;font-size:11.5px;font-weight:900;padding:3px 8px;border-radius:999px;">👑 現在の総額TOP</span>
+            <span style="font-size:15px;font-weight:900;color:#78350f;">${topTotalClub.teamName}</span>
+            <span style="font-size:18px;font-weight:900;color:#b45309;">総額 ${fmtSal(maxTotal)}</span>
+            <span style="font-size:12px;font-weight:700;color:#92400e;">（年俸${fmtSal(topTotalClub.salary)} × ${topTotalClub.years}年）</span>
+          </div>
+          ${topAnnualClub && topAnnualClub.idx !== topTotalClub.idx ? `
+            <div style="font-size:12px;font-weight:800;color:#1e40af;background:#eff6ff;border:1px solid #93c5fd;padding:3px 9px;border-radius:999px;">
+              💰 単年最高：${topAnnualClub.teamName}（${fmtSal(maxAnnual)}）
+            </div>
+          ` : ""}
+        </div>
+      ` : "";
+
+      const cardsHtml = state.map((s) => {
+        const theme = leagueColorMap[s.league] || leagueColorMap.NPB;
+        const curTot = getTotal(s);
+        const totDiff = curTot - getInitTotal(s);
+        const isTotalTop = !s.dropped && curTot === maxTotal;
+        const isAnnualTop = !s.dropped && s.salary === maxAnnual;
+        const barPct = maxTotal > 0 ? Math.max(12, Math.round((curTot / maxTotal) * 100)) : 50;
+
+        const diffBadge = totDiff > 0
+          ? `<span style="color:#dc2626;font-weight:900;font-size:11.5px;background:#fee2e2;padding:1px 6px;border-radius:999px;margin-left:5px;">▲+${fmtSal(totDiff)}</span>`
+          : "";
+        const tagPills = s.tags.map(t => `<span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:800;background:#ffffff;border:1px solid ${theme.border};color:${theme.badge};margin-right:4px;margin-bottom:3px;">${t}</span>`).join("");
+
+        const cardBg = s.dropped ? "#f1f5f9" : (s.flash ? "#fef9c3" : (isTotalTop ? "#fffdf2" : theme.bg));
+        const cardOp = s.dropped ? "0.48" : "1";
+        const cardBorder = s.dropped ? "#94a3b8" : (isTotalTop ? "#f59e0b" : (s.flash ? "#eab308" : theme.border));
+        const cardShadow = isTotalTop ? "0 6px 20px rgba(245,158,11,0.28)" : "none";
+        const btnDisabled = (phase < 3 || s.dropped) ? "disabled" : "";
+        const btnText = s.dropped ? "💸 交渉撤退" : (phase < 3 ? "⏳ 競り上げ中…" : (s.isStay ? "🤝 この条件で宣言残留" : "✍️ この球団と契約する"));
+        const btnStyle = (phase < 3 || s.dropped)
+          ? "background:#cbd5e1;color:#475569;cursor:not-allowed;"
+          : `background:${isTotalTop ? "#d97706" : theme.badge};color:#ffffff;cursor:pointer;`;
+
+        const topRibbon = isTotalTop
+          ? `<div style="background:linear-gradient(90deg,#f59e0b,#d97706);color:#fff;font-size:11px;font-weight:900;text-align:center;padding:3px 6px;border-radius:6px;margin-bottom:7px;letter-spacing:0.04em;">👑 現在1位（契約総額TOP）</div>`
+          : (isAnnualTop
+            ? `<div style="background:#1d4ed8;color:#fff;font-size:11px;font-weight:900;text-align:center;padding:3px 6px;border-radius:6px;margin-bottom:7px;">💰 単年年俸TOP</div>`
+            : `<div style="height:23px;margin-bottom:7px;"></div>`);
+
+        return `
+          <div style="background:${cardBg};opacity:${cardOp};border:${isTotalTop ? "3px" : "2px"} solid ${cardBorder};box-shadow:${cardShadow};border-radius:12px;padding:11px 12px;display:flex;flex-direction:column;justify-content:space-between;transition:all 0.25s ease;">
+            <div>
+              ${topRibbon}
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;">
+                <span style="font-size:11px;font-weight:900;color:#fff;background:${theme.badge};padding:2px 7px;border-radius:6px;">${theme.flag} ${s.league}${s.isStay ? "・現球団" : ""}</span>
+                <span style="font-size:11.5px;font-weight:800;color:#334155;">${s.years >= 2 ? `${s.years}年契約` : "単年契約"}</span>
+              </div>
+              <div style="font-size:15.5px;font-weight:900;color:#0f172a;margin-bottom:5px;">${s.teamName}</div>
+              <div style="margin-bottom:7px;">${tagPills}</div>
+              <div style="background:rgba(255,255,255,0.9);border:1px solid ${isTotalTop ? "#fcd34d" : "#e2e8f0"};border-radius:8px;padding:7px 9px;margin-bottom:7px;">
+                <div style="font-size:10.5px;font-weight:800;color:#64748b;margin-bottom:1px;">契約総額</div>
+                <div style="font-size:19px;font-weight:900;color:${isTotalTop ? "#b45309" : "#0f172a"};line-height:1.2;">
+                  ${fmtSal(curTot)}${diffBadge}
+                </div>
+                <div style="font-size:11.5px;font-weight:700;color:#475569;margin-top:3px;">
+                  年俸 ${fmtSal(s.salary)} × ${s.years}年
+                </div>
+                <div style="height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin-top:6px;">
+                  <div style="height:100%;width:${barPct}%;background:${isTotalTop ? "#f59e0b" : theme.bar};transition:width 0.3s ease;"></div>
+                </div>
+              </div>
+              <div style="font-size:11.5px;color:#334155;line-height:1.4;margin-bottom:6px;">${s.roleNote}</div>
+              ${s.extraPerk ? `<div style="font-size:11.5px;font-weight:800;color:${theme.badge};background:rgba(255,255,255,0.9);padding:4px 7px;border-radius:6px;margin-bottom:8px;">✨ ${s.extraPerk}</div>` : ""}
+            </div>
+            <button data-auction-pick="${s.idx}" ${btnDisabled} style="width:100%;padding:9px 10px;border:none;border-radius:8px;font-size:13px;font-weight:900;${btnStyle}">${btnText}</button>
+          </div>
+        `;
+      }).join("");
+
+      const pushBtnHtml = (phase >= 3 && !pushedOnce && activeList.length >= 2)
+        ? `<button id="gbcAuctionPushBtn" style="padding:10px 16px;border:none;border-radius:10px;background:linear-gradient(135deg,#dc2626,#ea580c);color:#fff;font-size:13.5px;font-weight:900;cursor:pointer;box-shadow:0 4px 12px rgba(220,38,38,0.35);">🔥 もう一声煽る！（成功60%で全社上乗せ / 失敗40%で最有力撤退）</button>`
+        : "";
+
+      const skipBtnHtml = (phase < 3)
+        ? `<button id="gbcAuctionSkipBtn" style="padding:7px 14px;border:1px solid #cbd5e1;border-radius:8px;background:#f8fafc;color:#334155;font-size:12px;font-weight:800;cursor:pointer;">⚡ 3秒演出をスキップ</button>`
+        : "";
+
+      const fallbackBtnHtml = (phase >= 3 && allowFallbackBoard)
+        ? `<button id="gbcAuctionFallbackBtn" style="padding:9px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#ffffff;color:#334155;font-size:12.5px;font-weight:700;cursor:pointer;">📋 通常の統合ボードで全件確認する</button>`
+        : "";
+
+      box.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+          <div>
+            <div style="font-size:18px;font-weight:900;color:#0f172a;">${title}</div>
+            <div style="font-size:12.5px;color:#475569;">${subtitle}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:12px;font-weight:900;color:#b45309;background:#fef3c7;border:1px solid #fcd34d;padding:4px 10px;border-radius:999px;">${stepLabel}</span>
+            ${skipBtnHtml}
+          </div>
+        </div>
+        <div style="height:6px;background:#e2e8f0;border-radius:999px;overflow:hidden;margin:6px 0 10px;">
+          <div style="height:100%;width:${progressPct}%;background:linear-gradient(90deg,#f59e0b,#dc2626);transition:width 0.35s ease;"></div>
+        </div>
+        ${leaderBannerHtml}
+        <div style="background:#0f172a;color:#fef08a;padding:9px 12px;border-radius:8px;font-size:12.5px;font-weight:800;margin-bottom:12px;line-height:1.45;">
+          ${tickerMsg}
+        </div>
+        <div style="display:grid;grid-template-columns:${state.length >= 5 ? "repeat(auto-fit,minmax(215px,1fr))" : "repeat(auto-fit,minmax(195px,1fr))"};gap:9px;margin-bottom:14px;">
+          ${cardsHtml}
+        </div>
+        <div style="display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;">
+          ${pushBtnHtml}
+          ${fallbackBtnHtml}
+        </div>
+      `;
+
+      box.querySelectorAll("[data-auction-pick]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const i = Number(btn.getAttribute("data-auction-pick"));
+          const chosen = state[i];
+          if (!chosen || chosen.dropped || phase < 3) return;
+          cleanupAndResolve({
+            chosen,
+            finalSalary: chosen.salary,
+            finalYears: chosen.years,
+            finalPerk: chosen.extraPerk,
+            pushed: pushedOnce
+          });
+        });
+      });
+
+      const skipEl = box.querySelector("#gbcAuctionSkipBtn");
+      if (skipEl) skipEl.addEventListener("click", finishAuction);
+
+      const pushEl = box.querySelector("#gbcAuctionPushBtn");
+      if (pushEl) pushEl.addEventListener("click", handlePushLuck);
+
+      const fbEl = box.querySelector("#gbcAuctionFallbackBtn");
+      if (fbEl) fbEl.addEventListener("click", () => cleanupAndResolve({ fallbackBoard: true }));
+    };
+
+    render();
+    timers.push(setTimeout(() => { phase = 1; applyWave1(); render(); }, 950));
+    timers.push(setTimeout(() => { phase = 2; applyWave2(); render(); }, 1950));
+    timers.push(setTimeout(() => { finishAuction(); }, 2900));
   });
 }

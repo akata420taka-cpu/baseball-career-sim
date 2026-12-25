@@ -1833,7 +1833,7 @@ async function handleTryout(reason = "SENRYOKUGAI", skipConfirm = false, cutReas
         : (releaseRatesT && (releaseRatesT.tier === "A" || releaseRatesT.tier === "B") ? 0.02 : 0);
       if (!(hcTry === "KR" && player.militaryStatus === "PENDING") && !player.hasPlayedMLB && curAgeT <= 29 && (avgStatT >= 48 || maxStatT >= 68) && Math.random() < mlb1AProb) {
         overseasOfferNames.push("MLB傘下(1A)");
-        offerOnlyChoices.push({ label: `🇺🇸 【オファー有】MLB傘下マイナー(1A)へ挑戦（年俸420万・1Aからメジャー昇格を目指す）\n💬「${scoutTxtT}」`, value: "MLB_1A" });
+        offerOnlyChoices.push({ label: `🇺🇸 MLB傘下(1A)へ挑戦（年俸420万）\n💬「${scoutTxtT}」`, value: "MLB_1A" });
       }
 
       // 戦力外・自由契約後は2軍参入球団オファー＋独立＋海外オファーを整理
